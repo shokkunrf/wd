@@ -251,13 +251,25 @@ fn a_relative_root_is_refused_and_nothing_is_created() {
 }
 
 #[test]
-fn a_root_with_a_control_character_is_refused() {
+fn a_root_with_a_character_that_compose_cannot_hold_is_refused() {
     let dir = dir("control_char");
-    let root = format!("{}/a\nb", text(&dir));
-    let out = init(&dir, &["--root", &root]);
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("has a control character"));
-    assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
+    for (c, code) in [
+        ('\n', "U+000A"),
+        ('\u{2028}', "U+2028"),
+        ('\u{ffff}', "U+FFFF"),
+    ] {
+        let root = format!("{}/a{c}b", text(&dir));
+        let out = init(&dir, &["--root", &root]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr(&out).contains(&format!(
+                "has the character {code}, which compose.yaml cannot hold"
+            )),
+            "{}",
+            stderr(&out)
+        );
+        assert_eq!(fs::read_dir(&*dir).unwrap().count(), 1);
+    }
 }
 
 #[test]
