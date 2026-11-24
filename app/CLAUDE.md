@@ -79,7 +79,7 @@ CIで検査しないものは、レビューで見る。
 - `src/error.rs` — エラーの型
 - `src/output.rs` — 標準出力と標準エラーへの書き込み
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
-- `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitに渡さず、wdが置くものだけを渡す
+- `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitに渡さず、wdが置くものだけを渡す。`capture`（devcontainerとdockerとloginctlの呼び出し）は、作業ディレクトリを`/`にし、`PATH`は絶対パスのエントリだけにして、残らなければ外す。コンテナが書ける作業ディレクトリで実行ファイルを探さないためである
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、文字列のままのパスとrealpathの祖先に`.git`が無いこと
