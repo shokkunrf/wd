@@ -1762,7 +1762,7 @@ fn a_bad_path_name_and_a_compose_yaml_stop_up() {
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            ".devcontainer/compose.yaml at origin/HEAD of the control \"{URL}\" overlaps with the file that wd writes; remove it or rename it"
+            "\".devcontainer/compose.yaml\" at origin/HEAD of the control \"{URL}\" overlaps with .devcontainer/compose.yaml, the file that wd writes; remove it or rename it"
         )),
     );
 }
@@ -1782,7 +1782,7 @@ fn a_directory_named_compose_yaml_stops_up_before_anything_is_written() {
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            ".devcontainer/compose.yaml at origin/HEAD of the control \"{URL}\" overlaps with the file that wd writes; remove it or rename it"
+            "\".devcontainer/compose.yaml/x\" at origin/HEAD of the control \"{URL}\" overlaps with .devcontainer/compose.yaml, the file that wd writes; remove it or rename it"
         )),
     );
     assert!(!host.root().join("workspaces/demo").exists());
@@ -1803,7 +1803,7 @@ fn something_under_a_directory_named_like_the_lock_stops_up_before_anything_is_w
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            "\".devcontainer/devcontainer-lock.json/x\" at origin/HEAD of the control \"{URL}\" is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; rename the directory"
+            "\".devcontainer/devcontainer-lock.json/x\" at origin/HEAD of the control \"{URL}\" is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; remove the directory or rename it"
         )),
     );
     assert!(!host.root().join("workspaces/demo").exists());
@@ -2333,7 +2333,7 @@ fn a_renamed_workspace_stops_up_with_both_names() {
     );
     assert_fails(
         &host.up(&[URL]),
-        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or run wd down first, remove the workspace directory by hand and run wd up <URL> --identity <key> again\n",
+        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or close the workspace and bring it up again: while its container is running, run wd close first <instance> for each instance, then wd down first, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked), and then run wd up <URL> --identity <key>\n",
     );
 }
 
@@ -2419,7 +2419,7 @@ fn a_brought_up_workspace_whose_control_lost_workspace_yaml_gets_the_way_to_clos
     assert_fails(
         &host.up(&[URL]),
         &format!(
-            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead, run wd close demo <instance> for each instance and then wd down demo without --force while its container is running, and remove the workspace directory by hand; once its container is gone, remove the directory by hand\n"
+            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead: while its container is running, run wd close demo <instance> for each instance, then wd down demo, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked)\n"
         ),
     );
 }
