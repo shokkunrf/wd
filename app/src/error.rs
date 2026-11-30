@@ -25,6 +25,9 @@ pub struct Recreate {
 pub enum Error {
     NoCommand,
     UnknownCommand(OsString),
+    /// `wd internal` without a verb.
+    NoVerb,
+    UnknownVerb(OsString),
     Args(lexopt::Error),
     Stdout(io::Error),
     /// A file cannot be read.
@@ -44,6 +47,29 @@ pub enum Error {
     },
     WrongPlace {
         command: &'static str,
+    },
+    /// A command of the container was run on the host.
+    NotInContainer {
+        command: &'static str,
+    },
+    /// The value of WD_WORKSPACE is not a canonical name, which says why.
+    BadWorkspaceVar {
+        reason: String,
+    },
+    /// Standard input cannot be read.
+    Stdin(io::Error),
+    /// The push is to the branch that origin/HEAD points to.
+    ProtectedPush {
+        remote: String,
+        branch: String,
+    },
+    /// The protected branch cannot be told, so no push can be judged.
+    ProtectedUnknown {
+        reason: String,
+    },
+    /// A line that git gave to the pre-push hook is not `<local ref> <local SHA> <remote ref> <remote SHA>`.
+    PushLine {
+        line: String,
     },
     Repeated {
         option: &'static str,
@@ -426,6 +452,8 @@ impl fmt::Display for Error {
         match self {
             Error::NoCommand => write!(f, "missing command"),
             Error::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
+            Error::NoVerb => write!(f, "missing verb of wd internal"),
+            Error::UnknownVerb(verb) => write!(f, "unknown verb {verb:?} of wd internal"),
             Error::Args(err) => write!(f, "{err}"),
             Error::Stdout(err) => write!(f, "cannot write to stdout: {err}"),
             Error::Unreadable { path, reason } => {
@@ -444,6 +472,30 @@ impl fmt::Display for Error {
             Error::WrongPlace { command } => write!(
                 f,
                 "`wd {command}` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host, or unset WD_WORKSPACE if this is the host"
+            ),
+            Error::NotInContainer { command } => write!(
+                f,
+                "`wd {command}` runs only inside the container, but WD_WORKSPACE is not set, which marks the host; do not run it on the host"
+            ),
+            Error::BadWorkspaceVar { reason } => write!(
+                f,
+                "WD_WORKSPACE is not usable: {reason}; run wd down and then wd up on the host to write the generated files again"
+            ),
+            Error::Stdin(err) => write!(f, "cannot read standard input: {err}"),
+            Error::ProtectedPush { remote, branch } => write!(
+                f,
+                "refusing to push to the branch {} of {}, which origin/HEAD points to; push a branch of your own and open a pull request",
+                quote(branch),
+                quote(remote)
+            ),
+            Error::ProtectedUnknown { reason } => write!(
+                f,
+                "cannot tell the protected branch, so no push is allowed: {reason}"
+            ),
+            Error::PushLine { line } => write!(
+                f,
+                "git gave the pre-push hook the line {}, which is not <local ref> <local SHA> <remote ref> <remote SHA>",
+                quote(line)
             ),
             Error::Repeated { option } => {
                 write!(f, "{option} is given more than once; give it once")
