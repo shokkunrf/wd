@@ -92,11 +92,11 @@ CIで検査しないものは、レビューで見る。
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと検査
-- `src/scan.rs` — `workspaces/`の走査。各ディレクトリの記録を読み、実体化済みのcontrolを見つける。`up`と、呼び名で指すコマンドが使う
+- `src/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける。`up`と、呼び名で指すコマンドが使う
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
-- `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
+- `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くこと（`remote.origin.url`が無い途中のコピーは無いものとして作り直す）と、コピーの`remote.origin.url`の読み出しと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限
 - `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む
 - `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査と、controlのdevcontainer.jsonの`image`と`build`の文字列と、発行ソケットのパスが使う
