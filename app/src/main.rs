@@ -85,6 +85,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
         None => return Err(Error::NoVerb),
     };
     let (name, runs, run): (&'static str, Runs, RunCommand) = match verb.to_str() {
+        Some("credential") => (
+            "internal credential",
+            commands::internal::credential::RUNS,
+            commands::internal::credential::run,
+        ),
         Some("pre-push") => (
             "internal pre-push",
             commands::internal::pre_push::RUNS,
