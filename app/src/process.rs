@@ -16,11 +16,12 @@ pub enum Stdin {
     Bytes(Vec<u8>),
 }
 
-/// Runs `program` in `/` with nothing on its standard input and its output captured, without the empty and relative entries of PATH, so that a file in a directory the container can write is never run.
+/// Runs `program` in `/` with nothing on its standard input and its output captured, in the environment of wd without its GIT_ variables and without the empty and relative entries of PATH, so that a file in a directory the container can write is never run.
 #[allow(clippy::disallowed_methods)]
 pub fn capture(program: &str, args: &[&str]) -> io::Result<Output> {
     let mut command = Command::new(program);
     command.args(args).current_dir("/").stdin(Stdio::null());
+    remove_git_variables(&mut command);
     absolute_path_entries(&mut command);
     command.output()
 }
@@ -49,6 +50,14 @@ fn only_absolute(path: &OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
+fn remove_git_variables(command: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(GIT_PREFIX) {
+            command.env_remove(key);
+        }
+    }
+}
+
 /// Runs git in `cwd` with `env` and without any other GIT_ variable of wd's environment.
 #[allow(clippy::disallowed_methods)]
 pub fn git(
@@ -59,11 +68,7 @@ pub fn git(
 ) -> io::Result<Output> {
     let mut command = Command::new("git");
     command.args(args).current_dir(cwd);
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(GIT_PREFIX) {
-            command.env_remove(key);
-        }
-    }
+    remove_git_variables(&mut command);
     command.envs(env.iter().map(|(key, value)| (key, value)));
     let input = match stdin {
         Stdin::Null => {

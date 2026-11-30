@@ -76,6 +76,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
 - `src/commands/up.rs` — `up`サブコマンド
 - `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
+- `src/commands/up/containers.rs` — 手順7。自分のrootのコンテナを選び、別の場所のものがあれば止める
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すwdのfeatureとエージェントのfeatureの、バージョンの表と参照と、controlがそれを挙げていないかの判定
 - `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
@@ -84,9 +85,11 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/sha256.rs` — SHA-256。生成物のハッシュに使う
 - `src/commands/validate.rs` — `validate`サブコマンド
 - `src/error.rs` — エラーの型
-- `src/output.rs` — 標準出力と標準エラーへの書き込み
+- `src/output.rs` — 標準出力と標準エラーへの書き込み。コンテナ由来の文字列を包む型と、引用ブロック
+- `src/docker.rs` — `docker ps`でのcompose projectのコンテナの列挙。ラベルはurlqueryで受け取り、未検証の型に包む
+- `src/containers.rs` — compose projectのコンテナを、`com.docker.compose.project.working_dir`が自分のrootの`.devcontainer/`と一致するものと、別の場所のものに分ける。`up`と、呼び名で指すコマンドが使う
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
-- `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitに渡さず、wdが置くものだけを渡す。`capture`（devcontainerとdockerとloginctlの呼び出し）は、作業ディレクトリを`/`にし、`PATH`は絶対パスのエントリだけにして、残らなければ外す。コンテナが書ける作業ディレクトリで実行ファイルを探さないためである
+- `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitにもdockerにも渡さず、gitにはwdが置くものだけを渡す。`capture`（devcontainerとdockerとloginctlの呼び出し）は、作業ディレクトリを`/`にし、`PATH`は絶対パスのエントリだけにして、残らなければ外す。コンテナが書ける作業ディレクトリで実行ファイルを探さないためである
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
