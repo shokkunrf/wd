@@ -5,7 +5,6 @@ use crate::workspace::Agent;
 const KIT_ID: &str = "ghcr.io/shokkunrf/wd/wd";
 
 /// The reference of the kit, which has the version of this wd.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) fn kit() -> String {
     format!("{KIT_ID}:{}", crate::VERSION)
 }
@@ -20,7 +19,6 @@ fn agent_feature(agent: Agent) -> (&'static str, &'static str) {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) fn agent(agent: Agent) -> String {
     let (id, version) = agent_feature(agent);
     format!("{id}:{version}")

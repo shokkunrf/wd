@@ -1,10 +1,11 @@
 //! `wd up <URL> --identity <key>`: brings a workspace up on the host.
 
 mod features;
+mod generate;
 mod inspect;
-#[cfg_attr(not(test), expect(dead_code))]
 mod jsonc;
 mod precheck;
+mod sha256;
 
 use std::ffi::OsString;
 
@@ -14,6 +15,7 @@ use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
 use crate::root;
+use crate::token;
 use crate::workspace::{self, Failure, Workspace};
 use crate::yaml;
 
@@ -35,18 +37,39 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             url: url.as_str().to_owned(),
         });
     };
-    let auth = precheck::run(&identity, &url)?;
+    let (auth, entry) = precheck::run(&identity, &url)?;
     let copy = ControlCopy::create(&root, url, auth)?;
     copy.fetch()?;
     let head = copy.workspace_yaml()?;
     let devcontainer = copy.devcontainer(&head.sha)?;
     let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
-    let _checked =
+    let checked =
         inspect::check(&devcontainer.json).map_err(|problems| Error::ControlDevcontainerJson {
             url: copy.url().as_str().to_owned(),
             problems,
         })?;
-    same_control(copy.url(), &workspace)
+    same_control(copy.url(), &workspace)?;
+    let call_name = workspace.name().clone();
+    let workdir = root
+        .workspaces()
+        .join(call_name.as_str())
+        .join(".devcontainer");
+    let socket = token::socket_path().map_err(|reason| Error::Filesystem {
+        action: "find",
+        path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
+        reason,
+    })?;
+    let resolved = generate::Resolved {
+        call_name,
+        control: copy.url().identifier().to_owned(),
+        identity,
+        login: entry.login().to_owned(),
+        email: entry.email().to_owned(),
+        socket,
+        workdir,
+    };
+    let _generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
+    Ok(())
 }
 
 /// Checks workspace.yaml of the control as validate does.
