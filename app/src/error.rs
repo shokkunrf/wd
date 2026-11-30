@@ -127,6 +127,11 @@ pub enum Error {
         url: String,
         problems: Vec<yaml::Error>,
     },
+    /// devcontainer.json of the control breaks the rules for the items that wd decides. One line per problem.
+    ControlDevcontainerJson {
+        url: String,
+        problems: Vec<yaml::Error>,
+    },
     /// `.devcontainer/` of the control cannot be copied.
     DevcontainerTree {
         url: String,
@@ -415,6 +420,19 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "fix workspace.yaml in your clone of the control, then commit and push it"
+                )
+            }
+            Error::ControlDevcontainerJson { url, problems } => {
+                for problem in problems {
+                    writeln!(
+                        f,
+                        ".devcontainer/devcontainer.json at origin/HEAD of the control {}: {problem}",
+                        quote(url)
+                    )?;
+                }
+                write!(
+                    f,
+                    "fix .devcontainer/devcontainer.json in the default branch of the control, with a pull request"
                 )
             }
             Error::DevcontainerTree { url, problem } => {

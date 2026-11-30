@@ -1681,3 +1681,73 @@ fn a_devcontainer_json_over_1_mib_stops_up_with_its_size() {
         )),
     );
 }
+
+fn control_with_devcontainer_json(host: &Host, json: &str) {
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", json),
+        ],
+    );
+}
+
+#[test]
+fn a_rejected_key_in_devcontainer_json_stops_up_with_line_and_column() {
+    let host = Host::new("rejected_key");
+    control_with_devcontainer_json(
+        &host,
+        "{\n  // wd decides this\n  \"image\": \"ubuntu:24.04\",\n  \"workspaceFolder\": \"/x\",\n}\n",
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "wd: error: .devcontainer/devcontainer.json at origin/HEAD of the control \"{URL}\": line 4, column 3: `workspaceFolder` is decided by wd; remove it\nwd: error: fix .devcontainer/devcontainer.json in the default branch of the control, with a pull request\n"
+        ),
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn a_missing_key_is_placed_at_the_top_level_object_and_json_errors_have_a_place() {
+    let host = Host::new("json_errors");
+    control_with_devcontainer_json(&host, "\n\n  {\"name\": \"x\"}\n");
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "wd: error: .devcontainer/devcontainer.json at origin/HEAD of the control \"{URL}\": line 3, column 3: neither `image` nor `build` is given; one of them is required\nwd: error: fix .devcontainer/devcontainer.json in the default branch of the control, with a pull request\n"
+        ),
+    );
+    control_with_devcontainer_json(&host, "{\"image\": \"a\",\n \"image\": \"b\"}");
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "wd: error: .devcontainer/devcontainer.json at origin/HEAD of the control \"{URL}\": line 2, column 2: the key \"image\" is repeated; its first place is line 1, column 2\nwd: error: fix .devcontainer/devcontainer.json in the default branch of the control, with a pull request\n"
+        ),
+    );
+}
+
+#[test]
+fn devcontainer_json_is_checked_after_workspace_yaml_validates() {
+    let host = Host::new("order");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", "name: demo\n"),
+            (".devcontainer/devcontainer.json", "[]"),
+        ],
+    );
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert!(
+        stderr(&out).contains("workspace.yaml at origin/HEAD"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        !stderr(&out).contains("devcontainer.json at"),
+        "{}",
+        stderr(&out)
+    );
+}
