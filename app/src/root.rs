@@ -96,8 +96,42 @@ pub fn resolve() -> Result<Root, Error> {
     }
 }
 
-/// Checks a root that may not exist yet, without calling git.
+/// Checks the root of `up`, which may not exist yet, without calling git. A `..` component is refused, since only the kernel knows what it resolves to through a symlink.
 pub fn check(value: &str, from: &Source) -> Result<Root, Error> {
+    let path = absolute(value, from)?;
+    if has_parent_dir(&path) {
+        return Err(Error::RootDotDot {
+            from: from.clone(),
+            value: value.to_owned(),
+            resolved: nearest_realpath(&path)?,
+        });
+    }
+    no_git_above(&path, &path)?;
+    let real = nearest_realpath(&path)?;
+    no_git_above(&path, &real)?;
+    Ok(Root(path))
+}
+
+/// Checks the root that `wd init` is given, which may have `..` components, and returns it with the value to write to config.yaml. A root with `..` is replaced by the path it resolves to, so that `up` accepts what `init` wrote.
+pub fn check_for_init(value: &str, from: &Source) -> Result<(Root, String), Error> {
+    let path = absolute(value, from)?;
+    no_git_above(&path, &path)?;
+    let real = nearest_realpath(&path)?;
+    no_git_above(&path, &real)?;
+    if !has_parent_dir(&path) {
+        return Ok((Root(path), value.to_owned()));
+    }
+    let written = real
+        .to_str()
+        .ok_or_else(|| Error::NotUtf8 {
+            what: "the resolved root",
+            value: real.clone().into_os_string(),
+        })?
+        .to_owned();
+    Ok((Root(real), written))
+}
+
+fn absolute(value: &str, from: &Source) -> Result<PathBuf, Error> {
     if !value.starts_with('/') {
         return Err(Error::RootNotAbsolute {
             from: from.clone(),
@@ -110,11 +144,12 @@ pub fn check(value: &str, from: &Source) -> Result<Root, Error> {
             value: value.to_owned(),
         });
     }
-    let path = PathBuf::from(value);
-    no_git_above(&path, &path)?;
-    let real = nearest_realpath(&path)?;
-    no_git_above(&path, &real)?;
-    Ok(Root(path))
+    Ok(PathBuf::from(value))
+}
+
+fn has_parent_dir(path: &Path) -> bool {
+    path.components()
+        .any(|component| component == Component::ParentDir)
 }
 
 /// Probes `.git` in `start` and each of its ancestors up to `/`.

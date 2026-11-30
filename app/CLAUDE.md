@@ -90,7 +90,7 @@ CIで検査しないものは、レビューで見る。
 - `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitに渡さず、wdが置くものだけを渡す
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
-- `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、文字列のままのパスとrealpathの祖先に`.git`が無いこと
+- `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと検査
 - `src/name.rs` — 正準形の名前の検証済みの型

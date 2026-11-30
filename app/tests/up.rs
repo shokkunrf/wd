@@ -840,6 +840,42 @@ fn an_undecided_missing_or_relative_root_stops_up() {
 }
 
 #[test]
+fn a_root_with_a_dot_dot_component_from_the_environment_or_config_stops_up() {
+    let host = Host::new("root_dot_dot");
+    let url = "https://github.com/me/control.git";
+    let value = format!("{}/missing/../root", host.dir.display());
+    let resolved = fs::canonicalize(&host.dir).unwrap().join("root");
+    let config = host.home().join(".config/wd/config.yaml");
+    let out = host
+        .command(&[url, "--identity", "me"])
+        .env("WD_ROOT", &value)
+        .output()
+        .unwrap();
+    assert_fails(
+        &out,
+        &format!(
+            "wd: error: the root \"{value}\" from WD_ROOT must not contain \"..\"; set it to the resolved path \"{}\" in WD_ROOT or `root` of config.yaml\n",
+            resolved.display()
+        ),
+    );
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, format!("root: {value}\n")).unwrap();
+    let out = host
+        .command(&[url, "--identity", "me"])
+        .env_remove("WD_ROOT")
+        .output()
+        .unwrap();
+    assert_fails(
+        &out,
+        &format!(
+            "wd: error: the root \"{value}\" from `root` in \"{}\" must not contain \"..\"; set it to the resolved path \"{}\" in WD_ROOT or `root` of config.yaml\n",
+            config.display(),
+            resolved.display()
+        ),
+    );
+}
+
+#[test]
 fn a_root_that_is_a_file_is_not_a_directory() {
     let host = Host::new("root_file");
     let file = host.dir.join("file");

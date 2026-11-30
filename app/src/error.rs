@@ -49,6 +49,11 @@ pub enum Error {
         from: root::Source,
         value: String,
     },
+    RootDotDot {
+        from: root::Source,
+        value: String,
+        resolved: PathBuf,
+    },
     RootInGit {
         root: PathBuf,
         found: PathBuf,
@@ -70,6 +75,7 @@ pub enum Error {
         config: PathBuf,
         recorded: String,
         given: String,
+        resolved: Option<String>,
     },
     RootUndecided {
         config: PathBuf,
@@ -331,6 +337,16 @@ impl fmt::Display for Error {
                 "the root {} from {from} has a control character; choose a path without one",
                 quote(value)
             ),
+            Error::RootDotDot {
+                from,
+                value,
+                resolved,
+            } => write!(
+                f,
+                "the root {} from {from} must not contain \"..\"; set it to the resolved path {} in WD_ROOT or `root` of config.yaml",
+                quote(value),
+                quote_path(resolved)
+            ),
             Error::RootInGit { root, found } => write!(
                 f,
                 "the root {} is inside a git working tree, since {} exists; remove that .git or choose a root outside any git working tree",
@@ -360,14 +376,24 @@ impl fmt::Display for Error {
                 config,
                 recorded,
                 given,
-            } => write!(
-                f,
-                "{} records the root {}, but --root gives {}; nothing was written; to change the root, edit {} yourself",
-                quote_path(config),
-                quote(recorded),
-                quote(given),
-                quote_path(config)
-            ),
+                resolved,
+            } => {
+                write!(
+                    f,
+                    "{} records the root {}, but --root gives {}",
+                    quote_path(config),
+                    quote(recorded),
+                    quote(given)
+                )?;
+                if let Some(resolved) = resolved {
+                    write!(f, ", which resolves to {}", quote(resolved))?;
+                }
+                write!(
+                    f,
+                    "; nothing was written; to change the root, edit {} yourself",
+                    quote_path(config)
+                )
+            }
             Error::RootUndecided { config } => write!(
                 f,
                 "the root is not decided: WD_ROOT is not set and {} does not exist; run wd init --root <dir>",
