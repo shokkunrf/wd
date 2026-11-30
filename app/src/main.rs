@@ -11,6 +11,7 @@ mod process;
 mod record;
 mod repo_url;
 mod root;
+mod scan;
 mod token;
 mod unwritable;
 mod workspace;

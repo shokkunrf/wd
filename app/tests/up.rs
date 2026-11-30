@@ -438,7 +438,7 @@ fn up_creates_and_fetches_the_control_copy_silently() {
 }
 
 #[test]
-fn urls_differing_only_in_case_and_form_share_one_copy_and_keep_the_url_as_given() {
+fn urls_differing_only_in_case_and_form_share_one_copy_and_keep_the_url_first_given() {
     let host = Host::new("case");
     host.control();
     std::os::unix::fs::symlink(host.origins().join("me"), host.origins().join("Me")).unwrap();
@@ -448,12 +448,10 @@ fn urls_differing_only_in_case_and_form_share_one_copy_and_keep_the_url_as_given
     )
     .unwrap();
     let copy = host.copy("me", "control");
-    for url in [
-        "https://github.com/Me/control.git",
-        "git@github.com:me/Control",
-    ] {
+    let first = "https://github.com/Me/control.git";
+    for url in [first, "git@github.com:me/Control"] {
         assert_passes(&host.up(&[url, "--identity=me"]));
-        assert_eq!(host.inspect(&copy, &["config", "remote.origin.url"]), url);
+        assert_eq!(host.inspect(&copy, &["config", "remote.origin.url"]), first);
     }
     let owners: Vec<_> = fs::read_dir(host.root().join("controls/github.com"))
         .unwrap()
@@ -794,12 +792,10 @@ fn arguments_up_does_not_accept_are_refused() {
         &host.up(&["demo", "other"]),
         "wd: error: unexpected argument \"other\"\n",
     );
-    for option in ["--check", "--name"] {
-        assert_fails(
-            &host.up(&["demo", option]),
-            &format!("wd: error: invalid option '{option}'\n"),
-        );
-    }
+    assert_fails(
+        &host.up(&["demo", "--check"]),
+        "wd: error: invalid option '--check'\n",
+    );
 }
 
 #[test]
@@ -2120,7 +2116,7 @@ fn unexpected_entries_of_the_workspace_directory_are_named_and_left() {
 }
 
 #[test]
-fn a_devcontainer_that_became_a_symlink_or_holds_one_stops_up_without_writing() {
+fn a_devcontainer_that_became_a_symlink_or_holds_one_leaves_no_usable_record() {
     let host = Host::new("swapped");
     control_with_build(&host, "FROM ubuntu\n");
     assert_passes(&host.up(&[URL, "--identity", "me"]));
@@ -2129,28 +2125,301 @@ fn a_devcontainer_that_became_a_symlink_or_holds_one_stops_up_without_writing() 
     let dir = host.root().join("workspaces/demo/.devcontainer");
     fs::remove_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
-    let out = host.up(&[URL, "--identity", "me"]);
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        stderr(&out),
-        format!(
-            "wd: error: \"{}\" is a symlink, so wd neither reads nor writes under .devcontainer/ of the workspace \"demo\"; check what is in it, run wd down demo, remove the workspace directory by hand and run wd up <URL> --identity <key> again\n",
-            dir.display()
-        )
+    let scan_error = |reason: &str| scan_failure("demo", reason);
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &scan_error(".devcontainer is a symlink"),
     );
     assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
     fs::remove_file(&dir).unwrap();
     fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink("/etc/hostname", dir.join("inner")).unwrap();
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &scan_error("\"inner\" under .devcontainer is a symlink"),
+    );
+    assert!(!dir.join("compose.yaml").exists());
+}
+
+fn scan_line(name: &str, reason: &str) -> String {
+    format!(
+        "wd: error: the workspace directory \"{name}\" has no usable record: {reason}; run wd down {name}, remove the directory by hand, and run wd up <URL> --identity <key> again\n"
+    )
+}
+
+const SCAN_END: &str = "wd: error: wd up with a URL stops until these are fixed, since it must read every workspace to know whether the control is already brought up\n";
+
+fn scan_failure(name: &str, reason: &str) -> String {
+    format!("{}{SCAN_END}", scan_line(name, reason))
+}
+
+#[test]
+fn a_directory_without_a_record_and_a_name_that_is_no_workspace_stop_up_with_their_names() {
+    let host = Host::new("scan");
+    control_with_build(&host, "FROM ubuntu\n");
+    fs::create_dir_all(host.root().join("workspaces/empty")).unwrap();
+    fs::create_dir_all(host.root().join("workspaces/Not_A_Name")).unwrap();
+    fs::write(host.root().join("workspaces/afile"), "").unwrap();
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "{}{}wd: error: \"Not_A_Name\" in workspaces/ is not named as a workspace; remove it by hand\n{SCAN_END}",
+            scan_line("afile", "it is not a directory"),
+            scan_line("empty", ".devcontainer is missing")
+        ),
+    );
+    assert_no_copy(&host);
+}
+
+#[test]
+fn a_symlink_and_a_devcontainer_without_compose_yaml_stop_up_with_their_names() {
+    let host = Host::new("scan_more");
+    control_with_build(&host, "FROM ubuntu\n");
+    let workspaces = host.root().join("workspaces");
+    std::os::unix::fs::symlink(&host.dir, workspaces.join("linked")).unwrap();
+    fs::create_dir_all(workspaces.join("bare/.devcontainer")).unwrap();
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "{}{}{SCAN_END}",
+            scan_line("bare", "compose.yaml is missing"),
+            scan_line("linked", "it is a symlink")
+        ),
+    );
+    assert_no_copy(&host);
+}
+
+#[test]
+fn a_devcontainer_that_cannot_be_listed_stops_up_with_the_reason() {
+    if uid() == 0 {
+        // root reads any directory.
+        return;
+    }
+    let host = Host::new("scan_locked");
+    control_with_build(&host, "FROM ubuntu\n");
+    let locked = host.root().join("workspaces/locked/.devcontainer");
+    fs::create_dir_all(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
     let out = host.up(&[URL, "--identity", "me"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr(&out).contains(&format!(
-            "\"{}\" is a symlink, so wd neither",
-            dir.join("inner").display()
-        )),
+        stderr(&out).contains(
+            "the workspace directory \"locked\" has no usable record: cannot read .devcontainer: Permission denied"
+        ),
         "{}",
         stderr(&out)
     );
-    assert!(!dir.join("compose.yaml").exists());
+    assert_no_copy(&host);
+}
+
+#[test]
+fn name_replaces_the_default_call_name_and_only_that() {
+    let host = Host::new("name");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me", "--name", "other"]));
+    let dir = host.root().join("workspaces/other/.devcontainer");
+    assert!(!host.root().join("workspaces/demo").exists());
+    let compose = fs::read_to_string(dir.join("compose.yaml")).unwrap();
+    assert!(compose.starts_with("name: \"wd-other\"\n"));
+    assert!(compose.contains("      wd.name: \"demo\"\n"));
+    assert!(compose.contains("      - \"..:/workspaces/demo\"\n"));
+    assert!(compose.contains(&format!("      wd.workdir: \"{}\"\n", dir.display())));
+}
+
+#[test]
+fn a_bad_or_repeated_name_stops_up_before_creating_the_copy() {
+    let host = Host::new("bad_name");
+    control_with_build(&host, "FROM ubuntu\n");
+    let out = host.up(&[URL, "--identity", "me", "--name", "Bad"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).starts_with("wd: error: --name is invalid: \"Bad\" is not a canonical name")
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me", "--name", "ab", "--name", "cd"]),
+        "wd: error: --name is given more than once; give it once\n",
+    );
+    assert_no_copy(&host);
+}
+
+#[test]
+fn a_name_used_by_another_control_stops_up_until_name_gives_another() {
+    let host = Host::new("taken");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    host.origin(
+        "me/other.git",
+        "develop",
+        &[(
+            "workspace.yaml",
+            &WORKSPACE_YAML
+                .replace("control\n", "other\n")
+                .replace("name: control", "name: other")
+                .replace("control.git", "other.git"),
+        )],
+    );
+    let other = "https://github.com/me/other.git";
+    assert_fails(
+        &host.up(&[other, "--identity", "me"]),
+        "wd: error: the workspace name \"demo\" is used by the workspace of the control \"github.com/me/control\"; choose another name with --name <name>\n",
+    );
+    assert_passes(&host.up(&[other, "--identity", "me", "--name", "second"]));
+    assert!(
+        host.root()
+            .join("workspaces/second/.devcontainer/compose.yaml")
+            .exists()
+    );
+    assert!(
+        host.root()
+            .join("workspaces/demo/.devcontainer/compose.yaml")
+            .exists()
+    );
+}
+
+#[test]
+fn a_brought_up_control_is_found_by_its_identifier_and_keeps_its_call_name() {
+    let host = Host::new("existing");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me", "--name", "first"]));
+    let compose = host
+        .root()
+        .join("workspaces/first/.devcontainer/compose.yaml");
+    let before = stamp(&compose);
+    for url in [URL, "https://github.com/me/control"] {
+        assert_passes(&host.up(&[url]));
+        assert_passes(&host.up(&[url, "--name", "first"]));
+    }
+    assert_eq!(before, stamp(&compose));
+    assert_fails(
+        &host.up(&[URL, "--name", "second"]),
+        "wd: error: the control is already brought up as \"first\"; run wd up without --name, or with --name first\n",
+    );
+    assert!(!host.root().join("workspaces/second").exists());
+}
+
+#[test]
+fn another_identity_rewrites_the_record_of_a_brought_up_workspace() {
+    let host = Host::new("identity");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    host.log_git();
+    assert_passes(&host.up(&[URL, "--identity", "bot"]));
+    assert_eq!(label(&host, "wd.identity"), "bot");
+    assert_ne!(label(&host, "wd.hash"), hash);
+    assert_eq!(
+        host.requests(),
+        ["token me control\n", "token bot control\n"]
+    );
+}
+
+#[test]
+fn a_renamed_workspace_stops_up_with_both_names() {
+    let host = Host::new("renamed_name");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me", "--name", "first"]));
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            (
+                "workspace.yaml",
+                &WORKSPACE_YAML.replace("name: demo", "name: renamed"),
+            ),
+            (".devcontainer/devcontainer.json", BUILD_JSON),
+            (".devcontainer/Dockerfile", "FROM ubuntu\n"),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL]),
+        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or run wd down first, remove the workspace directory by hand and run wd up <URL> --identity <key> again\n",
+    );
+}
+
+#[test]
+fn a_compose_yaml_written_from_the_largest_devcontainer_json_is_read_back() {
+    let host = Host::new("compose_large");
+    let json = format!(
+        "{{\"build\": {{\"dockerfile\": \"Dockerfile\", \"args\": {{\"BIG\": \"{}\"}}}}}}\n",
+        "$".repeat(1_000_000)
+    );
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", &json),
+            (".devcontainer/Dockerfile", "FROM ubuntu\n"),
+        ],
+    );
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let compose = generated(&host, "compose.yaml");
+    assert!(fs::metadata(&compose).unwrap().len() > 2_000_000);
+    assert_passes(&host.up(&[URL]));
+}
+
+#[test]
+fn the_copy_of_a_brought_up_workspace_is_kept_and_a_missing_one_is_made_again() {
+    let host = Host::new("copy_kept");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let copy = host.copy("me", "control");
+    fs::write(copy.join("marker"), "").unwrap();
+    assert_passes(&host.up(&[URL]));
+    assert!(copy.join("marker").exists());
+    fs::remove_dir_all(&copy).unwrap();
+    assert_passes(&host.up(&[URL]));
+    assert!(copy.join("HEAD").exists());
+    assert!(!copy.join("marker").exists());
+}
+
+#[test]
+fn a_copy_that_a_killed_run_left_half_made_is_made_again_for_a_brought_up_workspace() {
+    let host = Host::new("copy_half");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let copy = host.copy("me", "control");
+    for half in [Vec::new(), vec!["init", "-q", "--bare"]] {
+        fs::remove_dir_all(&copy).unwrap();
+        fs::create_dir(&copy).unwrap();
+        if !half.is_empty() {
+            host.setup_git(&copy, &half);
+        }
+        assert_passes(&host.up(&[URL]));
+        let origin = host.setup_git(&copy, &["config", "remote.origin.url"]);
+        assert_eq!(String::from_utf8_lossy(&origin.stdout).trim(), URL);
+    }
+}
+
+#[test]
+fn a_copy_that_became_a_symlink_stops_up_for_a_brought_up_workspace() {
+    let host = Host::new("copy_symlink");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let copy = host.copy("me", "control");
+    let elsewhere = host.dir.join("elsewhere");
+    fs::rename(&copy, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &copy).unwrap();
+    assert_fails(
+        &host.up(&[URL]),
+        &format!(
+            "wd: error: \"{}\" is a symlink, which wd does not follow; check where it points and remove it by hand\n",
+            copy.display()
+        ),
+    );
+}
+
+#[test]
+fn a_brought_up_workspace_whose_control_lost_workspace_yaml_gets_the_way_to_close_it() {
+    let host = Host::new("closing");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    host.origin("me/control.git", "develop", &[("other", "x")]);
+    assert_fails(
+        &host.up(&[URL]),
+        &format!(
+            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead, run wd close demo <instance> for each instance and then wd down demo without --force while its container is running, and remove the workspace directory by hand; once its container is gone, remove the directory by hand\n"
+        ),
+    );
 }
