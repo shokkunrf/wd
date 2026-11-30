@@ -93,7 +93,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         }
     };
     let workspace_dir = root.workspaces().join(call_name.as_str());
-    let workdir = workspace_dir.join(".devcontainer");
+    let workdir = root.workdir(&call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),

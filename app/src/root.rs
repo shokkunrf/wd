@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::config;
 use crate::error::Error;
 use crate::fs;
+use crate::name::Name;
 use crate::output::quote;
 use crate::unwritable;
 
@@ -43,6 +44,14 @@ impl Root {
 
     pub fn workspaces(&self) -> PathBuf {
         self.0.join("workspaces")
+    }
+
+    /// `.devcontainer/` of the workspace `name`, without repeated or trailing slashes and with `.` dropped, which is how compose labels the working directory of a project and how wd writes `wd.workdir`.
+    pub fn workdir(&self, name: &Name) -> PathBuf {
+        lexically(
+            PathBuf::from("/"),
+            &self.workspaces().join(name.as_str()).join(".devcontainer"),
+        )
     }
 }
 
@@ -172,6 +181,16 @@ fn lexically(mut base: PathBuf, rest: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_workdir_has_no_repeated_or_trailing_slash() {
+        let root = Root(PathBuf::from("/home//me/./wd//"));
+        let name = Name::parse("autopilot").unwrap();
+        assert_eq!(
+            root.workdir(&name),
+            PathBuf::from("/home/me/wd/workspaces/autopilot/.devcontainer")
+        );
+    }
 
     #[test]
     fn missing_components_are_applied_lexically() {

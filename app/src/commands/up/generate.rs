@@ -26,7 +26,7 @@ pub(super) struct Resolved {
     pub email: String,
     /// The absolute path of the token socket.
     pub socket: PathBuf,
-    /// The absolute path of `.devcontainer/` of the workspace directory.
+    /// The absolute path of `.devcontainer/` of the workspace directory, as `Root::workdir` gives it.
     pub workdir: PathBuf,
 }
 
@@ -54,9 +54,7 @@ pub(super) fn run(
     copied: &[File],
 ) -> Result<Generated, Error> {
     let socket = host_path(&resolved.socket)?;
-    // Compose labels the project with the cleaned path, without repeated or trailing slashes.
-    let workdir: PathBuf = resolved.workdir.components().collect();
-    let workdir = workdir.to_string_lossy();
+    let workdir = resolved.workdir.to_string_lossy();
     let json = devcontainer_json(workspace, checked);
     let mut copied: Vec<&File> = copied.iter().collect();
     copied.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
@@ -631,18 +629,6 @@ networks:
         written.sort_unstable();
         reserved.sort_unstable();
         assert_eq!(written, reserved);
-    }
-
-    #[test]
-    fn the_workdir_label_has_no_repeated_or_trailing_slash() {
-        let mut resolved = resolved();
-        resolved.workdir = PathBuf::from("/home//me/./wd/workspaces/autopilot/.devcontainer//");
-        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
-        let generated = run(&workspace(), &resolved, &checked, &[]).unwrap();
-        assert!(
-            text(&generated, "compose.yaml")
-                .contains("      wd.workdir: \"/home/me/wd/workspaces/autopilot/.devcontainer\"\n")
-        );
     }
 
     #[test]
