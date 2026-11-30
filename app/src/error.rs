@@ -258,6 +258,14 @@ fn quote_path(path: &Path) -> String {
     quote(&path.to_string_lossy())
 }
 
+/// How to close a workspace whose control no longer says what it was brought up from, for the workspace named `name`.
+fn closing_guidance(name: &str) -> String {
+    let name = escape(name);
+    format!(
+        "while its container is running, run wd close {name} <instance> for each instance, then wd down {name}, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked)"
+    )
+}
+
 /// The lines of git's stderr with control characters escaped, since a remote can put any byte in them.
 fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
     for line in String::from_utf8_lossy(stderr).lines() {
@@ -461,10 +469,9 @@ impl fmt::Display for Error {
                 if let Some(workspace) = brought_up_as {
                     write!(
                         f,
-                        "\nto close the workspace {} that was brought up from this control instead, run wd close {} <instance> for each instance and then wd down {} without --force while its container is running, and remove the workspace directory by hand; once its container is gone, remove the directory by hand",
+                        "\nto close the workspace {} that was brought up from this control instead: {}",
                         quote(workspace),
-                        escape(workspace),
-                        escape(workspace)
+                        closing_guidance(workspace)
                     )?;
                 }
                 Ok(())
@@ -518,10 +525,10 @@ impl fmt::Display for Error {
             ),
             Error::NameChanged { recorded, current } => write!(
                 f,
-                "`name` of workspace.yaml is now {} but the workspace was brought up as {}; restore the name with a pull request to the control, or run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                "`name` of workspace.yaml is now {} but the workspace was brought up as {}; restore the name with a pull request to the control, or close the workspace and bring it up again: {}, and then run wd up <URL> --identity <key>",
                 quote(current),
                 quote(recorded),
-                escape(recorded)
+                closing_guidance(recorded)
             ),
             Error::NameTaken { name, control } => write!(
                 f,
@@ -598,13 +605,14 @@ impl fmt::Display for Error {
                         ".devcontainer/devcontainer.json at origin/HEAD of the control {url} is {size} bytes, over the limit of {} bytes (1 MiB); reduce it",
                         devcontainer::MAX_JSON
                     ),
-                    Problem::ComposeYaml => write!(
+                    Problem::ComposeYaml { path } => write!(
                         f,
-                        ".devcontainer/compose.yaml at origin/HEAD of the control {url} overlaps with the file that wd writes; remove it or rename it"
+                        "{} at origin/HEAD of the control {url} overlaps with .devcontainer/compose.yaml, the file that wd writes; remove it or rename it",
+                        quote(path)
                     ),
                     Problem::LockDirectory { path } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; rename the directory",
+                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; remove the directory or rename it",
                         quote(path)
                     ),
                 }
@@ -647,5 +655,23 @@ mod tests {
         let text = err.to_string();
         let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines, ["fatal: 'x' \\u{1b}[31mred", "remote: done"]);
+    }
+
+    #[test]
+    fn the_two_messages_that_say_how_to_close_a_workspace_give_the_same_steps() {
+        let steps = closing_guidance("demo");
+        let renamed = Error::NameChanged {
+            recorded: "demo".to_owned(),
+            current: "other".to_owned(),
+        };
+        let no_yaml = Error::NoWorkspaceYaml {
+            url: "https://github.com/o/r".to_owned(),
+            head_resolved: true,
+            branches: Vec::new(),
+            brought_up_as: Some("demo".to_owned()),
+        };
+        for err in [renamed, no_yaml] {
+            assert!(err.to_string().contains(&steps), "{err}");
+        }
     }
 }
