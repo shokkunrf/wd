@@ -40,7 +40,6 @@ pub(super) struct Output {
 }
 
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) struct Generated {
     /// The copied files, devcontainer.json and compose.yaml, in that order, so that compose.yaml, which carries the hash, is written last.
     pub files: Vec<Output>,

@@ -127,6 +127,13 @@ pub enum Error {
         url: String,
         problems: Vec<yaml::Error>,
     },
+    /// `.devcontainer/` of a workspace directory, or something under it, is not a real directory or a regular file.
+    DevcontainerEntry {
+        /// The name of the workspace directory.
+        workspace: String,
+        path: PathBuf,
+        what: String,
+    },
     /// The path of the token socket cannot be written to compose.yaml.
     SocketPath {
         path: String,
@@ -426,6 +433,17 @@ impl fmt::Display for Error {
                     "fix workspace.yaml in your clone of the control, then commit and push it"
                 )
             }
+            Error::DevcontainerEntry {
+                workspace,
+                path,
+                what,
+            } => write!(
+                f,
+                "{} is {what}, so wd neither reads nor writes under .devcontainer/ of the workspace {}; check what is in it, run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                quote_path(path),
+                quote(workspace),
+                escape(workspace)
+            ),
             Error::SocketPath { path } => write!(
                 f,
                 "the token socket path {} has a control character, a line separator or a colon, which compose.yaml cannot hold in the source of a volume; set XDG_RUNTIME_DIR to a directory whose path has neither",
