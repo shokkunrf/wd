@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
-use crate::output::{escape, quote};
+use crate::output::{Untrusted, escape, quote, quote_block};
 use crate::root;
 use crate::yaml;
 
@@ -153,6 +153,28 @@ pub enum Error {
         name: String,
         reason: String,
     },
+    /// docker cannot be run to list the containers of a project.
+    DockerSpawn {
+        reason: String,
+    },
+    DockerFailed {
+        status: String,
+        stderr: Vec<Untrusted>,
+    },
+    /// docker listed containers in a form that wd cannot read.
+    DockerOutput {
+        lines: Vec<Untrusted>,
+    },
+    /// Containers of the compose project of the workspace belong to a workspace in another place.
+    OtherPlace {
+        name: String,
+        /// `.devcontainer/` of the workspace in this root, which is what their working directory should be.
+        expected: String,
+        /// The ID and the working directory of each container that is not of this root.
+        containers: Vec<(Untrusted, Untrusted)>,
+        /// Whether the workspace is new, so that `--name` can give it another name.
+        new: bool,
+    },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
         name: String,
@@ -276,6 +298,12 @@ fn show(path: &Path) -> String {
 
 fn quote_path(path: &Path) -> String {
     quote(&path.to_string_lossy())
+}
+
+/// Lines that came from docker as a quote block, which ends with a newline.
+fn block(lines: &[Untrusted]) -> String {
+    let lines: Vec<String> = lines.iter().map(Untrusted::sanitized).collect();
+    quote_block(&lines).trim_end().to_owned()
 }
 
 /// The line for a workspace directory that has no record that passes.
@@ -566,6 +594,74 @@ impl fmt::Display for Error {
                 quote(name)
             ),
             Error::NoRecord { name, reason } => write!(f, "{}", no_record(name, reason)),
+            Error::DockerSpawn { reason } => write!(
+                f,
+                "cannot run docker to list the containers: {reason}; install docker"
+            ),
+            Error::DockerFailed { status, stderr } => {
+                write!(
+                    f,
+                    "docker ps failed with {status}; check that docker is running and that this user can use it"
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits message:\n{}", block(stderr))?;
+                }
+                Ok(())
+            }
+            Error::DockerOutput { lines } => write!(
+                f,
+                "docker ps printed lines that wd cannot read; its output:\n{}",
+                block(lines)
+            ),
+            Error::OtherPlace {
+                name,
+                expected,
+                containers,
+                new,
+            } => {
+                let (with_dir, without_dir): (Vec<_>, Vec<_>) =
+                    containers.iter().partition(|(_, dir)| !dir.is(""));
+                let with_dir: Vec<Untrusted> = with_dir
+                    .into_iter()
+                    .map(|(id, dir)| {
+                        Untrusted::new(format!("{} {}", id.sanitized(), dir.sanitized()))
+                    })
+                    .collect();
+                let without_dir: Vec<Untrusted> =
+                    without_dir.into_iter().map(|(id, _)| id.clone()).collect();
+                let mut sections = Vec::new();
+                if !with_dir.is_empty() {
+                    sections.push(format!(
+                        "the containers and their working directories:\n{}",
+                        block(&with_dir)
+                    ));
+                }
+                if !without_dir.is_empty() {
+                    sections.push(format!(
+                        "the containers without the working directory label:\n{}",
+                        block(&without_dir)
+                    ));
+                }
+                writeln!(
+                    f,
+                    "a workspace in another place exists with the same name: the compose project wd-{} has containers whose working directory is not {}; {}",
+                    escape(name),
+                    quote(expected),
+                    sections.join("\n")
+                )?;
+                if *new {
+                    write!(
+                        f,
+                        "choose another name for the new workspace with --name <name>"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "run wd down {} in the root of that workspace, and remove its directory by hand",
+                        escape(name)
+                    )
+                }
+            }
             Error::ControlCopyMissing { name, control } => write!(
                 f,
                 "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",

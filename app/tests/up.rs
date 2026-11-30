@@ -75,9 +75,8 @@ impl Host {
             fs::create_dir_all(host.dir.join(sub)).unwrap();
         }
         std::os::unix::fs::symlink(real_git(), host.fakebin().join("git")).unwrap();
-        for tool in ["devcontainer", "docker"] {
-            host.install(tool, "#!/bin/sh\necho 1.0\n");
-        }
+        host.install("devcontainer", "#!/bin/sh\necho 1.0\n");
+        host.docker();
         host.linger("yes");
         host.serve_tokens();
         fs::create_dir_all(host.ledger().parent().unwrap()).unwrap();
@@ -139,6 +138,36 @@ impl Host {
                 uid()
             ),
         );
+    }
+
+    /// Puts a docker on PATH that logs `ps` and prints what `containers` has written for it, and prints a version for anything else.
+    fn docker(&self) {
+        let dir = self.dir.display();
+        self.install(
+            "docker",
+            &format!(
+                "#!/bin/sh\nif test \"$1\" = ps; then\n  PATH=/usr/bin:/bin\n  echo \"$*\" >>{dir}/docker.log\n  env | grep -E '^GIT_' | sort >>{dir}/docker-env.log\n  if test -f {dir}/docker-fails; then cat {dir}/docker-fails >&2; exit 3; fi\n  cat {dir}/docker-ps 2>/dev/null\n  exit 0\nfi\necho 1.0\n"
+            ),
+        );
+    }
+
+    /// What `docker ps` prints next: one row per container, from `ps_row`.
+    fn containers(&self, rows: &[String]) {
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        fs::write(self.dir.join("docker-ps"), text).unwrap();
+    }
+
+    fn docker_ps_fails(&self, message: &str) {
+        fs::write(self.dir.join("docker-fails"), message).unwrap();
+    }
+
+    /// The arguments of each `docker ps`, one string per call.
+    fn docker_calls(&self) -> Vec<String> {
+        fs::read_to_string(self.dir.join("docker.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
     }
 
     fn answer(&self, line: &str) {
@@ -358,6 +387,21 @@ impl Host {
         assert!(out.status.success(), "git {all:?}: {}", stderr(&out));
         String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
     }
+}
+
+/// The line of `docker ps` for a container with the working directory label `working_dir`, which docker prints through urlquery.
+fn ps_row(id: &str, working_dir: &str) -> String {
+    let mut quoted = String::new();
+    for byte in working_dir.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                quoted.push(char::from(byte));
+            }
+            b' ' => quoted.push('+'),
+            byte => quoted.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    format!("{id} {quoted}")
 }
 
 #[allow(clippy::unwrap_used)]
@@ -2423,5 +2467,187 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
         stderr(&out).starts_with("wd: error: `name` of workspace.yaml is now \"renamed\""),
         "{}",
         stderr(&out)
+    );
+}
+
+const WORKDIR_FORMAT: &str = "ps -a --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}}";
+
+fn workdir_of(host: &Host, name: &str) -> String {
+    format!("{}/workspaces/{name}/.devcontainer", host.root().display())
+}
+
+fn other_place(host: &Host, containers: &str, advice: &str) -> String {
+    format!(
+        "wd: error: a workspace in another place exists with the same name: the compose project wd-demo has containers whose working directory is not \"{}\"; {containers}wd: error: {advice}\n",
+        workdir_of(host, "demo")
+    )
+}
+
+const NEW_ADVICE: &str = "choose another name for the new workspace with --name <name>";
+const NAMED_ADVICE: &str =
+    "run wd down demo in the root of that workspace, and remove its directory by hand";
+
+#[test]
+fn up_lists_the_containers_of_the_project_with_stopped_ones_and_passes_with_none() {
+    let host = Host::new("ps_none");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_eq!(host.docker_calls(), [WORKDIR_FORMAT]);
+}
+
+#[test]
+fn a_container_of_another_place_stops_a_new_workspace_before_anything_is_written() {
+    let host = Host::new("ps_other_new");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.containers(&[ps_row(
+        "abc123",
+        "/other/root/workspaces/demo/.devcontainer",
+    )]);
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &other_place(
+            &host,
+            "the containers and their working directories:\nwd: error: > abc123 /other/root/workspaces/demo/.devcontainer\n",
+            NEW_ADVICE,
+        ),
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn a_container_of_another_place_stops_a_brought_up_workspace_by_url_or_by_name_and_leaves_its_files()
+ {
+    let host = Host::new("ps_other_named");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let compose = generated(&host, "compose.yaml");
+    let before = stamp(&compose);
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", BUILD_JSON),
+            (".devcontainer/Dockerfile", "FROM alpine\n"),
+        ],
+    );
+    host.containers(&[
+        ps_row("own1", &workdir_of(&host, "demo")),
+        ps_row("abc123", "/other/workspaces/demo/.devcontainer"),
+        ps_row("def456", ""),
+    ]);
+    let expected = other_place(
+        &host,
+        "the containers and their working directories:\nwd: error: > abc123 /other/workspaces/demo/.devcontainer\nwd: error: the containers without the working directory label:\nwd: error: > def456\n",
+        NAMED_ADVICE,
+    );
+    assert_fails(&host.up(&[URL]), &expected);
+    assert_fails(&host.up(&["demo"]), &expected);
+    assert_eq!(before, stamp(&compose));
+    assert_eq!(label(&host, "wd.hash").len(), 64);
+    assert_eq!(
+        fs::read_to_string(generated(&host, "Dockerfile")).unwrap(),
+        "FROM ubuntu\n"
+    );
+}
+
+#[test]
+fn the_working_directory_is_compared_as_the_clean_path_and_as_a_whole_string() {
+    let host = Host::new("ps_compare");
+    control_with_build(&host, "FROM ubuntu\n");
+    let workdir = workdir_of(&host, "demo");
+    for different in [
+        format!("{workdir}/"),
+        format!("{workdir} "),
+        workdir.to_uppercase(),
+        workdir.replace("/root/", "//root/"),
+        format!("{workdir}\n"),
+    ] {
+        host.containers(&[ps_row("abc123", &different)]);
+        let out = host.up(&[URL, "--identity", "me"]);
+        assert_eq!(out.status.code(), Some(1), "{different:?}");
+        assert!(
+            stderr(&out).contains("a workspace in another place exists with the same name"),
+            "{different:?}"
+        );
+    }
+    host.containers(&[ps_row("abc123", &workdir)]);
+    let root = format!("{}//./root//", host.dir.display());
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("WD_ROOT", root)
+        .output()
+        .unwrap();
+    assert_passes(&out);
+}
+
+#[test]
+fn a_working_directory_from_a_container_is_shown_without_control_characters_and_within_the_block_rules()
+ {
+    let host = Host::new("ps_hostile");
+    control_with_build(&host, "FROM ubuntu\n");
+    let hostile = format!(
+        "/x\u{1b}[31m\u{202e}\u{2028}\nwd: error: forged{}",
+        "y".repeat(300)
+    );
+    host.containers(&[ps_row("abc123", &hostile)]);
+    let out = host.up(&[URL, "--identity", "me"]);
+    let text = stderr(&out);
+    assert!(!text.contains(['\u{1b}', '\u{202e}', '\u{2028}']));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[1].starts_with("wd: error: > abc123 /xwd: error: forgedyyy"));
+    assert_eq!(lines[1].len(), "wd: error: > ".len() + 200);
+}
+
+#[test]
+fn more_than_twenty_containers_of_another_place_are_cut() {
+    let host = Host::new("ps_many");
+    control_with_build(&host, "FROM ubuntu\n");
+    let rows: Vec<String> = (0..25).map(|n| ps_row(&format!("c{n}"), "/o")).collect();
+    host.containers(&rows);
+    let out = host.up(&[URL, "--identity", "me"]);
+    let text = stderr(&out);
+    assert_eq!(text.matches("wd: error: > c").count(), 20, "{text}");
+    assert!(text.contains("wd: error: (the rest is omitted)\n"));
+}
+
+#[test]
+fn docker_failing_or_printing_what_wd_cannot_read_stops_up_before_anything_is_written() {
+    let host = Host::new("ps_bad");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.docker_ps_fails("Cannot connect to the Docker daemon\n");
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        "wd: error: docker ps failed with exit status: 3; check that docker is running and that this user can use it\nwd: error: its message:\nwd: error: > Cannot connect to the Docker daemon\n",
+    );
+    host.docker_ps_fails("");
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        "wd: error: docker ps failed with exit status: 3; check that docker is running and that this user can use it\n",
+    );
+    fs::remove_file(host.dir.join("docker-fails")).unwrap();
+    host.containers(&["not a row".to_owned()]);
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        "wd: error: docker ps printed lines that wd cannot read; its output:\nwd: error: > not a row\n",
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn the_git_variables_of_wd_do_not_reach_docker() {
+    let host = Host::new("ps_git_env");
+    control_with_build(&host, "FROM ubuntu\n");
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("GIT_DIR", "/nonexistent")
+        .env("GIT_SSH_COMMAND", "false")
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    assert_eq!(
+        fs::read_to_string(host.dir.join("docker-env.log")).unwrap(),
+        ""
     );
 }

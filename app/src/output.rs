@@ -38,6 +38,63 @@ fn write_lines(prefix: &str, text: &str) {
     }
 }
 
+/// A string that came from a container or from docker, whose content wd neither runs nor writes to a file. Its text leaves only to be compared or shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untrusted(String);
+
+impl Untrusted {
+    pub fn new(text: String) -> Untrusted {
+        Untrusted(text)
+    }
+
+    pub fn is(&self, expected: &str) -> bool {
+        self.0 == expected
+    }
+
+    /// The text without escape sequences, control characters, zero-width characters and the characters that change the direction or break the line, for a line of a quote block.
+    pub fn sanitized(&self) -> String {
+        sanitize(&self.0)
+    }
+}
+
+/// Drops CSI escape sequences (`ESC [` or U+009B, parameters, then a final byte), control characters, U+2028, U+2029, the bidirectional controls and the zero-width characters.
+fn sanitize(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let csi = c == '\u{9b}' || (c == '\u{1b}' && chars.next_if_eq(&'[').is_some());
+        if csi {
+            while let Some(next) = chars.peek() {
+                match next {
+                    '\u{20}'..='\u{3f}' => {
+                        chars.next();
+                    }
+                    '\u{40}'..='\u{7e}' => {
+                        chars.next();
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        } else if !c.is_control()
+            && !matches!(
+                c,
+                '\u{61c}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{feff}'
+            )
+        {
+            out.push(c);
+        }
+    }
+    out
+}
+
 const BLOCK_LINES: usize = 20;
 const BLOCK_WIDTH: usize = 200;
 
@@ -45,11 +102,7 @@ const BLOCK_WIDTH: usize = 200;
 pub fn quote_block(lines: &[String]) -> String {
     let mut out = String::new();
     for line in lines.iter().take(BLOCK_LINES) {
-        let shown: String = line
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(BLOCK_WIDTH)
-            .collect();
+        let shown: String = sanitize(line).chars().take(BLOCK_WIDTH).collect();
         out.push_str("> ");
         out.push_str(&shown);
         out.push('\n');
@@ -65,6 +118,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_untrusted_text_is_compared_whole_and_shown_without_control_characters() {
+        let text = Untrusted::new("a\x1b[31m\nb".to_owned());
+        assert!(text.is("a\x1b[31m\nb"));
+        assert!(!text.is("a[31mb"));
+        assert_eq!(text.sanitized(), "ab");
+    }
+
+    #[test]
+    fn escape_sequences_line_breaks_and_direction_controls_are_dropped() {
+        for (text, expected) in [
+            ("a\x1b[31;1mb\x1b[0m", "ab"),
+            ("a\x1b[?25lb\x1b[2Kc", "abc"),
+            ("a\u{9b}31mb", "ab"),
+            ("a\x1b[31", "a"),
+            ("a\x1b[31\nb", "ab"),
+            ("a\x1bb", "ab"),
+            ("a\u{2028}b\u{2029}c", "abc"),
+            ("a\u{202a}b\u{202e}c\u{2066}d\u{2069}e", "abcde"),
+            ("日本語\u{202d}", "日本語"),
+            ("a\u{200e}b\u{200f}c\u{61c}d", "abcd"),
+            ("a\u{200b}b\u{200c}c\u{200d}d\u{2060}e\u{feff}f", "abcdef"),
+        ] {
+            assert_eq!(
+                Untrusted::new(text.to_owned()).sanitized(),
+                expected,
+                "{text:?}"
+            );
+            assert_eq!(quote_block(&[text.to_owned()]), format!("> {expected}\n"));
+        }
+    }
+
+    #[test]
     fn escape_keeps_one_line() {
         assert_eq!(escape("a\nb\r\tc\"d\\"), "a\\nb\\r\\tc\\\"d\\\\");
         assert_eq!(escape("日本語"), "日本語");
@@ -76,7 +161,7 @@ mod tests {
         let lines = vec!["a\x1b[31m\nb".to_owned(), "x".repeat(300)];
         let block = quote_block(&lines);
         let mut rows = block.lines();
-        assert_eq!(rows.next(), Some("> a[31mb"));
+        assert_eq!(rows.next(), Some("> ab"));
         assert_eq!(rows.next().map(str::len), Some(2 + 200));
         let many: Vec<String> = (0..21).map(|n| n.to_string()).collect();
         let block = quote_block(&many);

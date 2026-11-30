@@ -1,6 +1,7 @@
 mod commands;
 mod config;
 mod control;
+mod docker;
 mod error;
 mod fs;
 mod ledger;
