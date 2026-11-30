@@ -172,6 +172,27 @@ fn a_different_root_is_refused_showing_both_and_nothing_changes() {
 }
 
 #[test]
+fn a_different_root_given_with_dot_dot_is_refused_showing_the_value_and_what_it_resolves_to() {
+    let dir = dir("conflict_dot_dot");
+    let root = dir.join("root");
+    assert_passes(&init(&dir, &["--root", text(&root)]));
+    let before = fs::read(config_yaml(&dir)).unwrap();
+    let config = text(&config_yaml(&dir)).to_owned();
+    let given = format!("{}/missing/../other", text(&dir));
+    let resolved = fs::canonicalize(&*dir).unwrap().join("other");
+    assert_fails(
+        &init(&dir, &["--root", &given]),
+        &format!(
+            "wd: error: \"{config}\" records the root \"{}\", but --root gives \"{given}\", which resolves to \"{}\"; nothing was written; to change the root, edit \"{config}\" yourself\n",
+            text(&root),
+            text(&resolved)
+        ),
+    );
+    assert!(!resolved.exists());
+    assert_eq!(fs::read(config_yaml(&dir)).unwrap(), before);
+}
+
+#[test]
 fn a_root_that_needs_quotes_is_written_quoted() {
     let dir = dir("quoted");
     let root = dir.join("a #b");
@@ -331,6 +352,35 @@ fn a_git_directory_reached_through_a_missing_component_and_dot_dot_is_refused() 
     assert!(!dir.join("nonexist").exists());
     assert!(!dir.join("g/controls").exists());
     assert!(!config_dir(&dir).exists());
+}
+
+#[test]
+fn a_root_with_dot_dot_is_accepted_and_written_as_the_path_it_resolves_to() {
+    let dir = dir("dot_dot");
+    let given = format!("{}/nonexist/../root", text(&dir));
+    assert_passes(&init(&dir, &["--root", &given]));
+    let resolved = fs::canonicalize(&*dir).unwrap().join("root");
+    assert!(resolved.join("controls").is_dir());
+    assert!(resolved.join("workspaces").is_dir());
+    assert!(!dir.join("nonexist").exists());
+    assert_eq!(
+        fs::read_to_string(config_yaml(&dir)).unwrap(),
+        format!("root: {}\n", text(&resolved))
+    );
+    assert_passes(&init(&dir, &["--root", &given]));
+}
+
+#[test]
+fn the_same_root_with_dot_dot_as_recorded_writes_nothing_and_passes() {
+    let dir = dir("same_dot_dot");
+    let given = format!("{}/nonexist/../root", text(&dir));
+    fs::create_dir_all(config_dir(&dir)).unwrap();
+    let recorded = format!("root: {given}\n");
+    fs::write(config_yaml(&dir), &recorded).unwrap();
+    assert_passes(&init(&dir, &["--root", &given]));
+    assert_eq!(fs::read_to_string(config_yaml(&dir)).unwrap(), recorded);
+    let resolved = fs::canonicalize(&*dir).unwrap().join("root");
+    assert!(resolved.join("controls").is_dir());
 }
 
 #[test]

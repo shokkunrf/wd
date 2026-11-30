@@ -51,12 +51,12 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         what: "the value of --root",
         value,
     })?;
-    let root = root::check(&value, &Source::Flag)?;
+    let (root, written) = root::check_for_init(&value, &Source::Flag)?;
     let config_dir = config::dir()?;
     let config_yaml = config_dir.join(config::CONFIG_YAML);
     let recorded = config::read_root(&config_yaml)?;
     if let Some(recorded) = &recorded {
-        same_root(&config_yaml, recorded, &root, &value)?;
+        same_root(&config_yaml, recorded, &root, &value, &written)?;
     }
     let ledger = config_dir.join(config::IDENTITIES_YAML);
     fs::regular_or_absent(&ledger).map_err(|err| Error::write(&ledger, err))?;
@@ -75,11 +75,11 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         reason: err.to_string(),
     })?;
     if recorded.is_none() {
-        let written = fs::write_new(&config_yaml, config::render(&value).as_bytes(), FILE_MODE)
+        let created = fs::write_new(&config_yaml, config::render(&written).as_bytes(), FILE_MODE)
             .map_err(|err| Error::write(&config_yaml, err))?;
         // Another process wrote config.yaml after it was read, so its value is checked again.
-        if !written && let Some(recorded) = config::read_root(&config_yaml)? {
-            same_root(&config_yaml, &recorded, &root, &value)?;
+        if !created && let Some(recorded) = config::read_root(&config_yaml)? {
+            same_root(&config_yaml, &recorded, &root, &value, &written)?;
         }
     }
     fs::write_new(&ledger, LEDGER_TEMPLATE.as_bytes(), FILE_MODE)
@@ -87,15 +87,22 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     Ok(())
 }
 
-/// Paths compare by components, so `/a/` and `/a` are the same root.
-fn same_root(config_yaml: &Path, recorded: &str, root: &Root, given: &str) -> Result<(), Error> {
-    if Path::new(recorded) == root.path() {
+/// Paths compare by components, so `/a/` and `/a` are the same root, and a recorded value with `..` is the same as the same value given again.
+fn same_root(
+    config_yaml: &Path,
+    recorded: &str,
+    root: &Root,
+    given: &str,
+    resolved: &str,
+) -> Result<(), Error> {
+    if Path::new(recorded) == Path::new(given) || Path::new(recorded) == root.path() {
         Ok(())
     } else {
         Err(Error::RootConflict {
             config: config_yaml.to_owned(),
             recorded: recorded.to_owned(),
             given: given.to_owned(),
+            resolved: (resolved != given).then(|| resolved.to_owned()),
         })
     }
 }
