@@ -76,7 +76,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
 - `src/commands/up.rs` — `up`サブコマンド
 - `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
-- `src/commands/up/scan.rs` — `workspaces/`の走査。各ディレクトリの記録を読み、実体化済みのcontrolを見つける
+- `src/commands/up/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すkitとエージェントのfeatureの参照と、controlがそれを挙げていないかの判定
 - `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
@@ -90,14 +90,14 @@ CIで検査しないものは、レビューで見る。
 - `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitに渡さず、wdが置くものだけを渡す
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
-- `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、文字列のままのパスとrealpathの祖先に`.git`が無いこと
+- `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと検査
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
-- `src/control.rs` — controlのコピーの作成とfetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
-- `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査。mode、パス名、個数と大きさの上限
+- `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
+- `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限
 - `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む
 - `src/workspace.rs` — workspace.yamlのキー表と値の書式の検査、`control`の参照と一意性の検査
 - `tests/` — 実行ファイルを子プロセスとして実行する結合テスト

@@ -31,9 +31,9 @@ fn reserved() -> Vec<&'static str> {
     ids
 }
 
-/// Whether `reference` names a feature that wd adds, whatever digest, tag or case it has, since the devcontainer CLI lowercases a reference.
+/// Whether `reference` names a feature that wd adds, whatever digest, tag or case it has, since the devcontainer CLI lowercases a reference with JavaScript's toLowerCase, which is Unicode.
 pub(super) fn is_reserved(reference: &str) -> bool {
-    let id = strip(reference).to_ascii_lowercase();
+    let id = strip(reference).to_lowercase();
     reserved().into_iter().any(|reserved| reserved == id)
 }
 
@@ -81,6 +81,7 @@ mod tests {
             "ghcr.io/shokkunrf/devcontainer-features/claude-code:9.9.9",
             "ghcr.io/shokkunrf/devcontainer-features/claude-code",
             "GHCR.io/ShokkunRF/WD/Wd:1",
+            "ghcr.io/shok\u{212a}unrf/wd/wd:1",
             "ghcr.io/shokkunrf/devcontainer-features/Claude-Code@sha256:0123",
         ] {
             assert!(is_reserved(reference), "{reference}");

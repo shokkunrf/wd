@@ -86,7 +86,10 @@ pub enum Problem {
     JsonTooLarge {
         size: u64,
     },
-    ComposeYaml,
+    /// The path is, or is under, the compose.yaml that wd writes.
+    ComposeYaml {
+        path: String,
+    },
     /// Something is under a directory named like the lock file, which only the devcontainer CLI writes.
     LockDirectory {
         path: String,
@@ -179,7 +182,7 @@ fn check(records: Vec<Record>) -> Result<Vec<Entry>, Problem> {
             reason,
         })?;
         if path.split('/').next() == Some(COMPOSE) {
-            return Err(Problem::ComposeYaml);
+            return Err(Problem::ComposeYaml { path: shown });
         }
         if entries.len() >= MAX_FILES {
             return Err(Problem::TooManyFiles { path: shown });
@@ -387,7 +390,9 @@ mod tests {
     fn compose_yaml_overlaps_the_file_wd_writes() {
         assert_eq!(
             problem(&[json(), line("100644", ".devcontainer/compose.yaml", 1)]),
-            Problem::ComposeYaml
+            Problem::ComposeYaml {
+                path: ".devcontainer/compose.yaml".into()
+            }
         );
         assert!(
             parse(&listing(&[
@@ -403,7 +408,9 @@ mod tests {
     fn a_directory_named_compose_yaml_overlaps_the_file_wd_writes() {
         assert_eq!(
             problem(&[json(), line("100644", ".devcontainer/compose.yaml/x", 1)]),
-            Problem::ComposeYaml
+            Problem::ComposeYaml {
+                path: ".devcontainer/compose.yaml/x".into()
+            }
         );
         assert!(
             parse(&listing(&[

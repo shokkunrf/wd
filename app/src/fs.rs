@@ -170,17 +170,9 @@ pub fn create_dir_all(path: &Path, mode: u32) -> io::Result<()> {
 #[allow(clippy::disallowed_methods)]
 pub fn ensure_dir(path: &Path) -> Result<(), DirError> {
     match std::fs::create_dir(path) {
-        Ok(()) => return Ok(()),
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(DirError::Io(err)),
-    }
-    let meta = std::fs::symlink_metadata(path).map_err(DirError::Io)?;
-    if meta.file_type().is_symlink() {
-        Err(DirError::Symlink)
-    } else if meta.is_dir() {
-        Ok(())
-    } else {
-        Err(DirError::NotDir)
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => check_dir(path),
+        Err(err) => Err(DirError::Io(err)),
     }
 }
 
@@ -259,7 +251,9 @@ pub fn list_dir(dir: &Path) -> Result<Vec<(OsString, Kind)>, DirError> {
     }
     let through_handle = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
     let mut entries = Vec::new();
-    for entry in std::fs::read_dir(&through_handle).map_err(DirError::Io)? {
+    for entry in
+        std::fs::read_dir(&through_handle).map_err(|err| DirError::Io(proc_unavailable(&err)))?
+    {
         let entry = entry.map_err(DirError::Io)?;
         let kind = entry.file_type().map_err(DirError::Io)?;
         let kind = if kind.is_symlink() {
@@ -275,6 +269,13 @@ pub fn list_dir(dir: &Path) -> Result<Vec<(OsString, Kind)>, DirError> {
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)
+}
+
+/// Names /proc as the cause, since the error of a missing /proc is NotFound, which would read as a missing directory.
+fn proc_unavailable(err: &io::Error) -> io::Error {
+    io::Error::other(format!(
+        "cannot list through /proc/self/fd; check that /proc is mounted: {err}"
+    ))
 }
 
 /// A file or directory under a directory, with its path relative to that directory.
@@ -477,5 +478,15 @@ mod tests {
         assert_eq!(regular_mode(&path).unwrap(), Some(0o600));
         assert_eq!(read_nofollow(&path, 10).unwrap(), Some(b"two".to_vec()));
         assert_eq!(list_dir(&scratch.0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_missing_proc_is_not_reported_as_a_missing_directory() {
+        let err = proc_unavailable(&io::Error::from(ErrorKind::NotFound));
+        assert_ne!(err.kind(), ErrorKind::NotFound);
+        assert!(
+            err.to_string()
+                .starts_with("cannot list through /proc/self/fd; check that /proc is mounted: ")
+        );
     }
 }
