@@ -58,6 +58,18 @@ pub enum Error {
     },
     /// Standard input cannot be read.
     Stdin(io::Error),
+    /// An environment variable that the generated compose.yaml gives the container is missing or has a value that cannot be used.
+    ContainerEnv {
+        name: &'static str,
+        reason: String,
+    },
+    /// The token socket in the container did not issue a token.
+    TokenSocket {
+        socket: PathBuf,
+        reason: String,
+    },
+    /// The operation of the credential helper is missing.
+    NoOperation,
     /// The push is to the branch that origin/HEAD points to.
     ProtectedPush {
         remote: String,
@@ -480,6 +492,19 @@ impl fmt::Display for Error {
             Error::BadWorkspaceVar { reason } => write!(
                 f,
                 "WD_WORKSPACE is not usable: {reason}; run wd down and then wd up on the host to write the generated files again"
+            ),
+            Error::ContainerEnv { name, reason } => write!(
+                f,
+                "{name} {reason}; the container was not made by wd up or its environment was changed; run wd down and then wd up on the host"
+            ),
+            Error::TokenSocket { socket, reason } => write!(
+                f,
+                "the token socket {} did not issue a token: {reason}; if the socket is gone, run wd down and then wd up on the host, otherwise check the issuer on the host",
+                quote_path(socket)
+            ),
+            Error::NoOperation => write!(
+                f,
+                "missing operation of the credential helper; git gives get, store or erase"
             ),
             Error::Stdin(err) => write!(f, "cannot read standard input: {err}"),
             Error::ProtectedPush { remote, branch } => write!(

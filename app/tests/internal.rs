@@ -3,8 +3,14 @@
 
 use std::fs;
 use std::io::Write;
+#[cfg(debug_assertions)]
+use std::io::{BufRead, BufReader};
+#[cfg(debug_assertions)]
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+#[cfg(debug_assertions)]
+use std::sync::{Arc, Mutex};
 
 const WD: &str = env!("CARGO_BIN_EXE_wd");
 
@@ -63,20 +69,32 @@ impl Scratch {
     }
 }
 
-#[allow(clippy::unwrap_used)]
 fn wd_with(args: &[&str], workspace: Option<&str>, stdin: &[u8]) -> Output {
+    let env: Vec<(&str, &str)> = workspace
+        .map(|name| ("WD_WORKSPACE", name))
+        .into_iter()
+        .collect();
+    wd_env(args, &env, stdin)
+}
+
+/// Runs wd with exactly the WD_ variables of `env`, whatever the test runs under.
+#[allow(clippy::unwrap_used)]
+fn wd_env(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
     let mut command = Command::new(WD);
     command
         .args(args)
         .env_remove("WD_WORKSPACE")
+        .env_remove("WD_IDENTITY")
+        .env_remove("WD_TOKEN_REPOS")
+        .env_remove("WD_TEST_TOKEN_SOCKET")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(workspace) = workspace {
-        command.env("WD_WORKSPACE", workspace);
-    }
     let mut child = command.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // A wd that stops before it reads its input closes the pipe, which is no failure of the test.
+    #[allow(clippy::let_underscore_must_use)]
+    let _ = child.stdin.take().unwrap().write_all(stdin);
     child.wait_with_output().unwrap()
 }
 
@@ -484,4 +502,306 @@ fn the_hook_needs_both_arguments_and_no_more() {
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(stderr_of(&out).starts_with("wd: error: "), "{args:?}");
     }
+}
+
+#[cfg(debug_assertions)]
+const TOKEN: &str = "ghs_tok123";
+
+#[cfg(debug_assertions)]
+/// A token socket that answers each connection with `answer` and records the request lines, from a thread that outlives the test.
+#[allow(clippy::unwrap_used)]
+fn fake_issuer(socket: &Path, answer: &str) -> Arc<Mutex<Vec<String>>> {
+    let requests: Arc<Mutex<Vec<String>>> = Arc::default();
+    let listener = UnixListener::bind(socket).unwrap();
+    let seen = Arc::clone(&requests);
+    let answer = answer.to_owned();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            seen.lock().unwrap().push(line);
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    requests
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::unwrap_used)]
+fn lines_of(requests: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    requests.lock().unwrap().clone()
+}
+
+#[cfg(debug_assertions)]
+fn ok_answer() -> String {
+    format!("ok {TOKEN} 2026-01-01T00:00:00Z\n")
+}
+
+#[cfg(debug_assertions)]
+const GITHUB: &[u8] = b"protocol=https\nhost=github.com\n\n";
+
+#[cfg(debug_assertions)]
+/// The environment of a container whose token socket is `socket`.
+fn container(socket: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("WD_WORKSPACE", "demo"),
+        ("WD_IDENTITY", "bot"),
+        ("WD_TOKEN_REPOS", "autopilot-sandbox wd"),
+        ("WD_TEST_TOKEN_SOCKET", socket),
+    ]
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::unwrap_used)]
+fn run_credential(op: &str, env: &[(&str, &str)], stdin: &[u8]) -> Output {
+    wd_env(&["internal", "credential", op], env, stdin)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn get_answers_github_over_https_with_a_token_for_the_repos_of_the_workspace() {
+    let scratch = Scratch::new("cred-get");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let socket = socket.to_str().unwrap();
+    let out = run_credential(
+        "get",
+        &container(socket),
+        b"protocol=https\nhost=github.com\nusername=old\n\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!("username=x-access-token\npassword={TOKEN}\n")
+    );
+    assert!(out.stderr.is_empty());
+    assert_eq!(lines_of(&requests), ["token bot autopilot-sandbox wd\n"]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn get_for_anything_else_prints_nothing_and_asks_nobody() {
+    let scratch = Scratch::new("cred-other");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let socket = socket.to_str().unwrap();
+    for input in [
+        &b"protocol=http\nhost=github.com\n\n"[..],
+        b"protocol=https\nhost=example.com\n\n",
+        b"protocol=ssh\nhost=github.com\n\n",
+        b"\n",
+        b"",
+    ] {
+        let out = run_credential("get", &container(socket), input);
+        assert_eq!(out.status.code(), Some(0), "{input:?}");
+        assert!(out.stdout.is_empty(), "{input:?}");
+        assert!(out.stderr.is_empty(), "{input:?}");
+    }
+    assert!(lines_of(&requests).is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn store_erase_and_an_unknown_operation_are_ignored() {
+    let scratch = Scratch::new("cred-ignored");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let socket = socket.to_str().unwrap();
+    for op in ["store", "erase", "capability", "GET"] {
+        let input = b"protocol=https\nhost=github.com\nusername=x\npassword=y\n\n";
+        let out = run_credential(op, &container(socket), input);
+        assert_eq!(out.status.code(), Some(0), "{op}");
+        assert!(out.stdout.is_empty(), "{op}");
+        assert!(out.stderr.is_empty(), "{op}");
+    }
+    assert!(lines_of(&requests).is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_operation_is_required_and_alone() {
+    for args in [
+        &["internal", "credential"][..],
+        &["internal", "credential", "get", "extra"],
+        &["internal", "credential", "--get"],
+    ] {
+        let out = wd_env(args, &[("WD_WORKSPACE", "demo")], GITHUB);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty());
+        assert!(stderr_of(&out).starts_with("wd: error: "), "{args:?}");
+    }
+    let out = wd_env(
+        &["internal", "credential"],
+        &[("WD_WORKSPACE", "demo")],
+        b"",
+    );
+    assert_eq!(
+        stderr_of(&out),
+        "wd: error: missing operation of the credential helper; git gives get, store or erase\n"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn get_without_a_usable_identity_or_repos_stops_before_asking() {
+    let scratch = Scratch::new("cred-env");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let socket = socket.to_str().unwrap();
+    let without = |name: &str| -> Vec<(&str, &str)> {
+        container(socket)
+            .into_iter()
+            .filter(|(key, _)| *key != name)
+            .collect()
+    };
+    let with = |name: &'static str, value: &'static str| -> Vec<(&str, &str)> {
+        let mut env = without(name);
+        env.push((name, value));
+        env
+    };
+    for (env, expected) in [
+        (without("WD_IDENTITY"), "WD_IDENTITY is not set; "),
+        (
+            with("WD_IDENTITY", "Bot"),
+            "WD_IDENTITY \"Bot\" is not a canonical name",
+        ),
+        (
+            with("WD_IDENTITY", ""),
+            "WD_IDENTITY \"\" is not a canonical name",
+        ),
+        (without("WD_TOKEN_REPOS"), "WD_TOKEN_REPOS is not set; "),
+        (with("WD_TOKEN_REPOS", ""), "WD_TOKEN_REPOS has no repo; "),
+        (
+            with("WD_TOKEN_REPOS", " \n"),
+            "WD_TOKEN_REPOS has no repo; ",
+        ),
+        (
+            with("WD_TOKEN_REPOS", "ok a/b"),
+            "WD_TOKEN_REPOS has \"a/b\", which is not a repo name",
+        ),
+        (
+            with("WD_TOKEN_REPOS", "ok\u{b}\n x"),
+            "WD_TOKEN_REPOS has \"ok\\u{b}\", which is not a repo name",
+        ),
+    ] {
+        let out = run_credential("get", &env, GITHUB);
+        assert_eq!(out.status.code(), Some(1), "{expected}");
+        assert!(out.stdout.is_empty());
+        let stderr = stderr_of(&out);
+        assert!(
+            stderr.starts_with(&format!("wd: error: {expected}")),
+            "{expected}: {stderr}"
+        );
+        assert!(
+            stderr.contains("run wd down and then wd up on the host"),
+            "{stderr}"
+        );
+    }
+    assert!(lines_of(&requests).is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_failing_issuer_stops_get_without_showing_a_token() {
+    let scratch = Scratch::new("cred-fail");
+    let gone = scratch.path("gone.sock");
+    let denied = scratch.path("denied.sock");
+    fake_issuer(&denied, "err identity is not github-app type: bot\n");
+    let garbled = scratch.path("garbled.sock");
+    fake_issuer(&garbled, "ok ghs_secret\n");
+    for (socket, expected) in [
+        (&gone, "cannot connect: No such file or directory"),
+        (
+            &denied,
+            "the issuer answered: identity is not github-app type: bot",
+        ),
+        (
+            &garbled,
+            "the answer is neither `ok <token> <expires>` nor `err <reason>`",
+        ),
+    ] {
+        let path = socket.to_str().unwrap();
+        let out = run_credential("get", &container(path), GITHUB);
+        assert_eq!(out.status.code(), Some(1), "{expected}");
+        assert!(out.stdout.is_empty());
+        let stderr = stderr_of(&out);
+        assert!(
+            stderr.starts_with(&format!(
+                "wd: error: the token socket \"{path}\" did not issue a token: {expected}"
+            )),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("ghs_secret"));
+    }
+}
+
+#[cfg(debug_assertions)]
+/// `git credential fill` for `input` with the shell wrapper form of the helper, without any network.
+#[allow(clippy::unwrap_used)]
+fn git_fill(scratch: &Scratch, env: &[(&str, &str)], input: &str) -> Output {
+    let helper = scratch.path("git-credential-wd");
+    fs::write(
+        &helper,
+        format!("#!/bin/sh\nexec '{WD}' internal credential \"$@\"\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut command = scratch.git_command(&scratch.dir);
+    command
+        .args(["credential", "fill"])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "credential.helper")
+        .env("GIT_CONFIG_VALUE_0", &helper)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn git_fills_a_github_credential_from_the_helper_and_nothing_for_other_hosts() {
+    let scratch = Scratch::new("cred-git");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let socket = socket.to_str().unwrap();
+    let out = git_fill(
+        &scratch,
+        &container(socket),
+        "protocol=https\nhost=github.com\npath=o/r.git\n\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("username=x-access-token\n"), "{stdout}");
+    assert!(stdout.contains(&format!("password={TOKEN}\n")), "{stdout}");
+    assert_eq!(lines_of(&requests), ["token bot autopilot-sandbox wd\n"]);
+
+    let out = git_fill(
+        &scratch,
+        &container(socket),
+        "protocol=https\nhost=example.com\n\n",
+    );
+    assert_ne!(out.status.code(), Some(0));
+    let stdout = String::from_utf8(out.stdout.clone()).unwrap();
+    assert!(!stdout.contains(TOKEN), "{stdout}");
+    assert!(
+        stderr_of(&out).contains("terminal prompts disabled"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert_eq!(lines_of(&requests).len(), 1);
 }
