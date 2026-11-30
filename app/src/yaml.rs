@@ -286,14 +286,20 @@ pub fn write_scalar(text: &str) -> String {
     quoted
 }
 
-fn utf8_error(bytes: &[u8], valid_up_to: usize) -> Error {
-    let prefix = &bytes[..valid_up_to];
-    let line = 1 + prefix.iter().filter(|byte| **byte == b'\n').count();
-    let start = prefix
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map_or(0, |index| index + 1);
-    let column = 1 + String::from_utf8_lossy(&prefix[start..]).chars().count();
+pub fn utf8_error(bytes: &[u8], valid_up_to: usize) -> Error {
+    let prefix = String::from_utf8_lossy(&bytes[..valid_up_to]);
+    let prefix = prefix.strip_prefix('\u{feff}').unwrap_or(&prefix);
+    let (mut line, mut column) = (1, 1);
+    let mut chars = prefix.chars().peekable();
+    while let Some(c) = chars.next() {
+        // A CRLF breaks the line once, at its LF; the byte after the prefix is not an LF.
+        if c == '\n' || (c == '\r' && chars.peek() != Some(&'\n')) {
+            line += 1;
+            column = 1;
+        } else {
+            column += 1;
+        }
+    }
     Error::new(Pos { line, column }, "the file is not valid UTF-8")
 }
 
