@@ -63,6 +63,41 @@ pub fn run(root: &Root) -> Result<Vec<Found>, Error> {
     Err(Error::WorkspaceScan { broken, bad_names })
 }
 
+/// The record of the workspace `name` alone, which `wd up <name>` reads without looking at other workspaces.
+pub fn one(root: &Root, name: &Name) -> Result<Found, Error> {
+    let not_brought_up = || Error::NotMaterialized {
+        name: name.as_str().to_owned(),
+    };
+    let workspaces = root.workspaces();
+    match fs::check_dir(&workspaces) {
+        Ok(()) => {}
+        Err(DirError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(not_brought_up());
+        }
+        Err(err) => return Err(Error::dir("read", &workspaces, err)),
+    }
+    let dir = workspaces.join(name.as_str());
+    let record = match fs::check_dir(&dir) {
+        Ok(()) => read_record(&dir),
+        Err(DirError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(not_brought_up());
+        }
+        Err(DirError::Io(err)) => return Err(Error::dir("read", &dir, DirError::Io(err))),
+        Err(DirError::Symlink) => Err("it is a symlink".to_owned()),
+        Err(DirError::NotDir) => Err("it is not a directory".to_owned()),
+    };
+    match record {
+        Ok(record) => Ok(Found {
+            name: name.clone(),
+            record,
+        }),
+        Err(reason) => Err(Error::NoRecord {
+            name: name.as_str().to_owned(),
+            reason,
+        }),
+    }
+}
+
 /// The record in `.devcontainer/compose.yaml` of the workspace directory, or why it cannot be used.
 fn read_record(workspace_dir: &Path) -> Result<Record, String> {
     let dir = workspace_dir.join(".devcontainer");

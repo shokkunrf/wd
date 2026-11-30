@@ -91,9 +91,6 @@ pub enum Error {
         url_reason: String,
         name_reason: String,
     },
-    UpByName {
-        name: String,
-    },
     IdentityRequired {
         url: String,
     },
@@ -145,6 +142,23 @@ pub enum Error {
     },
     BadName {
         reason: String,
+    },
+    /// `--name` was given with a workspace name instead of a URL.
+    NameWithName,
+    /// `wd up <name>` found no workspace directory of that name.
+    NotMaterialized {
+        name: String,
+    },
+    /// The directory of the workspace has no record that passes.
+    NoRecord {
+        name: String,
+        reason: String,
+    },
+    /// `wd up <name>` found that the control copy of the record is not there.
+    ControlCopyMissing {
+        name: String,
+        /// `<host>/<owner>/<repo>` of the control.
+        control: String,
     },
     /// `--name` differs from the name that the workspace already has.
     AlreadyMaterialized {
@@ -267,6 +281,15 @@ fn show(path: &Path) -> String {
 
 fn quote_path(path: &Path) -> String {
     quote(&path.to_string_lossy())
+}
+
+/// The line for a workspace directory that has no record that passes.
+fn no_record(name: &str, reason: &str) -> String {
+    format!(
+        "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
+        quote(name),
+        escape(name)
+    )
 }
 
 /// How to close a workspace whose control no longer says what it was brought up from, for the workspace named `name`.
@@ -424,11 +447,6 @@ impl fmt::Display for Error {
                 "{} is neither the URL of a control nor the name of a workspace\nas a URL: {url_reason}\nas a name: {name_reason}",
                 quote(arg)
             ),
-            Error::UpByName { name } => write!(
-                f,
-                "wd up {} names a workspace, which this version of wd cannot bring up yet; give the control's URL: wd up <URL> --identity <key>",
-                quote(name)
-            ),
             Error::IdentityRequired { url } => write!(
                 f,
                 "wd up {} brings up a new workspace, so it needs --identity <key>; choose a key under `identities` in ~/.config/wd/identities.yaml",
@@ -529,12 +547,7 @@ impl fmt::Display for Error {
             }
             Error::WorkspaceScan { broken, bad_names } => {
                 for (name, reason) in broken {
-                    writeln!(
-                        f,
-                        "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
-                        quote(name),
-                        escape(name)
-                    )?;
+                    writeln!(f, "{}", no_record(name, reason))?;
                 }
                 for name in bad_names {
                     writeln!(
@@ -549,6 +562,22 @@ impl fmt::Display for Error {
                 )
             }
             Error::BadName { reason } => write!(f, "--name is invalid: {reason}"),
+            Error::NameWithName => write!(
+                f,
+                "--name is only for wd up with a URL, since a workspace that wd up names already has its name; remove --name"
+            ),
+            Error::NotMaterialized { name } => write!(
+                f,
+                "the workspace {} is not brought up on this host; run wd up <URL> --identity <key> first",
+                quote(name)
+            ),
+            Error::NoRecord { name, reason } => write!(f, "{}", no_record(name, reason)),
+            Error::ControlCopyMissing { name, control } => write!(
+                f,
+                "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",
+                quote(name),
+                quote(control)
+            ),
             Error::AlreadyMaterialized { name } => write!(
                 f,
                 "the control is already brought up as {}; run wd up without --name, or with --name {}",
