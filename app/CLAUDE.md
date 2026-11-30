@@ -85,6 +85,8 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
 - `src/commands/up/sha256.rs` — SHA-256。生成物のハッシュに使う
 - `src/commands/validate.rs` — `validate`サブコマンド
+- `src/commands/internal.rs` — `wd internal <動詞>`の動詞のモジュールの宣言。動詞は`src/commands/internal/`に置き、動く場所はどれもコンテナの中
+- `src/commands/internal/pre_push.rs` — `internal pre-push <remote> <url>`。gitがhookの標準入力に渡す行の転送先のrefを読む（ローカルのrefだけが空白を含んでよい）。hookの環境の`GIT_DIR`が指すrepoの`origin/HEAD`が指すブランチへのpushを拒む。`--git-dir`でのpushでも、作業ディレクトリのrepoではなくpush先のrepoで判定するためである。`GIT_DIR`が無いときと、`origin/HEAD`が決まらないときは、どのpushも判定できないので拒む
 - `src/error.rs` — エラーの型
 - `src/output.rs` — 標準出力と標準エラーへの書き込み。コンテナ由来の文字列を包む型と、引用ブロック
 - `src/docker.rs` — `docker ps`でのcompose projectのコンテナの列挙。記録の5つのラベルとworking_dirのラベルはurlqueryで受け取り、未検証の型に包む
@@ -92,7 +94,7 @@ CIで検査しないものは、レビューで見る。
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
 - `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。`capture`（devcontainerとdockerとloginctlの呼び出し）も、作業ディレクトリを`/`にして`PATH`を同じように絞る。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
 - `src/exec.rs` — `devcontainer`に渡す`--workspace-folder`と`--config`のパス
-- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
+- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む

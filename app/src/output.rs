@@ -19,6 +19,42 @@ pub fn quote(text: &str) -> String {
     format!("\"{}\"", escape(text))
 }
 
+/// The most characters of a value from outside that a line of an error of `wd internal` holds, so that the line stays within what the host shows.
+pub const CLIP: usize = 60;
+
+/// The first `max` characters of `text`, and `...` when there were more.
+pub fn clip(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().nth(max).is_some() {
+        out.push_str("...");
+    }
+    out
+}
+
+/// The most characters that a line of an error of `wd internal` holds after its `wd: error: ` prefix, which leaves a margin to the 200 that the host shows.
+pub const LINE_MAX: usize = 179;
+
+/// The least room that `fit` leaves for the text.
+const MIN_ROOM: usize = 20;
+
+/// `head` and `text`, with `text` cut so that the line stays within `LINE_MAX`.
+pub fn fit(head: &str, text: &str) -> String {
+    let room = LINE_MAX.saturating_sub(head.chars().count()).max(MIN_ROOM);
+    if text.chars().count() <= room {
+        format!("{head}{text}")
+    } else {
+        format!("{head}{}", clip(text, room - 3))
+    }
+}
+
+/// Like `fit`, with what follows the first `; ` of `reason` on a line of its own, since it is the rule or the step that the reason gives.
+pub fn fit_lines(head: &str, reason: &str) -> String {
+    match reason.split_once("; ") {
+        Some((problem, rest)) => format!("{}\n{}", fit(head, problem), fit("", rest)),
+        None => fit(head, reason),
+    }
+}
+
 /// Writes one `wd: error: ` line per line of the message.
 pub fn report(err: &Error) {
     write_lines("wd: error: ", &err.to_string());
