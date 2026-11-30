@@ -5,9 +5,24 @@ use std::path::{Path, PathBuf};
 
 use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
-use crate::output::{Untrusted, escape, quote, quote_block};
+use crate::output::{Untrusted, escape, quote, quote_block, shell_word};
 use crate::root;
 use crate::yaml;
+
+/// The containers that must be recreated, and how to look inside the running ones first.
+#[derive(Debug)]
+pub struct Recreate {
+    pub name: String,
+    /// Whether a container is not stopped, which `paused` and `restarting` are not either.
+    pub running: bool,
+    /// Whether a container is in the state `running`, so that `devcontainer exec` can enter it.
+    pub enter: bool,
+    /// The ID and the state of each container.
+    pub containers: Vec<(Untrusted, Untrusted)>,
+    /// The `--workspace-folder` and the `--config` of the devcontainer CLI for the workspace.
+    pub folder: String,
+    pub config: String,
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -153,6 +168,24 @@ pub enum Error {
     NoRecord {
         name: String,
         reason: String,
+    },
+    /// `--identity` differs from the record, which was rewritten, and a container was made with the recorded one.
+    IdentityChanged {
+        recorded: String,
+        given: String,
+        /// The `wd.identity` of the containers, each once.
+        made_with: Vec<String>,
+        recreate: Box<Recreate>,
+    },
+    /// The labels of a container of the workspace do not form a record.
+    ContainerRecordBroken {
+        name: String,
+        /// The ID of each container and the first label that fails.
+        containers: Vec<(Untrusted, &'static str)>,
+    },
+    /// A container of the workspace does not carry the hash of the generated files.
+    Differs {
+        recreate: Box<Recreate>,
     },
     /// docker cannot be run to list the containers of a project.
     DockerSpawn {
@@ -303,6 +336,43 @@ fn show(path: &Path) -> String {
 
 fn quote_path(path: &Path) -> String {
     quote(&path.to_string_lossy())
+}
+
+impl Recreate {
+    /// What to do to recreate the containers. Work in a container that is not stopped is not known to be saved, since wd does not ask the container, so the person checks first and `down` is told to go on.
+    fn steps(&self) -> String {
+        let name = escape(&self.name);
+        if !self.running {
+            format!("run wd down {name} and then wd up {name}")
+        } else if self.enter {
+            format!(
+                "check inside the container that the work is saved, then run wd down {name} --force and then wd up {name}"
+            )
+        } else {
+            format!(
+                "the container is paused or restarting, so it cannot be entered; make it run with docker and check inside that the work is saved, then run wd down {name} --force and then wd up {name}"
+            )
+        }
+    }
+
+    /// The containers, and the command line that enters a running one, which comes before they are removed.
+    fn show(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines: Vec<Untrusted> = self
+            .containers
+            .iter()
+            .map(|(id, state)| Untrusted::new(format!("{} {}", id.sanitized(), state.sanitized())))
+            .collect();
+        write!(f, "\nthe containers and their states:\n{}", block(&lines))?;
+        if self.enter {
+            write!(
+                f,
+                "\nto look inside a running container first, for example to save work, run: devcontainer exec --workspace-folder {} --config {} -- bash",
+                shell_word(&self.folder),
+                shell_word(&self.config)
+            )?;
+        }
+        Ok(())
+    }
 }
 
 /// Lines that came from docker as a quote block, which ends with a newline.
@@ -600,6 +670,74 @@ impl fmt::Display for Error {
                 quote(name)
             ),
             Error::NoRecord { name, reason } => write!(f, "{}", no_record(name, reason)),
+            Error::IdentityChanged {
+                recorded,
+                given,
+                made_with,
+                recreate,
+            } => {
+                let made_with: Vec<String> = made_with.iter().map(|name| quote(name)).collect();
+                write!(
+                    f,
+                    "the identity of the workspace {} is now {} instead of {}, and the record is rewritten, but its container was made with {}; it must be recreated: {}",
+                    quote(&recreate.name),
+                    quote(given),
+                    quote(recorded),
+                    made_with.join(" and "),
+                    recreate.steps()
+                )?;
+                recreate.show(f)
+            }
+            Error::Differs { recreate } => {
+                if recreate.running {
+                    let name = quote(&recreate.name);
+                    let which = if recreate.enter {
+                        format!("the running container of the workspace {name}")
+                    } else {
+                        format!("a container of the workspace {name} that is not stopped")
+                    };
+                    write!(
+                        f,
+                        "{which} differs from the generated files, so it must be recreated, and wd cannot tell whether it holds work that is not saved: {}",
+                        recreate.steps()
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "the workspace {} has a stopped container that differs from the generated files, so it must be recreated: {}",
+                        quote(&recreate.name),
+                        recreate.steps()
+                    )?;
+                }
+                recreate.show(f)
+            }
+            Error::ContainerRecordBroken { name, containers } => {
+                let mut labels: Vec<&str> = Vec::new();
+                for (_, label) in containers {
+                    if !labels.contains(label) {
+                        labels.push(label);
+                    }
+                }
+                write!(
+                    f,
+                    "the record on these containers of the workspace {} is broken; for each, the first label that fails:",
+                    quote(name)
+                )?;
+                for label in labels {
+                    let ids: Vec<Untrusted> = containers
+                        .iter()
+                        .filter(|(_, own)| *own == label)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    write!(f, "\n{label} is missing or malformed in:\n{}", block(&ids))?;
+                }
+                write!(
+                    f,
+                    "\nrun wd down {} --force, and then wd up {}",
+                    escape(name),
+                    escape(name)
+                )
+            }
             Error::DockerSpawn { reason } => write!(
                 f,
                 "cannot run docker to list the containers: {reason}; install docker"

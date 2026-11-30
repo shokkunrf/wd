@@ -51,6 +51,11 @@ impl Untrusted {
         self.0 == expected
     }
 
+    /// The text as it is, for the check that makes a validated value from it, and for nothing else.
+    pub fn to_check(&self) -> &str {
+        &self.0
+    }
+
     /// The text without escape sequences, control characters, zero-width characters and the characters that change the direction or break the line, for a line of a quote block.
     pub fn sanitized(&self) -> String {
         sanitize(&self.0)
@@ -93,6 +98,20 @@ fn sanitize(text: &str) -> String {
         }
     }
     out
+}
+
+/// `word` as one word of a POSIX shell, quoted when it starts with `=` since zsh expands that to a command's path.
+pub fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && !word.starts_with('=')
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
 }
 
 /// What follows a line of a block that had more characters than are shown.
@@ -181,5 +200,16 @@ mod tests {
         assert_eq!(block.lines().count(), 21);
         assert!(block.ends_with("> 19\n(the rest is omitted)\n"));
         assert_eq!(quote_block(&many[..20]).lines().count(), 20);
+    }
+
+    #[test]
+    fn a_word_is_quoted_for_the_shell_only_when_it_needs_it() {
+        assert_eq!(shell_word("/a/b-c_d.json"), "/a/b-c_d.json");
+        assert_eq!(shell_word("/my root/x"), "'/my root/x'");
+        assert_eq!(shell_word("/it's"), "'/it'\\''s'");
+        assert_eq!(shell_word("/a$b"), "'/a$b'");
+        assert_eq!(shell_word("=wd-work"), "'=wd-work'");
+        assert_eq!(shell_word("a=b"), "a=b");
+        assert_eq!(shell_word(""), "''");
     }
 }

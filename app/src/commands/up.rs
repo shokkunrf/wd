@@ -134,6 +134,12 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     } = entry;
     let (auth, entry) = precheck::run(&identity, &url)?;
     let new = matches!(existing, Existing::No { .. });
+    let changed_from = match &existing {
+        Existing::Found(found) if *found.record().identity() != identity => {
+            Some(found.record().identity().clone())
+        }
+        _ => None,
+    };
     let copy = if !new && ControlCopy::is_made(root, &url)? {
         ControlCopy::open(root, url, auth)?
     } else {
@@ -169,7 +175,7 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             name
         }
     };
-    containers::of_this_root(root, &call_name, new)?;
+    let own = containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
@@ -177,10 +183,19 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
+    let folder = workdir
+        .parent()
+        .unwrap_or(&workspace_dir)
+        .to_string_lossy()
+        .into_owned();
+    let config = workdir
+        .join("devcontainer.json")
+        .to_string_lossy()
+        .into_owned();
     let resolved = generate::Resolved {
-        call_name,
+        call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
-        identity,
+        identity: identity.clone(),
         login: entry.login().to_owned(),
         email: entry.email().to_owned(),
         socket,
@@ -188,6 +203,17 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     };
     let generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
     materialize::run(&workspace_dir, &generated)?;
+    containers::match_generated(
+        &own,
+        &containers::Generated {
+            name: call_name.clone(),
+            hash: generated.hash.clone(),
+            changed_from: changed_from.clone(),
+            identity: identity.clone(),
+            folder,
+            config,
+        },
+    )?;
     Ok(())
 }
 

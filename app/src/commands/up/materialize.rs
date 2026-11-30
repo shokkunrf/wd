@@ -222,6 +222,7 @@ mod tests {
                     mode: *mode,
                 })
                 .collect(),
+            hash: String::new(),
         }
     }
 

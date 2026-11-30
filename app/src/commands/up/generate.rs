@@ -44,6 +44,8 @@ pub(super) struct Output {
 pub(super) struct Generated {
     /// The copied files, devcontainer.json and compose.yaml, in that order, so that compose.yaml, which carries the hash, is written last.
     pub files: Vec<Output>,
+    /// The value of `wd.hash`, which the containers carry as a label.
+    pub hash: String,
 }
 
 /// Computes every generated file. The same input gives the same bytes.
@@ -91,7 +93,7 @@ pub(super) fn run(
         content: format!("{before}{hash_line}{after}").into_bytes(),
         mode: 0o644,
     });
-    Ok(Generated { files })
+    Ok(Generated { files, hash })
 }
 
 /// The path of the token socket as it can be a source of a volume in compose.yaml.
