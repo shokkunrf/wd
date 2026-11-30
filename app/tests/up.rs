@@ -1751,3 +1751,254 @@ fn devcontainer_json_is_checked_after_workspace_yaml_validates() {
         stderr(&out)
     );
 }
+
+const BUILD_JSON: &str = "{
+  // wd adds its own keys
+  \"build\": {\"dockerfile\": \"Dockerfile\", \"args\": {\"BASE\": \"24.04\"}},
+  \"remoteUser\": \"dev\",
+  \"features\": {},
+}
+";
+
+fn control_with_build(host: &Host, dockerfile: &str) {
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", BUILD_JSON),
+            (".devcontainer/Dockerfile", dockerfile),
+            (".devcontainer/bin/run.sh#x", "#!/bin/sh\n"),
+            (".devcontainer/bin/same.sh#x", "#!/bin/sh\n"),
+        ],
+    );
+}
+
+fn generated(host: &Host, relative: &str) -> PathBuf {
+    host.root()
+        .join("workspaces/demo/.devcontainer")
+        .join(relative)
+}
+
+#[allow(clippy::unwrap_used)]
+fn mode_of(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().mode() & 0o7777
+}
+
+#[allow(clippy::unwrap_used)]
+fn label(host: &Host, name: &str) -> String {
+    let compose = fs::read_to_string(generated(host, "compose.yaml")).unwrap();
+    let prefix = format!("      {name}: \"");
+    compose
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .unwrap()
+        .trim_end_matches('"')
+        .to_owned()
+}
+
+#[test]
+fn up_writes_the_generated_files_with_their_modes() {
+    let host = Host::new("generate");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    for (path, mode) in [
+        ("compose.yaml", 0o644),
+        ("devcontainer.json", 0o644),
+        ("Dockerfile", 0o644),
+        ("bin/run.sh", 0o755),
+        ("bin/same.sh", 0o755),
+    ] {
+        assert_eq!(mode_of(&generated(&host, path)), mode, "{path}");
+    }
+    for path in ["bin/run.sh", "bin/same.sh"] {
+        assert_eq!(
+            fs::read_to_string(generated(&host, path)).unwrap(),
+            "#!/bin/sh\n",
+            "{path}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(generated(&host, "Dockerfile")).unwrap(),
+        "FROM ubuntu\n"
+    );
+    let compose = fs::read_to_string(generated(&host, "compose.yaml")).unwrap();
+    assert!(compose.starts_with(
+        "name: \"wd-demo\"\nservices:\n  dev:\n    build:\n      context: \".\"\n      dockerfile: \"Dockerfile\"\n      args:\n        \"BASE\": \"24.04\"\n    init: true\n"
+    ));
+    assert!(compose.contains(&format!(
+        "      - \"{}:/wd/token.sock\"\n",
+        host.runtime_dir().join("wd/token.sock").display()
+    )));
+    assert!(
+        compose.contains(
+            "      GIT_AUTHOR_NAME: \"me\"\n      GIT_AUTHOR_EMAIL: \"me@example.com\"\n"
+        )
+    );
+    assert!(compose.contains("      WD_TOKEN_REPOS: \"control\"\n"));
+    assert_eq!(label(&host, "wd.control"), "github.com/me/control");
+    assert_eq!(label(&host, "wd.name"), "demo");
+    assert_eq!(label(&host, "wd.identity"), "me");
+    assert_eq!(label(&host, "wd.repos"), "control");
+    assert_eq!(label(&host, "wd.hash").len(), 64);
+    assert!(compose.contains(&format!(
+        "      wd.workdir: \"{}\"\n",
+        generated(&host, "").to_str().unwrap().trim_end_matches('/')
+    )));
+    let json = fs::read_to_string(generated(&host, "devcontainer.json")).unwrap();
+    assert_eq!(
+        json,
+        format!(
+            "{{\n  \"dockerComposeFile\": [\n    \"compose.yaml\"\n  ],\n  \"service\": \"dev\",\n  \"workspaceFolder\": \"/workspaces/demo\",\n  \"remoteUser\": \"dev\",\n  \"features\": {{\n    \"ghcr.io/shokkunrf/wd/wd:{0}\": {{}},\n    \"ghcr.io/shokkunrf/devcontainer-features/claude-code:1.1.3\": {{}}\n  }}\n}}\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+#[test]
+fn the_workdir_label_is_clean_when_the_root_is_written_with_extra_slashes() {
+    let host = Host::new("slashes");
+    control_with_build(&host, "FROM ubuntu\n");
+    let root = format!("{}//./root//", host.dir.display());
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("WD_ROOT", root)
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    assert_eq!(
+        label(&host, "wd.workdir"),
+        host.root()
+            .join("workspaces/demo/.devcontainer")
+            .to_str()
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_missing_workspaces_directory_is_created_like_controls() {
+    let host = Host::new("no_workspaces");
+    control_with_build(&host, "FROM ubuntu\n");
+    fs::remove_dir(host.root().join("workspaces")).unwrap();
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert!(generated(&host, "compose.yaml").is_file());
+}
+
+#[allow(clippy::unwrap_used)]
+fn stamp(path: &Path) -> (u64, i64, i64) {
+    let meta = fs::symlink_metadata(path).unwrap();
+    (meta.ino(), meta.mtime(), meta.mtime_nsec())
+}
+
+#[test]
+fn a_second_up_writes_nothing_and_leaves_the_lock_alone() {
+    let host = Host::new("second");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    fs::write(generated(&host, "devcontainer-lock.json"), "{}\n").unwrap();
+    fs::write(generated(&host, "stray"), "x").unwrap();
+    fs::create_dir_all(generated(&host, "old/dir")).unwrap();
+    let names = [
+        "compose.yaml",
+        "devcontainer.json",
+        "Dockerfile",
+        "bin/run.sh",
+    ];
+    let before: Vec<_> = names.iter().map(|n| stamp(&generated(&host, n))).collect();
+    let lock = stamp(&generated(&host, "devcontainer-lock.json"));
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let after: Vec<_> = names.iter().map(|n| stamp(&generated(&host, n))).collect();
+    assert_eq!(before, after);
+    assert_eq!(lock, stamp(&generated(&host, "devcontainer-lock.json")));
+    assert!(!generated(&host, "stray").exists());
+    assert!(!generated(&host, "old").exists());
+}
+
+#[test]
+fn a_changed_dockerfile_changes_the_hash_and_only_that_file_is_written() {
+    let host = Host::new("hash");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    let compose = stamp(&generated(&host, "devcontainer.json"));
+    control_with_build(&host, "FROM debian\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_ne!(label(&host, "wd.hash"), hash);
+    assert_eq!(
+        fs::read_to_string(generated(&host, "Dockerfile")).unwrap(),
+        "FROM debian\n"
+    );
+    assert_eq!(compose, stamp(&generated(&host, "devcontainer.json")));
+}
+
+#[test]
+fn a_changed_mode_in_the_control_is_written_to_the_existing_file() {
+    let host = Host::new("mode");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    fs::set_permissions(
+        generated(&host, "bin/run.sh"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_eq!(mode_of(&generated(&host, "bin/run.sh")), 0o755);
+}
+
+#[test]
+fn unexpected_entries_of_the_workspace_directory_are_named_and_left() {
+    let host = Host::new("unexpected");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let dir = host.root().join("workspaces/demo");
+    fs::create_dir_all(dir.join("repos")).unwrap();
+    fs::write(dir.join(".devcontainer.json"), "{}").unwrap();
+    fs::write(dir.join("notes\u{1b}x"), "").unwrap();
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: the workspace directory \"{}\" has entries that wd does not manage and leaves as they are:\nwd: > .devcontainer.json\nwd: > notesx\n",
+            dir.display()
+        )
+    );
+    assert!(dir.join(".devcontainer.json").exists());
+}
+
+#[test]
+fn a_devcontainer_that_became_a_symlink_or_holds_one_stops_up_without_writing() {
+    let host = Host::new("swapped");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let elsewhere = host.dir.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let dir = host.root().join("workspaces/demo/.devcontainer");
+    fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: error: \"{}\" is a symlink, so wd neither reads nor writes under .devcontainer/ of the workspace \"demo\"; check what is in it, run wd down demo, remove the workspace directory by hand and run wd up <URL> --identity <key> again\n",
+            dir.display()
+        )
+    );
+    assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", dir.join("inner")).unwrap();
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains(&format!(
+            "\"{}\" is a symlink, so wd neither",
+            dir.join("inner").display()
+        )),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!dir.join("compose.yaml").exists());
+}

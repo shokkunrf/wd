@@ -79,11 +79,44 @@ struct Element<'a> {
 /// A workspace.yaml that passed every check.
 #[derive(Debug)]
 pub struct Workspace {
+    name: Name,
     control: Name,
     control_url: RepoUrl,
+    agent: Agent,
+    repos: Vec<Repo>,
+}
+
+/// An element of `repos` that passed.
+#[derive(Debug)]
+pub struct Repo {
+    name: Name,
+    url: RepoUrl,
+}
+
+impl Repo {
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    pub fn url(&self) -> &RepoUrl {
+        &self.url
+    }
 }
 
 impl Workspace {
+    pub fn name(&self) -> &Name {
+        &self.name
+    }
+
+    pub fn agent(&self) -> Agent {
+        self.agent
+    }
+
+    /// In the order of workspace.yaml.
+    pub fn repos(&self) -> &[Repo] {
+        &self.repos
+    }
+
     pub fn control(&self) -> &Name {
         &self.control
     }
@@ -160,14 +193,21 @@ pub fn check(root: &Node) -> Result<Workspace, Failure> {
     }
 
     let mut formats = Vec::new();
-    checked(top, "", "name", &mut formats, Name::parse);
+    let name = checked(top, "", "name", &mut formats, Name::parse);
     let control = checked(top, "", "control", &mut formats, Name::parse);
-    checked(top, "", "agent", &mut formats, Agent::parse);
+    let agent = checked(top, "", "agent", &mut formats, Agent::parse);
     let mut urls = Vec::new();
+    let mut repos = Vec::new();
     for element in &elements {
         let (scope, entries) = (element.scope.as_str(), element.entries);
-        checked(entries, scope, "name", &mut formats, Name::parse);
+        let repo_name = checked(entries, scope, "name", &mut formats, Name::parse);
         let url = checked(entries, scope, "url", &mut formats, RepoUrl::parse);
+        if let (Some(name), Some(url)) = (&repo_name, &url) {
+            repos.push(Repo {
+                name: name.clone(),
+                url: url.clone(),
+            });
+        }
         checked(
             entries,
             scope,
@@ -257,11 +297,16 @@ pub fn check(root: &Node) -> Result<Workspace, Failure> {
             .find(|(_, name, _, _)| *name == Some(control.as_str()))
             .map(|(_, _, _, url)| url)
     });
-    match (control, control_url) {
-        (Some(control), Some(control_url)) if problems.is_empty() => Ok(Workspace {
-            control,
-            control_url,
-        }),
+    match (name, control, control_url, agent) {
+        (Some(name), Some(control), Some(control_url), Some(agent)) if problems.is_empty() => {
+            Ok(Workspace {
+                name,
+                control,
+                control_url,
+                agent,
+                repos,
+            })
+        }
         _ => Err(Failure::Problems(problems)),
     }
 }

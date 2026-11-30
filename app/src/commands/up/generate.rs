@@ -1,0 +1,644 @@
+//! The generated files: compose.yaml, devcontainer.json and the files copied from the control, with the hash that records them.
+
+use std::path::{Path, PathBuf};
+
+use super::features;
+use super::inspect::{self, Build, Checked, Source};
+use super::jsonc::{self, Member, Value};
+use super::sha256;
+use crate::control::devcontainer::File;
+use crate::error::Error;
+use crate::name::Name;
+use crate::record;
+use crate::workspace::Workspace;
+
+/// What the host resolves, which no file of the control gives.
+#[derive(Debug)]
+pub(super) struct Resolved {
+    /// The name that the workspace has on this host, which may differ from `name` of workspace.yaml.
+    pub call_name: Name,
+    /// `<host>/<owner>/<repo>` of the control.
+    pub control: String,
+    /// The key of the identity ledger.
+    pub identity: Name,
+    pub login: String,
+    pub email: String,
+    /// The absolute path of the token socket.
+    pub socket: PathBuf,
+    /// The absolute path of `.devcontainer/` of the workspace directory.
+    pub workdir: PathBuf,
+}
+
+/// A file that `up` writes under `.devcontainer/`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Output {
+    /// Relative to `.devcontainer/`.
+    pub path: String,
+    pub content: Vec<u8>,
+    /// The permission bits, whatever the umask is.
+    pub mode: u32,
+}
+
+#[derive(Debug)]
+pub(super) struct Generated {
+    /// The copied files, devcontainer.json and compose.yaml, in that order, so that compose.yaml, which carries the hash, is written last.
+    pub files: Vec<Output>,
+}
+
+/// Computes every generated file. The same input gives the same bytes.
+pub(super) fn run(
+    workspace: &Workspace,
+    resolved: &Resolved,
+    checked: &Checked,
+    copied: &[File],
+) -> Result<Generated, Error> {
+    let socket = host_path(&resolved.socket)?;
+    // Compose labels the project with the cleaned path, without repeated or trailing slashes.
+    let workdir: PathBuf = resolved.workdir.components().collect();
+    let workdir = workdir.to_string_lossy();
+    let json = devcontainer_json(workspace, checked);
+    let mut copied: Vec<&File> = copied.iter().collect();
+    copied.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+
+    let (before, after) = compose(workspace, resolved, &checked.source, socket, &workdir);
+    let mut hashed = Vec::new();
+    hashed.extend_from_slice(before.as_bytes());
+    hashed.extend_from_slice(after.as_bytes());
+    hashed.extend_from_slice(json.as_bytes());
+    for file in &copied {
+        hashed.extend_from_slice(
+            format!("{} {} {}\n", file.mode.git(), file.content.len(), file.path).as_bytes(),
+        );
+        hashed.extend_from_slice(&file.content);
+    }
+    let hash = sha256::hex(&hashed);
+
+    let hash_line = format!("      {}: {}\n", record::HASH, quoted(&hash));
+    let mut files: Vec<Output> = copied
+        .into_iter()
+        .map(|file| Output {
+            path: file.path.clone(),
+            content: file.content.clone(),
+            mode: file.mode.bits(),
+        })
+        .collect();
+    files.push(Output {
+        path: "devcontainer.json".to_owned(),
+        content: json.into_bytes(),
+        mode: 0o644,
+    });
+    files.push(Output {
+        path: "compose.yaml".to_owned(),
+        content: format!("{before}{hash_line}{after}").into_bytes(),
+        mode: 0o644,
+    });
+    Ok(Generated { files })
+}
+
+/// The path of the token socket as it can be a source of a volume in compose.yaml.
+fn host_path(path: &Path) -> Result<&str, Error> {
+    let bad = |c: char| c == ':' || inspect::is_unwritable(c);
+    match path.to_str() {
+        Some(text) if !text.chars().any(bad) => Ok(text),
+        _ => Err(Error::SocketPath {
+            path: path.to_string_lossy().into_owned(),
+        }),
+    }
+}
+
+/// `text` in double quotes, with `"` and `\` escaped and `$` doubled so that compose does not interpolate it.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '$' => out.push_str("$$"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The names and values that wd sets in the environment of the container.
+fn environment(workspace: &Workspace, resolved: &Resolved) -> Vec<(&'static str, String)> {
+    let name = workspace.name().as_str();
+    let token_repos: Vec<&str> = workspace
+        .repos()
+        .iter()
+        .map(|repo| repo.url().repo_as_written())
+        .collect();
+    vec![
+        ("WD_WORKSPACE", name.to_owned()),
+        ("WD_IDENTITY", resolved.identity.as_str().to_owned()),
+        ("WD_TOKEN_REPOS", token_repos.join(" ")),
+        (
+            "CLAUDE_CONFIG_DIR",
+            format!("/workspaces/{name}/.wd/claude"),
+        ),
+        ("GIT_AUTHOR_NAME", resolved.login.clone()),
+        ("GIT_AUTHOR_EMAIL", resolved.email.clone()),
+        ("GIT_COMMITTER_NAME", resolved.login.clone()),
+        ("GIT_COMMITTER_EMAIL", resolved.email.clone()),
+        ("GIT_CONFIG_COUNT", "2".to_owned()),
+        ("GIT_CONFIG_KEY_0", "credential.helper".to_owned()),
+        (
+            "GIT_CONFIG_VALUE_0",
+            "/usr/local/wd/git-credential-wd".to_owned(),
+        ),
+        (
+            "GIT_CONFIG_KEY_1",
+            "url.https://github.com/.insteadOf".to_owned(),
+        ),
+        ("GIT_CONFIG_VALUE_1", "git@github.com:".to_owned()),
+    ]
+}
+
+/// compose.yaml in two parts, between which the line of `wd.hash` goes.
+fn compose(
+    workspace: &Workspace,
+    resolved: &Resolved,
+    source: &Source,
+    socket: &str,
+    workdir: &str,
+) -> (String, String) {
+    let name = workspace.name().as_str();
+    let mut before = String::new();
+    let mut line = |indent: usize, text: String| {
+        before.push_str(&" ".repeat(indent));
+        before.push_str(&text);
+        before.push('\n');
+    };
+    line(
+        0,
+        format!(
+            "name: {}",
+            quoted(&format!("wd-{}", resolved.call_name.as_str()))
+        ),
+    );
+    line(0, "services:".to_owned());
+    line(2, "dev:".to_owned());
+    match source {
+        Source::Image(image) => line(4, format!("image: {}", quoted(image))),
+        Source::Build(build) => build_lines(build, &mut line),
+    }
+    line(4, "init: true".to_owned());
+    line(4, "command: sleep infinity".to_owned());
+    line(4, "volumes:".to_owned());
+    line(
+        6,
+        format!("- {}", quoted(&format!("..:/workspaces/{name}"))),
+    );
+    line(
+        6,
+        format!(
+            "- {}",
+            quoted(&format!(
+                "../.devcontainer:/workspaces/{name}/.devcontainer:ro"
+            ))
+        ),
+    );
+    line(
+        6,
+        format!("- {}", quoted(&format!("{socket}:/wd/token.sock"))),
+    );
+    line(4, "environment:".to_owned());
+    for (key, value) in environment(workspace, resolved) {
+        line(6, format!("{key}: {}", quoted(&value)));
+    }
+    line(4, "labels:".to_owned());
+    let repos: Vec<&str> = workspace
+        .repos()
+        .iter()
+        .map(|r| r.name().as_str())
+        .collect();
+    for (key, value) in [
+        (record::CONTROL, resolved.control.as_str()),
+        (record::NAME, name),
+        (record::IDENTITY, resolved.identity.as_str()),
+        (record::REPOS, &repos.join(",")),
+    ] {
+        line(6, format!("{key}: {}", quoted(value)));
+    }
+    let mut after = String::new();
+    let mut line = |indent: usize, text: String| {
+        after.push_str(&" ".repeat(indent));
+        after.push_str(&text);
+        after.push('\n');
+    };
+    line(0, "networks:".to_owned());
+    line(2, "default:".to_owned());
+    line(4, "labels:".to_owned());
+    for (key, value) in [
+        (record::CONTROL, resolved.control.as_str()),
+        (record::NAME, name),
+        (record::WORKDIR, workdir),
+    ] {
+        line(6, format!("{key}: {}", quoted(value)));
+    }
+    (before, after)
+}
+
+fn build_lines(build: &Build, line: &mut impl FnMut(usize, String)) {
+    line(4, "build:".to_owned());
+    line(6, "context: \".\"".to_owned());
+    line(6, format!("dockerfile: {}", quoted(&build.dockerfile)));
+    if !build.args.is_empty() {
+        line(6, "args:".to_owned());
+        for (key, value) in &build.args {
+            line(8, format!("{}: {}", quoted(key), quoted(value)));
+        }
+    }
+    if let Some(target) = &build.target {
+        line(6, format!("target: {}", quoted(target)));
+    }
+}
+
+/// devcontainer.json: wd's keys first, then the control's without `image` and `build`, and the features of wd after the control's.
+fn devcontainer_json(workspace: &Workspace, checked: &Checked) -> String {
+    let name = workspace.name().as_str();
+    let wd_features = [
+        Member::new(&features::kit(), Value::object(Vec::new())),
+        Member::new(
+            &features::agent(workspace.agent()),
+            Value::object(Vec::new()),
+        ),
+    ];
+    let mut members = vec![
+        Member::new(
+            "dockerComposeFile",
+            Value::array(vec![Value::string("compose.yaml")]),
+        ),
+        Member::new("service", Value::string("dev")),
+        Member::new(
+            "workspaceFolder",
+            Value::string(&format!("/workspaces/{name}")),
+        ),
+    ];
+    let mut has_features = false;
+    for member in &checked.members {
+        match member.key.as_str() {
+            "image" | "build" => {}
+            "features" => {
+                has_features = true;
+                let mut all = member
+                    .value
+                    .as_object()
+                    .map(<[Member]>::to_vec)
+                    .unwrap_or_default();
+                all.extend(wd_features.iter().cloned());
+                members.push(Member::new("features", Value::object(all)));
+            }
+            _ => members.push(member.clone()),
+        }
+    }
+    if !has_features {
+        members.push(Member::new("features", Value::object(wd_features.to_vec())));
+    }
+    jsonc::write(&Value::object(members))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::devcontainer::Mode;
+    use crate::yaml;
+
+    const WORKSPACE_YAML: &str = "name: autopilot
+control: sandbox
+agent: claude
+repos:
+  - name: sandbox
+    url: git@github.com:shokkunrf/autopilot-sandbox.git
+    default_ref: branch:develop
+  - name: wd
+    url: git@github.com:shokkunrf/wd.git
+    default_ref: branch:develop
+";
+
+    const CONTROL_JSON: &str = r#"{
+  // The tools are installed in the Dockerfile
+  "name": "autopilot",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "args": { "UBUNTU_VERSION": "24.04" },
+  },
+  "remoteUser": "dev",
+  "containerEnv": { "TZ": "Asia/Tokyo" },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+  },
+}
+"#;
+
+    const DOCKERFILE: &str = "ARG UBUNTU_VERSION
+FROM ubuntu:${UBUNTU_VERSION}
+RUN apt-get update \\
+    && apt-get install -y --no-install-recommends ca-certificates git gh tmux \\
+    && userdel --remove ubuntu && useradd --create-home dev
+";
+
+    const COMPOSE: &str = r#"name: "wd-autopilot"
+services:
+  dev:
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
+      args:
+        "UBUNTU_VERSION": "24.04"
+    init: true
+    command: sleep infinity
+    volumes:
+      - "..:/workspaces/autopilot"
+      - "../.devcontainer:/workspaces/autopilot/.devcontainer:ro"
+      - "/run/user/1000/wd/token.sock:/wd/token.sock"
+    environment:
+      WD_WORKSPACE: "autopilot"
+      WD_IDENTITY: "bot"
+      WD_TOKEN_REPOS: "autopilot-sandbox wd"
+      CLAUDE_CONFIG_DIR: "/workspaces/autopilot/.wd/claude"
+      GIT_AUTHOR_NAME: "example-bot[bot]"
+      GIT_AUTHOR_EMAIL: "12345+example-bot[bot]@users.noreply.github.com"
+      GIT_COMMITTER_NAME: "example-bot[bot]"
+      GIT_COMMITTER_EMAIL: "12345+example-bot[bot]@users.noreply.github.com"
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: "credential.helper"
+      GIT_CONFIG_VALUE_0: "/usr/local/wd/git-credential-wd"
+      GIT_CONFIG_KEY_1: "url.https://github.com/.insteadOf"
+      GIT_CONFIG_VALUE_1: "git@github.com:"
+    labels:
+      wd.control: "github.com/shokkunrf/autopilot-sandbox"
+      wd.name: "autopilot"
+      wd.identity: "bot"
+      wd.repos: "sandbox,wd"
+      wd.hash: "<hash>"
+networks:
+  default:
+    labels:
+      wd.control: "github.com/shokkunrf/autopilot-sandbox"
+      wd.name: "autopilot"
+      wd.workdir: "/home/me/wd/workspaces/autopilot/.devcontainer"
+"#;
+
+    const JSON: &str = r#"{
+  "dockerComposeFile": [
+    "compose.yaml"
+  ],
+  "service": "dev",
+  "workspaceFolder": "/workspaces/autopilot",
+  "name": "autopilot",
+  "remoteUser": "dev",
+  "containerEnv": {
+    "TZ": "Asia/Tokyo"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/shokkunrf/wd/wd:<version>": {},
+    "ghcr.io/shokkunrf/devcontainer-features/claude-code:1.1.3": {}
+  }
+}
+"#;
+
+    fn workspace() -> Workspace {
+        let root = yaml::parse(WORKSPACE_YAML.as_bytes()).unwrap();
+        crate::workspace::check(&root).unwrap()
+    }
+
+    fn resolved() -> Resolved {
+        Resolved {
+            call_name: Name::parse("autopilot").unwrap(),
+            control: "github.com/shokkunrf/autopilot-sandbox".to_owned(),
+            identity: Name::parse("bot").unwrap(),
+            login: "example-bot[bot]".to_owned(),
+            email: "12345+example-bot[bot]@users.noreply.github.com".to_owned(),
+            socket: PathBuf::from("/run/user/1000/wd/token.sock"),
+            workdir: PathBuf::from("/home/me/wd/workspaces/autopilot/.devcontainer"),
+        }
+    }
+
+    fn dockerfile() -> File {
+        File {
+            path: "Dockerfile".to_owned(),
+            mode: Mode::Regular,
+            content: DOCKERFILE.as_bytes().to_vec(),
+        }
+    }
+
+    fn generate_with(json: &str, copied: &[File]) -> Generated {
+        let checked = super::super::inspect::check(json.as_bytes()).unwrap();
+        run(&workspace(), &resolved(), &checked, copied).unwrap()
+    }
+
+    fn text(generated: &Generated, path: &str) -> String {
+        let file = generated.files.iter().find(|f| f.path == path).unwrap();
+        String::from_utf8(file.content.clone()).unwrap()
+    }
+
+    fn hash_of(generated: &Generated) -> String {
+        text(generated, "compose.yaml")
+            .lines()
+            .find_map(|line| line.strip_prefix("      wd.hash: \""))
+            .unwrap()
+            .trim_end_matches('"')
+            .to_owned()
+    }
+
+    #[test]
+    fn the_example_of_the_spec_is_generated_byte_for_byte() {
+        let generated = generate_with(CONTROL_JSON, &[dockerfile()]);
+        let version = crate::VERSION;
+        assert_eq!(
+            text(&generated, "compose.yaml"),
+            COMPOSE.replace("<hash>", &hash_of(&generated))
+        );
+        assert_eq!(
+            text(&generated, "devcontainer.json"),
+            JSON.replace("<version>", version)
+        );
+        let paths: Vec<&str> = generated.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Dockerfile", "devcontainer.json", "compose.yaml"]);
+        let modes: Vec<u32> = generated.files.iter().map(|f| f.mode).collect();
+        assert_eq!(modes, [0o644, 0o644, 0o644]);
+    }
+
+    #[test]
+    fn the_hash_covers_compose_without_its_line_the_json_and_the_copied_files_in_path_order() {
+        let script = File {
+            path: "bin/setup.sh".to_owned(),
+            mode: Mode::Executable,
+            content: b"#!/bin/sh\n".to_vec(),
+        };
+        let generated = generate_with(CONTROL_JSON, &[dockerfile(), script]);
+        let compose = text(&generated, "compose.yaml");
+        let without: String = compose
+            .lines()
+            .filter(|line| !line.starts_with("      wd.hash: "))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(compose.lines().count(), without.lines().count() + 1);
+        let mut expected = without.into_bytes();
+        expected.extend(text(&generated, "devcontainer.json").into_bytes());
+        expected.extend(format!("100644 {} Dockerfile\n{DOCKERFILE}", DOCKERFILE.len()).bytes());
+        expected.extend(b"100755 10 bin/setup.sh\n#!/bin/sh\n");
+        assert_eq!(hash_of(&generated), sha256::hex(&expected));
+        let modes: Vec<(&str, u32)> = generated
+            .files
+            .iter()
+            .map(|f| (f.path.as_str(), f.mode))
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                ("Dockerfile", 0o644),
+                ("bin/setup.sh", 0o755),
+                ("devcontainer.json", 0o644),
+                ("compose.yaml", 0o644),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_input_gives_the_same_bytes_whatever_the_order_of_the_copied_files() {
+        let other = File {
+            path: "a".to_owned(),
+            mode: Mode::Regular,
+            content: b"x".to_vec(),
+        };
+        let first = generate_with(CONTROL_JSON, &[dockerfile(), other]);
+        let other = File {
+            path: "a".to_owned(),
+            mode: Mode::Regular,
+            content: b"x".to_vec(),
+        };
+        let second = generate_with(CONTROL_JSON, &[other, dockerfile()]);
+        assert_eq!(first.files, second.files);
+    }
+
+    #[test]
+    fn a_change_of_a_copied_file_its_mode_or_the_json_changes_the_hash() {
+        let base = hash_of(&generate_with(CONTROL_JSON, &[dockerfile()]));
+        let mut changed = dockerfile();
+        changed.content.extend(b"# more\n");
+        assert_ne!(hash_of(&generate_with(CONTROL_JSON, &[changed])), base);
+        let mut executable = dockerfile();
+        executable.mode = Mode::Executable;
+        assert_ne!(hash_of(&generate_with(CONTROL_JSON, &[executable])), base);
+        let edited = CONTROL_JSON.replace("Asia/Tokyo", "UTC");
+        assert_ne!(hash_of(&generate_with(&edited, &[dockerfile()])), base);
+        assert_ne!(hash_of(&generate_with(CONTROL_JSON, &[])), base);
+    }
+
+    #[test]
+    fn an_image_is_written_to_compose_and_features_are_added_when_the_control_has_none() {
+        let generated = generate_with("{\"image\": \"ubuntu:24.04\", \"name\": \"x\"}", &[]);
+        let compose = text(&generated, "compose.yaml");
+        assert!(compose.contains("  dev:\n    image: \"ubuntu:24.04\"\n    init: true\n"));
+        assert!(!compose.contains("build:"));
+        assert_eq!(
+            text(&generated, "devcontainer.json"),
+            format!(
+                "{{\n  \"dockerComposeFile\": [\n    \"compose.yaml\"\n  ],\n  \"service\": \"dev\",\n  \"workspaceFolder\": \"/workspaces/autopilot\",\n  \"name\": \"x\",\n  \"features\": {{\n    \"ghcr.io/shokkunrf/wd/wd:{}\": {{}},\n    \"ghcr.io/shokkunrf/devcontainer-features/claude-code:1.1.3\": {{}}\n  }}\n}}\n",
+                crate::VERSION
+            )
+        );
+    }
+
+    #[test]
+    fn features_keep_the_position_of_the_control_and_other_values_are_written_as_read() {
+        let generated = generate_with(
+            "{\"features\": {}, \"image\": \"a\", \"remoteUser\": \"dev\", \"forwardPorts\": [3000, 1E3, 0.50], \"customizations\": {\"b\": 1, \"a\": null, \"c\": true}}",
+            &[],
+        );
+        let json = text(&generated, "devcontainer.json");
+        let keys: Vec<&str> = json
+            .lines()
+            .filter(|l| l.starts_with("  \""))
+            .map(|l| l.split('"').nth(1).unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "dockerComposeFile",
+                "service",
+                "workspaceFolder",
+                "features",
+                "remoteUser",
+                "forwardPorts",
+                "customizations"
+            ]
+        );
+        assert!(json.contains("    3000,\n    1E3,\n    0.50\n"));
+        assert!(json.contains("    \"b\": 1,\n    \"a\": null,\n    \"c\": true\n"));
+    }
+
+    #[test]
+    fn values_of_the_control_are_quoted_and_dollars_are_doubled_in_compose() {
+        let generated = generate_with(
+            "{\"build\": {\"dockerfile\": \"D\\\"x\", \"target\": \"t$1\", \"args\": {\"A\": \"${B}\\\\ \\\"q\\\"\", \"C\": \"\"}}}",
+            &[],
+        );
+        let compose = text(&generated, "compose.yaml");
+        assert!(compose.contains(
+            "      dockerfile: \"D\\\"x\"\n      args:\n        \"A\": \"$${B}\\\\ \\\"q\\\"\"\n        \"C\": \"\"\n      target: \"t$$1\"\n"
+        ));
+    }
+
+    #[test]
+    fn a_token_socket_that_compose_cannot_hold_stops() {
+        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
+        for path in [
+            "/run/a:b/token.sock",
+            "/run/a\nb/token.sock",
+            "/run/a\u{85}b",
+            "/run/a\u{2028}b",
+        ] {
+            let mut resolved = resolved();
+            resolved.socket = PathBuf::from(path);
+            let err = run(&workspace(), &resolved, &checked, &[]).unwrap_err();
+            assert!(matches!(err, Error::SocketPath { .. }), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn the_environment_has_exactly_the_names_that_the_control_may_not_set() {
+        let mut written: Vec<&str> = environment(&workspace(), &resolved())
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        let mut reserved = super::super::inspect::COMPOSE_ENV.to_vec();
+        written.sort_unstable();
+        reserved.sort_unstable();
+        assert_eq!(written, reserved);
+    }
+
+    #[test]
+    fn the_workdir_label_has_no_repeated_or_trailing_slash() {
+        let mut resolved = resolved();
+        resolved.workdir = PathBuf::from("/home//me/./wd/workspaces/autopilot/.devcontainer//");
+        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
+        let generated = run(&workspace(), &resolved, &checked, &[]).unwrap();
+        assert!(
+            text(&generated, "compose.yaml")
+                .contains("      wd.workdir: \"/home/me/wd/workspaces/autopilot/.devcontainer\"\n")
+        );
+    }
+
+    #[test]
+    fn a_name_on_this_host_differs_from_the_name_of_workspace_yaml_only_in_the_project_and_the_directory()
+     {
+        let mut resolved = resolved();
+        resolved.call_name = Name::parse("other").unwrap();
+        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
+        let generated = run(&workspace(), &resolved, &checked, &[]).unwrap();
+        let compose = text(&generated, "compose.yaml");
+        assert!(compose.starts_with("name: \"wd-other\"\n"));
+        assert!(compose.contains("      wd.name: \"autopilot\"\n"));
+        assert!(compose.contains("\"..:/workspaces/autopilot\""));
+    }
+}

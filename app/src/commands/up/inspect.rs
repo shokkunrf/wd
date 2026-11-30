@@ -56,7 +56,6 @@ pub(super) struct Build {
 
 /// A devcontainer.json that passed every check.
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) struct Checked {
     pub source: Source,
     /// The members of the top-level object, `image` and `build` among them.
