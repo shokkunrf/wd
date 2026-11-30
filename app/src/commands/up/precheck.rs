@@ -7,7 +7,7 @@ use crate::config;
 use crate::control::Auth;
 use crate::error::Error;
 use crate::fs;
-use crate::ledger::{self, Failure, Kind};
+use crate::ledger::{self, Failure, Identity, Kind};
 use crate::name::Name;
 use crate::output::{escape, quote};
 use crate::process::{self, Stdin};
@@ -18,19 +18,23 @@ use crate::yaml;
 /// The oldest git that takes GIT_CONFIG_COUNT and GIT_CONFIG_GLOBAL, as (major, minor).
 const MIN_GIT: (u32, u32) = (2, 32);
 
-/// How the control copy of `url` fetches with `identity`, or every missing item, one per line.
-pub(super) fn run(identity: &Name, url: &RepoUrl) -> Result<Auth, Error> {
+/// How the control copy of `url` fetches with `identity`, and its ledger entry, or every missing item, one per line.
+pub(super) fn run(identity: &Name, url: &RepoUrl) -> Result<(Auth, Identity), Error> {
     let mut missing = Vec::new();
     tool("devcontainer", "the devcontainer CLI", &mut missing);
     tool("docker", "docker", &mut missing);
     git_version(&mut missing);
-    let kind = ledger_entry(identity, &mut missing);
+    let entry = ledger_entry(identity, &mut missing);
     // An identity the ledger cannot give is reported alone, without asking the issuer for it.
-    let token = kind.and_then(|_| trial_issue(identity, url, &mut missing));
+    let token = entry
+        .as_ref()
+        .and_then(|_| trial_issue(identity, url, &mut missing));
     linger(&mut missing);
-    match (kind, token) {
-        (Some(Kind::App), Some(token)) if missing.is_empty() => Ok(Auth::App(token)),
-        (Some(Kind::User), Some(_)) if missing.is_empty() => Ok(Auth::User),
+    match (entry, token) {
+        (Some(entry), Some(token)) if missing.is_empty() => match entry.kind {
+            Kind::App => Ok((Auth::App(token), entry)),
+            Kind::User => Ok((Auth::User, entry)),
+        },
         _ => Err(Error::Precheck(missing)),
     }
 }
@@ -177,8 +181,8 @@ fn trial_issue(identity: &Name, url: &RepoUrl, missing: &mut Vec<String>) -> Opt
     }
 }
 
-/// The type of the entry of `identity` in identities.yaml, or None after adding why it cannot be used.
-fn ledger_entry(identity: &Name, missing: &mut Vec<String>) -> Option<Kind> {
+/// The entry of `identity` in identities.yaml, or None after adding why it cannot be used.
+fn ledger_entry(identity: &Name, missing: &mut Vec<String>) -> Option<Identity> {
     let path = match config::dir() {
         Ok(dir) => dir.join(config::IDENTITIES_YAML),
         Err(err) => {
@@ -202,7 +206,7 @@ fn ledger_entry(identity: &Name, missing: &mut Vec<String>) -> Option<Kind> {
         }
     };
     let err = match ledger::read(&bytes, identity) {
-        Ok(kind) => return Some(kind),
+        Ok(entry) => return Some(entry),
         Err(Failure::Yaml(error)) => Error::Yaml { path, error },
         Err(Failure::Problems(problems)) => Error::Invalid { path, problems },
     };

@@ -19,7 +19,6 @@ pub enum Mode {
 
 impl Mode {
     /// The mode as git writes it, which is also how the hash writes it.
-    #[expect(dead_code)]
     pub fn git(self) -> &'static str {
         match self {
             Mode::Regular => "100644",
@@ -28,7 +27,6 @@ impl Mode {
     }
 
     /// The permission bits of the file that wd writes, whatever the umask is.
-    #[expect(dead_code)]
     pub fn bits(self) -> u32 {
         match self {
             Mode::Regular => 0o644,
@@ -57,7 +55,6 @@ pub struct File {
 
 /// The files that wd copies and the devcontainer.json that it rewrites.
 #[derive(Debug)]
-#[expect(dead_code)]
 pub struct Devcontainer {
     pub json: Vec<u8>,
     /// In the order of `ls-tree`, which is by path.
