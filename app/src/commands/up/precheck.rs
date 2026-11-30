@@ -167,7 +167,7 @@ fn trial_issue(identity: &Name, url: &RepoUrl, missing: &mut Vec<String>) -> Opt
         }
     };
     let repo = url.repo_as_written();
-    match token::issue(&socket, identity, repo) {
+    match token::issue(&socket, identity, &[repo]) {
         Ok(token) => Some(token),
         Err(reason) => {
             missing.push(format!(
