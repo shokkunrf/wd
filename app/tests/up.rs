@@ -32,6 +32,11 @@ const LEDGER: &str = "identities:
     email: 1+bot[bot]@users.noreply.github.com
 ";
 
+const DEVCONTAINER_JSON: &str = "{\"image\": \"ubuntu:24.04\"}\n";
+
+/// A file that keeps `work` from adding a default devcontainer.json.
+const NO_DEVCONTAINER: (&str, &str) = ("no-devcontainer", "");
+
 const TOKEN: &str = "tok123";
 
 /// A host in a fresh directory outside any git working tree, with its own HOME, PATH, root and token socket.
@@ -167,7 +172,7 @@ impl Host {
         self.install(
             "git",
             &format!(
-                "#!/bin/sh\ncase \" $* \" in *\" fetch \"*) fetch=1 ;; esac\n{{\n  echo \"argv: $*\"\n  (PATH=/usr/bin:/bin; env | grep -E '^(GIT_|HOME=|WD_CONTROL_)' | sort)\n  if IFS= read -r line; then echo \"stdin: $line\"; else echo 'stdin: none'; fi\n  if test -n \"$fetch\"; then\n    echo \"url: $({git} \"$1\" ls-remote --get-url origin </dev/null)\"\n    for h in github.com example.com; do printf 'protocol=https\\nhost=%s\\n\\n' $h | {git} credential fill 2>&1; done\n  fi\n}} >>{log}\nif test -n \"$fetch\" && test -n \"$WD_TEST_STOP_AT_FETCH\"; then\n  printf 'protocol=https\\nhost=github.com\\n\\n' | {git} credential fill\n  echo \"fatal: unable to access 'https://github.com/': The requested URL returned error: 401\" >&2\n  exit 128\nfi\nexec {git} -c url.{origins}/.insteadOf=https://github.com/ \"$@\"\n",
+                "#!/bin/sh\ncase \" $* \" in *\" fetch \"*) fetch=1 ;; esac\n{{\n  echo \"argv: $*\"\n  (PATH=/usr/bin:/bin; env | grep -E '^(GIT_|HOME=|WD_CONTROL_)' | sort)\n  case \" $* \" in *\" --batch \"*) echo 'stdin: not read' ;; *) if IFS= read -r line; then echo \"stdin: $line\"; else echo 'stdin: none'; fi ;; esac\n  if test -n \"$fetch\"; then\n    echo \"url: $({git} \"$1\" ls-remote --get-url origin </dev/null)\"\n    for h in github.com example.com; do printf 'protocol=https\\nhost=%s\\n\\n' $h | {git} credential fill 2>&1; done\n  fi\n}} >>{log}\nif test -n \"$fetch\" && test -n \"$WD_TEST_STOP_AT_FETCH\"; then\n  printf 'protocol=https\\nhost=github.com\\n\\n' | {git} credential fill\n  echo \"fatal: unable to access 'https://github.com/': The requested URL returned error: 401\" >&2\n  exit 128\nfi\nexec {git} -c url.{origins}/.insteadOf=https://github.com/ \"$@\"\n",
                 log = self.git_log().display(),
                 git = real_git().display(),
                 origins = self.origins().display(),
@@ -252,8 +257,35 @@ impl Host {
         }
         fs::create_dir_all(&work).unwrap();
         self.setup_git(&work, &["init", "-q"]);
+        let mut files = files.to_vec();
+        let has_workspace_yaml = files.iter().any(|(name, _)| *name == "workspace.yaml");
+        if has_workspace_yaml
+            && !files
+                .iter()
+                .any(|(name, _)| name.starts_with(".devcontainer") || *name == NO_DEVCONTAINER.0)
+        {
+            files.push((".devcontainer/devcontainer.json", DEVCONTAINER_JSON));
+        }
         for (name, content) in files {
-            fs::write(work.join(name), content).unwrap();
+            // A name that ends with #x is written executable, and one that ends with #l is a symlink to the content.
+            let (name, executable) = match name.strip_suffix("#x") {
+                Some(name) => (name, true),
+                None => (name, false),
+            };
+            let (name, link) = match name.strip_suffix("#l") {
+                Some(name) => (name, true),
+                None => (name, false),
+            };
+            let path = work.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if link {
+                std::os::unix::fs::symlink(content, &path).unwrap();
+                continue;
+            }
+            fs::write(&path, content).unwrap();
+            if executable {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
         }
         self.setup_git(&work, &["add", "-A"]);
         work
@@ -1078,8 +1110,17 @@ fn a_github_app_identity_fetches_without_the_gitconfig_or_the_terminal() {
     assert_passes(&out);
     assert_eq!(host.requests(), ["token bot control\n"]);
     let calls = host.git_calls();
-    assert_eq!(calls.len(), 8, "{calls:?}");
+    assert_eq!(calls.len(), 10, "{calls:?}");
     for call in &calls {
+        let stdin = if call
+            .lines()
+            .next()
+            .is_some_and(|argv| argv.ends_with(" cat-file --batch"))
+        {
+            "stdin: not read"
+        } else {
+            "stdin: none"
+        };
         for line in [
             "GIT_CONFIG_GLOBAL=/dev/null",
             "GIT_TERMINAL_PROMPT=0",
@@ -1090,7 +1131,7 @@ fn a_github_app_identity_fetches_without_the_gitconfig_or_the_terminal() {
             "GIT_CONFIG_KEY_2=url.https://github.com/.insteadOf",
             "GIT_CONFIG_VALUE_2=git@github.com:",
             "HOME=/dev/null",
-            "stdin: none",
+            stdin,
         ] {
             assert!(call.lines().any(|l| l == line), "{line} in {call}");
         }
@@ -1106,7 +1147,9 @@ fn a_github_app_identity_fetches_without_the_gitconfig_or_the_terminal() {
         .collect();
     assert_eq!(
         has_token,
-        [false, false, true, true, false, false, false, false]
+        [
+            false, false, true, true, false, false, false, false, false, false
+        ]
     );
     let copy = host.copy("me", "control");
     assert!(
@@ -1624,4 +1667,169 @@ fn without_home_the_ledger_is_one_of_the_missing_prechecks() {
         "{lines:?}"
     );
     assert!(host.requests().is_empty());
+}
+
+const URL: &str = "https://github.com/me/control.git";
+
+fn tree_error(rest: &str) -> String {
+    format!("wd: error: {rest}\n")
+}
+
+#[test]
+fn a_control_without_devcontainer_json_stops_up_with_the_next_step() {
+    for files in [
+        vec![("workspace.yaml", WORKSPACE_YAML), NO_DEVCONTAINER],
+        vec![
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/Dockerfile", "FROM scratch\n"),
+        ],
+        vec![
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer-lock.json", "{}\n"),
+        ],
+    ] {
+        let host = Host::new("no_json");
+        host.origin("me/control.git", "develop", &files);
+        assert_fails(
+            &host.up(&[URL, "--identity", "me"]),
+            &tree_error(&format!(
+                ".devcontainer/devcontainer.json is not at origin/HEAD of the control \"{URL}\"; add it to the default branch of the control with a pull request"
+            )),
+        );
+        assert!(!host.root().join("workspaces/demo").exists());
+    }
+}
+
+#[test]
+fn a_devcontainer_that_is_a_file_shows_its_mode() {
+    let host = Host::new("file");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[("workspace.yaml", WORKSPACE_YAML), (".devcontainer", "x")],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            ".devcontainer at origin/HEAD of the control \"{URL}\" is not a directory but has the mode 100644; replace it with a directory that holds devcontainer.json, with a pull request to the default branch of the control"
+        )),
+    );
+}
+
+#[test]
+fn entries_that_are_not_regular_files_stop_up_with_path_and_mode() {
+    let host = Host::new("symlink");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (".devcontainer/link#l", "devcontainer.json"),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            "\".devcontainer/link\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it"
+        )),
+    );
+}
+
+#[test]
+fn a_bad_path_name_and_a_compose_yaml_stop_up() {
+    let host = Host::new("path");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (".devcontainer/sub/a\tb", ""),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            "the path \".devcontainer/sub/a\\tb\" at origin/HEAD of the control \"{URL}\" cannot be copied, since it has a control character; a path has no empty component, no \".\" or \"..\" component, no \".git\" component in any case, only UTF-8 and no control character; rename it"
+        )),
+    );
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (".devcontainer/compose.yaml", ""),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            ".devcontainer/compose.yaml at origin/HEAD of the control \"{URL}\" overlaps with the file that wd writes; remove it or rename it"
+        )),
+    );
+}
+
+#[test]
+fn a_directory_named_compose_yaml_stops_up_before_anything_is_written() {
+    let host = Host::new("compose_dir");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (".devcontainer/compose.yaml/x", ""),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            ".devcontainer/compose.yaml at origin/HEAD of the control \"{URL}\" overlaps with the file that wd writes; remove it or rename it"
+        )),
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn something_under_a_directory_named_like_the_lock_stops_up_before_anything_is_written() {
+    let host = Host::new("lock_dir");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (".devcontainer/devcontainer-lock.json/x", ""),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            "\".devcontainer/devcontainer-lock.json/x\" at origin/HEAD of the control \"{URL}\" is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; rename the directory"
+        )),
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn a_devcontainer_json_over_1_mib_stops_up_with_its_size() {
+    let host = Host::new("big_json");
+    let big = format!("{{\"image\": \"{}\"}}", "a".repeat(1 << 20));
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", &big),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            ".devcontainer/devcontainer.json at origin/HEAD of the control \"{URL}\" is {} bytes, over the limit of 1048576 bytes (1 MiB); reduce it",
+            big.len()
+        )),
+    );
 }
