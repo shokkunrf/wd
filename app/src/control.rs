@@ -41,6 +41,33 @@ pub struct ControlCopy {
 }
 
 impl ControlCopy {
+    /// Whether anything is at the identifier's place, which is not looked into.
+    pub fn exists(root: &Root, url: &RepoUrl) -> Result<bool, Error> {
+        let path = copy_path(root, url);
+        fs::entry_exists(&path).map_err(|err| Error::Filesystem {
+            action: "check",
+            path,
+            reason: err.to_string(),
+        })
+    }
+
+    /// Takes the copy at the identifier's place as it is, so `remote.origin.url` stays what the first `wd up` gave.
+    pub fn open(root: &Root, url: RepoUrl, auth: Auth) -> Result<ControlCopy, Error> {
+        let cwd = root.controls();
+        let host_dir = cwd.join(url.host());
+        let owner_dir = host_dir.join(url.owner());
+        let path = owner_dir.join(format!("{}.git", url.repo()));
+        for dir in [&cwd, &host_dir, &owner_dir, &path] {
+            fs::check_dir(dir).map_err(|err| Error::dir("open", dir, err))?;
+        }
+        Ok(ControlCopy {
+            path,
+            cwd,
+            url,
+            auth,
+        })
+    }
+
     /// Creates the copy afresh, removing one that an earlier run left at the identifier's place.
     pub fn create(root: &Root, url: RepoUrl, auth: Auth) -> Result<ControlCopy, Error> {
         let cwd = root.controls();
@@ -49,7 +76,7 @@ impl ControlCopy {
         for dir in [&cwd, &host_dir, &owner_dir] {
             fs::ensure_dir(dir).map_err(|err| Error::dir("create", dir, err))?;
         }
-        let path = owner_dir.join(format!("{}.git", url.repo()));
+        let path = copy_path(root, &url);
         fs::remove_dir_tree(&path).map_err(|err| Error::dir("remove", &path, err))?;
         let copy = ControlCopy {
             path,
@@ -147,6 +174,7 @@ impl ControlCopy {
                 url: url(),
                 head_resolved: head.is_some(),
                 branches: having,
+                brought_up_as: None,
             });
         };
         if entry.mode != REGULAR_MODE {
@@ -350,6 +378,13 @@ impl ControlCopy {
             })
         }
     }
+}
+
+fn copy_path(root: &Root, url: &RepoUrl) -> PathBuf {
+    root.controls()
+        .join(url.host())
+        .join(url.owner())
+        .join(format!("{}.git", url.repo()))
 }
 
 /// What origin/HEAD leads to.
