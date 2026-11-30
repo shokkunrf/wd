@@ -24,6 +24,11 @@ impl Name {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The compose project of the workspace of this name.
+    pub fn project(&self) -> String {
+        format!("wd-{}", self.0)
+    }
 }
 
 fn is_canonical(text: &str) -> bool {

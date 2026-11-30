@@ -181,10 +181,7 @@ fn compose(
     };
     line(
         0,
-        format!(
-            "name: {}",
-            quoted(&format!("wd-{}", resolved.call_name.as_str()))
-        ),
+        format!("name: {}", quoted(&resolved.call_name.project())),
     );
     line(0, "services:".to_owned());
     line(2, "dev:".to_owned());

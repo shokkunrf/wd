@@ -117,6 +117,9 @@ pub fn shell_word(word: &str) -> String {
 /// What follows a line of a block that had more characters than are shown.
 const LINE_CUT: &str = " (the rest of the line is omitted)";
 
+/// What follows a block of the last lines of an output that had more.
+pub const TAIL_CUT: &str = "(the lines before these are omitted)";
+
 const BLOCK_LINES: usize = 20;
 const BLOCK_WIDTH: usize = 200;
 

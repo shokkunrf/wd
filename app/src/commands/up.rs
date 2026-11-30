@@ -8,11 +8,13 @@ mod jsonc;
 mod materialize;
 mod precheck;
 mod sha256;
+mod start;
 
 use std::ffi::OsString;
 
 use crate::control::ControlCopy;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
@@ -178,20 +180,12 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     let own = containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
+    let place = Place::of(root, &call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
-    let folder = workdir
-        .parent()
-        .unwrap_or(&workspace_dir)
-        .to_string_lossy()
-        .into_owned();
-    let config = workdir
-        .join("devcontainer.json")
-        .to_string_lossy()
-        .into_owned();
     let resolved = generate::Resolved {
         call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
@@ -210,11 +204,11 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             hash: generated.hash.clone(),
             changed_from: changed_from.clone(),
             identity: identity.clone(),
-            folder,
-            config,
+            folder: place.folder.to_string_lossy().into_owned(),
+            config: place.config.to_string_lossy().into_owned(),
         },
     )?;
-    Ok(())
+    start::run(&call_name, &place)
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.
