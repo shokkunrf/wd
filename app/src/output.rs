@@ -51,6 +51,11 @@ impl Untrusted {
         self.0 == expected
     }
 
+    /// The text as it is, for the check that makes a validated value from it, and for nothing else.
+    pub fn to_check(&self) -> &str {
+        &self.0
+    }
+
     /// The text without escape sequences, control characters, zero-width characters and the characters that change the direction or break the line, for a line of a quote block.
     pub fn sanitized(&self) -> String {
         sanitize(&self.0)

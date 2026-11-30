@@ -389,10 +389,10 @@ impl Host {
     }
 }
 
-/// The line of `docker ps` for a container with the working directory label `working_dir`, which docker prints through urlquery.
-fn ps_row(id: &str, working_dir: &str) -> String {
+/// What docker prints for a label through urlquery.
+fn urlquery(text: &str) -> String {
     let mut quoted = String::new();
-    for byte in working_dir.bytes() {
+    for byte in text.bytes() {
         match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 quoted.push(char::from(byte));
@@ -401,7 +401,22 @@ fn ps_row(id: &str, working_dir: &str) -> String {
             byte => quoted.push_str(&format!("%{byte:02X}")),
         }
     }
-    format!("{id} {quoted}")
+    quoted
+}
+
+/// The line of `docker ps` for a running container with the working directory label `working_dir` and none of the labels of a record.
+fn ps_row(id: &str, working_dir: &str) -> String {
+    ps_full(id, "running", working_dir, [""; 5])
+}
+
+/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`; an empty label is printed as nothing.
+fn ps_full(id: &str, state: &str, working_dir: &str, labels: [&str; 5]) -> String {
+    let labels: Vec<String> = labels.iter().map(|label| urlquery(label)).collect();
+    format!(
+        "{id} {state} {} {}",
+        urlquery(working_dir),
+        labels.join(" ")
+    )
 }
 
 #[allow(clippy::unwrap_used)]
@@ -1854,6 +1869,11 @@ fn mode_of(path: &Path) -> u32 {
 #[allow(clippy::unwrap_used)]
 fn label(host: &Host, name: &str) -> String {
     let compose = fs::read_to_string(generated(host, "compose.yaml")).unwrap();
+    compose_label(&compose, name)
+}
+
+#[allow(clippy::unwrap_used)]
+fn compose_label(compose: &str, name: &str) -> String {
     let prefix = format!("      {name}: \"");
     compose
         .lines()
@@ -2470,7 +2490,7 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
     );
 }
 
-const WORKDIR_FORMAT: &str = "ps -a --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}}";
+const WORKDIR_FORMAT: &str = "ps -a --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{.State}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}} {{urlquery (.Label \"wd.control\")}} {{urlquery (.Label \"wd.name\")}} {{urlquery (.Label \"wd.identity\")}} {{urlquery (.Label \"wd.repos\")}} {{urlquery (.Label \"wd.hash\")}}";
 
 fn workdir_of(host: &Host, name: &str) -> String {
     format!("{}/workspaces/{name}/.devcontainer", host.root().display())
@@ -2555,6 +2575,8 @@ fn a_container_of_another_place_stops_a_brought_up_workspace_by_url_or_by_name_a
 fn the_working_directory_is_compared_as_the_clean_path_and_as_a_whole_string() {
     let host = Host::new("ps_compare");
     control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
     let workdir = workdir_of(&host, "demo");
     for different in [
         format!("{workdir}/"),
@@ -2564,17 +2586,17 @@ fn the_working_directory_is_compared_as_the_clean_path_and_as_a_whole_string() {
         format!("{workdir}\n"),
     ] {
         host.containers(&[ps_row("abc123", &different)]);
-        let out = host.up(&[URL, "--identity", "me"]);
+        let out = host.up(&["demo"]);
         assert_eq!(out.status.code(), Some(1), "{different:?}");
         assert!(
             stderr(&out).contains("a workspace in another place exists with the same name"),
             "{different:?}"
         );
     }
-    host.containers(&[ps_row("abc123", &workdir)]);
+    host.containers(&[own(&host, "abc123", "running", &hash)]);
     let root = format!("{}//./root//", host.dir.display());
     let out = host
-        .command(&[URL, "--identity", "me"])
+        .command(&["demo"])
         .env("WD_ROOT", root)
         .output()
         .unwrap();
@@ -2649,5 +2671,362 @@ fn the_git_variables_of_wd_do_not_reach_docker() {
     assert_eq!(
         fs::read_to_string(host.dir.join("docker-env.log")).unwrap(),
         ""
+    );
+}
+
+/// A container of this root's workspace `demo` that docker lists, made with the identity of the record now and carrying `hash`.
+fn own(host: &Host, id: &str, state: &str, hash: &str) -> String {
+    own_with(host, id, state, &label(host, "wd.identity"), hash)
+}
+
+/// Like `own`, made with the identity `identity`.
+fn own_with(host: &Host, id: &str, state: &str, identity: &str, hash: &str) -> String {
+    ps_full(
+        id,
+        state,
+        &workdir_of(host, "demo"),
+        [
+            &label(host, "wd.control"),
+            &label(host, "wd.name"),
+            identity,
+            &label(host, "wd.repos"),
+            hash,
+        ],
+    )
+}
+
+fn recreate_lines(host: &Host, headline: &str, containers: &[&str], enter: bool) -> String {
+    let mut text = format!("wd: error: {headline}\nwd: error: the containers and their states:\n");
+    for container in containers {
+        text.push_str(&format!("wd: error: > {container}\n"));
+    }
+    if enter {
+        text.push_str(&format!(
+            "wd: error: to look inside a running container first, for example to save work, run: devcontainer exec --workspace-folder {0}/workspaces/demo --config {0}/workspaces/demo/.devcontainer/devcontainer.json -- bash\n",
+            host.root().display()
+        ));
+    }
+    text
+}
+
+const DOWN_UP: &str = "run wd down demo and then wd up demo";
+
+/// A workspace brought up with the Dockerfile `FROM ubuntu`, whose control then changes to `FROM alpine`.
+fn brought_up_then_changed(test: &str) -> Host {
+    let host = Host::new(test);
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", BUILD_JSON),
+            (".devcontainer/Dockerfile", "FROM alpine\n"),
+        ],
+    );
+    host
+}
+
+#[test]
+fn containers_that_carry_the_hash_of_the_generated_files_let_up_go_on_by_url_or_by_name() {
+    let host = Host::new("hash_same");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    host.containers(&[
+        own(&host, "run1", "running", &hash),
+        own(&host, "stop1", "exited", &hash),
+    ]);
+    assert_passes(&host.up(&[URL]));
+    assert_passes(&host.up(&["demo"]));
+}
+
+#[test]
+fn a_running_container_with_another_hash_stops_up_after_the_files_are_rewritten() {
+    let host = brought_up_then_changed("hash_running");
+    let old = label(&host, "wd.hash");
+    host.containers(&[own(&host, "run1", "running", &old)]);
+    let expected = recreate_lines(
+        &host,
+        &format!(
+            "the running container of the workspace \"demo\" differs from the generated files, so it must be recreated: {DOWN_UP}"
+        ),
+        &["run1 running"],
+        true,
+    );
+    assert_fails(&host.up(&["demo"]), &expected);
+    assert_ne!(label(&host, "wd.hash"), old);
+    assert_eq!(
+        fs::read_to_string(generated(&host, "Dockerfile")).unwrap(),
+        "FROM alpine\n"
+    );
+    let new = label(&host, "wd.hash");
+    host.containers(&[own(&host, "run1", "running", &new)]);
+    assert_passes(&host.up(&["demo"]));
+}
+
+#[test]
+fn a_stopped_container_with_another_hash_stops_up_without_the_way_to_enter_it() {
+    let host = brought_up_then_changed("hash_stopped");
+    let old = label(&host, "wd.hash");
+    for state in ["exited", "created"] {
+        host.containers(&[own(&host, "stop1", state, &old)]);
+        assert_fails(
+            &host.up(&[URL]),
+            &recreate_lines(
+                &host,
+                &format!(
+                    "the workspace \"demo\" has a stopped container that differs from the generated files, so it must be recreated: {DOWN_UP}"
+                ),
+                &[&format!("stop1 {state}")],
+                false,
+            ),
+        );
+    }
+}
+
+/// The error for the containers, each with the label that fails, grouped by label in the order of the first container of each.
+fn broken_record(containers: &[(&str, &str)]) -> String {
+    let mut text = "wd: error: the record on these containers of the workspace \"demo\" is broken; for each, the first label that fails:\n".to_owned();
+    let mut labels: Vec<&str> = Vec::new();
+    for (_, label) in containers {
+        if !labels.contains(label) {
+            labels.push(label);
+        }
+    }
+    for label in labels {
+        text.push_str(&format!("wd: error: {label} is missing or malformed in:\n"));
+        for (id, _) in containers.iter().filter(|(_, own)| *own == label) {
+            text.push_str(&format!("wd: error: > {id}\n"));
+        }
+    }
+    text.push_str("wd: error: run wd down demo --force, and then wd up demo\n");
+    text
+}
+
+#[test]
+fn a_container_whose_labels_are_not_a_record_stops_up_naming_the_container_and_the_label() {
+    let host = Host::new("record_broken");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let labels = [
+        label(&host, "wd.control"),
+        label(&host, "wd.name"),
+        label(&host, "wd.identity"),
+        label(&host, "wd.repos"),
+        label(&host, "wd.hash"),
+    ];
+    let names = [
+        "wd.control",
+        "wd.name",
+        "wd.identity",
+        "wd.repos",
+        "wd.hash",
+    ];
+    let workdir = workdir_of(&host, "demo");
+    for (index, name) in names.iter().enumerate() {
+        for broken in ["", "A", "x\u{1b}[31m"] {
+            let mut changed = labels.each_ref().map(String::as_str);
+            changed[index] = broken;
+            host.containers(&[ps_full("run1", "running", &workdir, changed)]);
+            let expected = broken_record(&[("run1", name)]);
+            assert_fails(&host.up(&["demo"]), &expected);
+        }
+    }
+}
+
+#[test]
+fn every_container_with_a_broken_record_is_listed_and_a_container_of_another_place_is_not_judged() {
+    let host = Host::new("record_broken_many");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    host.containers(&[
+        own(&host, "good1", "running", &hash),
+        own(&host, "stop1", "exited", ""),
+        own(&host, "run1", "running", "abc"),
+    ]);
+    assert_fails(
+        &host.up(&["demo"]),
+        &broken_record(&[("stop1", "wd.hash"), ("run1", "wd.hash")]),
+    );
+    host.containers(&[
+        own_with(&host, "a1", "running", "", &hash),
+        own(&host, "b1", "running", ""),
+        own_with(&host, "a2", "exited", "", &hash),
+    ]);
+    assert_fails(
+        &host.up(&["demo"]),
+        &broken_record(&[
+            ("a1", "wd.identity"),
+            ("b1", "wd.hash"),
+            ("a2", "wd.identity"),
+        ]),
+    );
+    host.containers(&[
+        own(&host, "stop1", "exited", ""),
+        ps_row("abc123", "/other/workspaces/demo/.devcontainer"),
+    ]);
+    let out = host.up(&["demo"]);
+    assert!(
+        stderr(&out).contains("a workspace in another place exists with the same name"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn only_the_containers_that_differ_are_listed_and_a_running_one_shows_the_way_in() {
+    let host = brought_up_then_changed("hash_some");
+    let old = label(&host, "wd.hash");
+    // This up writes the new files, which gives the new hash, and stops at the container.
+    host.containers(&[own(&host, "stop1", "exited", &old)]);
+    assert_eq!(host.up(&[URL]).status.code(), Some(1));
+    let new = label(&host, "wd.hash");
+    host.containers(&[
+        own(&host, "good1", "running", &new),
+        own(&host, "stop1", "exited", &old),
+        own(&host, "run1", "running", &old),
+    ]);
+    assert_fails(
+        &host.up(&[URL]),
+        &recreate_lines(
+            &host,
+            &format!(
+                "the running container of the workspace \"demo\" differs from the generated files, so it must be recreated: {DOWN_UP}"
+            ),
+            &["stop1 exited", "run1 running"],
+            true,
+        ),
+    );
+}
+
+#[test]
+fn another_identity_with_a_container_rewrites_the_record_and_asks_for_recreation() {
+    let host = Host::new("identity_container");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    host.log_git();
+    host.containers(&[own_with(
+        &host,
+        "run1",
+        "running",
+        "me",
+        &label(&host, "wd.hash"),
+    )]);
+    let expected = recreate_lines(
+        &host,
+        &format!(
+            "the identity of the workspace \"demo\" is now \"bot\" instead of \"me\", and the record is rewritten, but its container was made with \"me\"; it must be recreated: {DOWN_UP}"
+        ),
+        &["run1 running"],
+        true,
+    );
+    assert_fails(&host.up(&[URL, "--identity", "bot"]), &expected);
+    assert_eq!(label(&host, "wd.identity"), "bot");
+    assert_passes(&host.up(&["demo", "--identity", "me"]));
+    assert_eq!(label(&host, "wd.identity"), "me");
+}
+
+/// A workspace whose record says "me" while its generated files for "bot" have the hash that is returned.
+fn recorded_for_me_with_the_hash_for_bot(test: &str) -> (Host, String) {
+    let host = Host::new(test);
+    control_with_build(&host, "FROM ubuntu\n");
+    host.log_git();
+    assert_passes(&host.up(&[URL, "--identity", "bot"]));
+    let for_bot = label(&host, "wd.hash");
+    assert_passes(&host.up(&["demo", "--identity", "me"]));
+    (host, for_bot)
+}
+
+#[test]
+fn a_container_that_already_has_the_given_identity_goes_on_to_the_hash_comparison() {
+    let (host, for_bot) = recorded_for_me_with_the_hash_for_bot("identity_same_container");
+    host.containers(&[own_with(&host, "run1", "running", "bot", &for_bot)]);
+    assert_passes(&host.up(&["demo", "--identity", "bot"]));
+    assert_eq!(label(&host, "wd.identity"), "bot");
+
+    host.containers(&[]);
+    assert_passes(&host.up(&["demo", "--identity", "me"]));
+    let other_hash = "0".repeat(64);
+    host.containers(&[own_with(&host, "run1", "running", "bot", &other_hash)]);
+    assert_fails(
+        &host.up(&["demo", "--identity", "bot"]),
+        &recreate_lines(
+            &host,
+            &format!(
+                "the running container of the workspace \"demo\" differs from the generated files, so it must be recreated: {DOWN_UP}"
+            ),
+            &["run1 running"],
+            true,
+        ),
+    );
+}
+
+#[test]
+fn only_the_containers_made_with_another_identity_are_listed_when_the_identity_changes() {
+    let (host, for_bot) = recorded_for_me_with_the_hash_for_bot("identity_mixed_containers");
+    host.containers(&[
+        own_with(&host, "run1", "running", "bot", &for_bot),
+        own_with(&host, "run2", "running", "me", &for_bot),
+    ]);
+    assert_fails(
+        &host.up(&["demo", "--identity", "bot"]),
+        &recreate_lines(
+            &host,
+            &format!(
+                "the identity of the workspace \"demo\" is now \"bot\" instead of \"me\", and the record is rewritten, but its container was made with \"me\"; it must be recreated: {DOWN_UP}"
+            ),
+            &["run2 running"],
+            true,
+        ),
+    );
+}
+
+#[test]
+fn another_identity_without_a_container_goes_on() {
+    let host = Host::new("identity_nocontainer");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    host.log_git();
+    host.containers(&[]);
+    assert_passes(&host.up(&["demo", "--identity", "bot"]));
+    assert_eq!(label(&host, "wd.identity"), "bot");
+}
+
+#[test]
+fn a_command_line_with_a_space_in_the_root_is_quoted_for_the_shell() {
+    let host = Host::new("hash_quote");
+    control_with_build(&host, "FROM ubuntu\n");
+    let spaced = host.dir.join("my root");
+    fs::create_dir_all(spaced.join("controls")).unwrap();
+    fs::create_dir_all(spaced.join("workspaces")).unwrap();
+    let run = |args: &[&str]| host.command(args).env("WD_ROOT", &spaced).output().unwrap();
+    assert_passes(&run(&[URL, "--identity", "me"]));
+    let compose =
+        fs::read_to_string(spaced.join("workspaces/demo/.devcontainer/compose.yaml")).unwrap();
+    let workdir = format!("{}/workspaces/demo/.devcontainer", spaced.display());
+    let other_hash = "0".repeat(64);
+    host.containers(&[ps_full(
+        "run1",
+        "running",
+        &workdir,
+        [
+            &compose_label(&compose, "wd.control"),
+            &compose_label(&compose, "wd.name"),
+            &compose_label(&compose, "wd.identity"),
+            &compose_label(&compose, "wd.repos"),
+            &other_hash,
+        ],
+    )]);
+    let out = run(&["demo"]);
+    assert!(
+        stderr(&out).contains(&format!(
+            "--workspace-folder '{0}/workspaces/demo' --config '{0}/workspaces/demo/.devcontainer/devcontainer.json' -- bash",
+            spaced.display()
+        )),
+        "{}",
+        stderr(&out)
     );
 }
