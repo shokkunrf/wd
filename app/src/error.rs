@@ -3,6 +3,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
 use crate::output::{escape, quote};
 use crate::root;
@@ -125,6 +126,16 @@ pub enum Error {
     ControlWorkspace {
         url: String,
         problems: Vec<yaml::Error>,
+    },
+    /// devcontainer.json of the control breaks the rules for the items that wd decides. One line per problem.
+    ControlDevcontainerJson {
+        url: String,
+        problems: Vec<yaml::Error>,
+    },
+    /// `.devcontainer/` of the control cannot be copied.
+    DevcontainerTree {
+        url: String,
+        problem: Problem,
     },
     /// The `url` that `control` names is not the control that wd up was given.
     ControlMismatch {
@@ -410,6 +421,70 @@ impl fmt::Display for Error {
                     f,
                     "fix workspace.yaml in your clone of the control, then commit and push it"
                 )
+            }
+            Error::ControlDevcontainerJson { url, problems } => {
+                for problem in problems {
+                    writeln!(
+                        f,
+                        ".devcontainer/devcontainer.json at origin/HEAD of the control {}: {problem}",
+                        quote(url)
+                    )?;
+                }
+                write!(
+                    f,
+                    "fix .devcontainer/devcontainer.json in the default branch of the control, with a pull request"
+                )
+            }
+            Error::DevcontainerTree { url, problem } => {
+                let url = quote(url);
+                match problem {
+                    Problem::Missing => write!(
+                        f,
+                        ".devcontainer/devcontainer.json is not at origin/HEAD of the control {url}; add it to the default branch of the control with a pull request"
+                    ),
+                    Problem::NotDirectory { mode } => write!(
+                        f,
+                        ".devcontainer at origin/HEAD of the control {url} is not a directory but has the mode {}; replace it with a directory that holds devcontainer.json, with a pull request to the default branch of the control",
+                        escape(mode)
+                    ),
+                    Problem::Mode { path, mode } => write!(
+                        f,
+                        "{} at origin/HEAD of the control {url} has the mode {}, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it",
+                        quote(path),
+                        escape(mode)
+                    ),
+                    Problem::Path { path, reason } => write!(
+                        f,
+                        "the path {} at origin/HEAD of the control {url} cannot be copied, since {reason}; a path has no empty component, no \".\" or \"..\" component, no \".git\" component in any case, only UTF-8 and no control character; rename it",
+                        quote(path)
+                    ),
+                    Problem::TooManyFiles { path } => write!(
+                        f,
+                        "{} at origin/HEAD of the control {url} is the file after the limit of {} files under .devcontainer; reduce the files, without counting devcontainer-lock.json",
+                        quote(path),
+                        devcontainer::MAX_FILES
+                    ),
+                    Problem::TooLarge { path, total } => write!(
+                        f,
+                        "the files under .devcontainer at origin/HEAD of the control {url} come to {total} bytes with {}, over the limit of {} bytes (16 MiB); reduce them, without counting devcontainer-lock.json",
+                        quote(path),
+                        devcontainer::MAX_TOTAL
+                    ),
+                    Problem::JsonTooLarge { size } => write!(
+                        f,
+                        ".devcontainer/devcontainer.json at origin/HEAD of the control {url} is {size} bytes, over the limit of {} bytes (1 MiB); reduce it",
+                        devcontainer::MAX_JSON
+                    ),
+                    Problem::ComposeYaml => write!(
+                        f,
+                        ".devcontainer/compose.yaml at origin/HEAD of the control {url} overlaps with the file that wd writes; remove it or rename it"
+                    ),
+                    Problem::LockDirectory { path } => write!(
+                        f,
+                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; rename the directory",
+                        quote(path)
+                    ),
+                }
             }
             Error::ControlMismatch {
                 url,

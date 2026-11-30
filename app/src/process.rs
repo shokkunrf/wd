@@ -1,17 +1,19 @@
 //! The only place that runs external commands.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 const GIT_PREFIX: &[u8] = b"GIT_";
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Stdin {
     Null,
     /// Lets git and ssh ask the person at the terminal.
     Inherit,
+    /// What git reads from its standard input.
+    Bytes(Vec<u8>),
 }
 
 /// Runs `program` with nothing on its standard input and its output captured.
@@ -39,13 +41,36 @@ pub fn git(
         }
     }
     command.envs(env.iter().map(|(key, value)| (key, value)));
-    let stdin = match stdin {
-        Stdin::Null => Stdio::null(),
-        Stdin::Inherit => Stdio::inherit(),
+    let input = match stdin {
+        Stdin::Null => {
+            command.stdin(Stdio::null());
+            None
+        }
+        Stdin::Inherit => {
+            command.stdin(Stdio::inherit());
+            None
+        }
+        Stdin::Bytes(bytes) => {
+            command.stdin(Stdio::piped());
+            Some(bytes)
+        }
     };
-    command
-        .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let Some(bytes) = input else {
+        return command.output();
+    };
+    let mut child = command.spawn()?;
+    let pipe = child.stdin.take();
+    // Written from another thread, so that git filling its output pipe cannot block the write.
+    let writer = std::thread::spawn(move || match pipe {
+        Some(mut pipe) => pipe.write_all(&bytes),
+        None => Ok(()),
+    });
+    let output = child.wait_with_output()?;
+    match writer.join() {
+        // Git may stop reading when it has failed, which its status reports.
+        Ok(Err(err)) if err.kind() != ErrorKind::BrokenPipe => Err(err),
+        Ok(_) => Ok(output),
+        Err(_) => Err(io::Error::other("the thread that writes to git panicked")),
+    }
 }

@@ -267,16 +267,16 @@ pub fn check(root: &Node) -> Result<Workspace, Failure> {
 }
 
 /// The coding agent that `agent:` names.
-#[derive(Clone, Copy)]
-enum Agent {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
     Claude,
 }
 
 impl Agent {
-    const ALL: [Agent; 1] = [Agent::Claude];
+    pub const ALL: [Agent; 1] = [Agent::Claude];
 
     /// The word that names the agent in workspace.yaml.
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Agent::Claude => "claude",
         }
