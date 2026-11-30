@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
-use crate::output::{TAIL_CUT, Untrusted, escape, fit_lines, quote, quote_block, shell_word};
+use crate::output::{
+    CLIP, TAIL_CUT, Untrusted, clip, escape, fit, fit_lines, quote, quote_block, shell_word,
+};
 use crate::root;
 use crate::yaml;
 
@@ -61,6 +63,18 @@ pub enum Error {
     },
     /// Standard input cannot be read.
     Stdin(io::Error),
+    /// An environment variable that the generated compose.yaml gives the container is missing or has a value that cannot be used.
+    ContainerEnv {
+        name: &'static str,
+        reason: String,
+    },
+    /// The token socket in the container did not issue a token.
+    TokenSocket {
+        socket: PathBuf,
+        reason: String,
+    },
+    /// The operation of the credential helper is missing.
+    NoOperation,
     /// The push is to the branch that origin/HEAD points to.
     ProtectedPush {
         remote: String,
@@ -492,6 +506,26 @@ impl fmt::Display for Error {
                 f,
                 "{}\nrun wd down and then wd up on the host to write the generated files again",
                 fit_lines("WD_WORKSPACE is not usable: ", reason)
+            ),
+            Error::ContainerEnv { name, reason } => write!(
+                f,
+                "{}\nthe container was not made by wd up or its environment was changed\nrun wd down and then wd up on the host",
+                fit_lines(&format!("{name} "), reason)
+            ),
+            Error::TokenSocket { socket, reason } => write!(
+                f,
+                "{}\nif the socket is gone, run wd down and then wd up on the host, otherwise check the issuer on the host",
+                fit(
+                    &format!(
+                        "the token socket {} did not issue a token: ",
+                        quote(&clip(&socket.to_string_lossy(), CLIP))
+                    ),
+                    reason
+                )
+            ),
+            Error::NoOperation => write!(
+                f,
+                "missing operation of the credential helper; git gives get, store or erase"
             ),
             Error::Stdin(err) => write!(f, "cannot read standard input: {err}"),
             Error::ProtectedPush { remote, branch } => write!(
@@ -1086,6 +1120,46 @@ mod tests {
                 last,
                 "run wd down and then wd up on the host to write the generated files again"
             );
+        }
+    }
+
+    #[test]
+    fn the_errors_of_the_container_environment_and_the_token_socket_give_lines_that_the_host_shows_whole()
+     {
+        let rule = format!(
+            "\"{}\" is not a canonical name; use 2 to 30 lowercase letters, digits and hyphens, starting with a letter, with no trailing or doubled hyphen",
+            "x".repeat(60)
+        );
+        let repo = format!(
+            "has \"{}\", which is not a repo name of letters, digits, \".\", \"_\" and \"-\"",
+            "r".repeat(60)
+        );
+        for reason in [rule, repo, "is not set".to_owned()] {
+            let text = assert_lines_shown(&Error::ContainerEnv {
+                name: "WD_REPOS",
+                reason,
+            });
+            assert!(text.starts_with("WD_REPOS "), "{text}");
+            assert!(
+                text.ends_with("\nrun wd down and then wd up on the host"),
+                "{text}"
+            );
+        }
+        let socket = PathBuf::from(format!("/{}/token.sock", "s".repeat(300)));
+        for reason in [
+            "cannot connect: No such file or directory (os error 2)".to_owned(),
+            format!("the issuer answered: {}", "e".repeat(8000)),
+        ] {
+            let text = assert_lines_shown(&Error::TokenSocket {
+                socket: socket.clone(),
+                reason,
+            });
+            assert!(text.contains("did not issue a token: "), "{text}");
+            assert!(
+                text.ends_with("otherwise check the issuer on the host"),
+                "{text}"
+            );
+            assert_eq!(text.lines().count(), 2, "{text}");
         }
     }
 
