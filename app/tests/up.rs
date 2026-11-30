@@ -75,7 +75,7 @@ impl Host {
             fs::create_dir_all(host.dir.join(sub)).unwrap();
         }
         std::os::unix::fs::symlink(real_git(), host.fakebin().join("git")).unwrap();
-        host.install("devcontainer", "#!/bin/sh\necho 1.0\n");
+        host.devcontainer();
         host.docker();
         host.linger("yes");
         host.serve_tokens();
@@ -149,6 +149,34 @@ impl Host {
                 "#!/bin/sh\nif test \"$1\" = ps; then\n  PATH=/usr/bin:/bin\n  echo \"$*\" >>{dir}/docker.log\n  env | grep -E '^GIT_' | sort >>{dir}/docker-env.log\n  if test -f {dir}/docker-fails; then cat {dir}/docker-fails >&2; exit 3; fi\n  cat {dir}/docker-ps 2>/dev/null\n  exit 0\nfi\necho 1.0\n"
             ),
         );
+    }
+
+    /// Puts a devcontainer on PATH that logs each `up` and answers it as `devcontainer_answers` says, and prints a version for anything else.
+    fn devcontainer(&self) {
+        let dir = self.dir.display();
+        self.install(
+            "devcontainer",
+            &format!(
+                "#!/bin/sh\nif test \"$1\" = up; then\n  PATH=/usr/bin:/bin\n  {{\n    echo \"call: $(pwd)\"\n    echo \"project: ${{COMPOSE_PROJECT_NAME-unset}}\"\n    for arg in \"$@\"; do echo \"arg: $arg\"; done\n    env | grep -E '^GIT_' | sort | sed 's/^/env: /'\n  }} >>{dir}/devcontainer.log\n  if test -f {dir}/devcontainer-stderr; then cat {dir}/devcontainer-stderr >&2; fi\n  if test -f {dir}/devcontainer-stdout; then cat {dir}/devcontainer-stdout; fi\n  if test -f {dir}/devcontainer-status; then exit \"$(cat {dir}/devcontainer-status)\"; fi\n  exit 0\nfi\necho 1.0\n"
+            ),
+        );
+    }
+
+    /// What the next `devcontainer up` writes to its standard error and standard output, and its exit status.
+    fn devcontainer_answers(&self, stderr: &str, stdout: &str, status: i32) {
+        fs::write(self.dir.join("devcontainer-stderr"), stderr).unwrap();
+        fs::write(self.dir.join("devcontainer-stdout"), stdout).unwrap();
+        fs::write(self.dir.join("devcontainer-status"), status.to_string()).unwrap();
+    }
+
+    /// The working directory, the compose project, the arguments and the GIT_ variables of each `devcontainer up`, one string per call.
+    fn devcontainer_calls(&self) -> Vec<String> {
+        fs::read_to_string(self.dir.join("devcontainer.log"))
+            .unwrap_or_default()
+            .split("call: ")
+            .skip(1)
+            .map(str::to_owned)
+            .collect()
     }
 
     /// What `docker ps` prints next: one row per container, from `ps_row`.
@@ -441,7 +469,19 @@ fn stderr(out: &Output) -> String {
 fn assert_passes(out: &Output) {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
     assert!(out.stdout.is_empty());
-    assert!(out.stderr.is_empty(), "{}", stderr(out));
+    let text = stderr(out);
+    let other: Vec<&str> = text.lines().filter(|line| !is_start_line(line)).collect();
+    assert!(other.is_empty(), "{text}");
+}
+
+/// What wd writes before it runs `devcontainer up` for the workspace `demo`.
+const START_LINE: &str = "wd: running devcontainer up for demo; this can take minutes\n";
+
+/// The one line that wd writes before it runs `devcontainer up`.
+fn is_start_line(line: &str) -> bool {
+    line.strip_prefix("wd: running devcontainer up for ")
+        .and_then(|rest| rest.strip_suffix("; this can take minutes"))
+        .is_some_and(|name| !name.is_empty() && !name.contains(' '))
 }
 
 fn assert_fails(out: &Output, expected_stderr: &str) {
@@ -2046,7 +2086,7 @@ fn unexpected_entries_of_the_workspace_directory_are_named_and_left() {
     assert_eq!(
         stderr(&out),
         format!(
-            "wd: the workspace directory \"{}\" has entries that wd does not manage and leaves as they are:\nwd: > .devcontainer.json\nwd: > notesx\n",
+            "wd: the workspace directory \"{}\" has entries that wd does not manage and leaves as they are:\nwd: > .devcontainer.json\nwd: > notesx\n{START_LINE}",
             dir.display()
         )
     );
@@ -2834,6 +2874,7 @@ fn a_container_whose_labels_are_not_a_record_stops_up_naming_the_container_and_t
             assert_fails(&host.up(&["demo"]), &expected);
         }
     }
+    assert_eq!(host.devcontainer_calls().len(), 1);
 }
 
 #[test]
@@ -3025,6 +3066,328 @@ fn a_command_line_with_a_space_in_the_root_is_quoted_for_the_shell() {
         stderr(&out).contains(&format!(
             "--workspace-folder '{0}/workspaces/demo' --config '{0}/workspaces/demo/.devcontainer/devcontainer.json' -- bash",
             spaced.display()
+        )),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// What the fake devcontainer logs for one `up` of the workspace `demo`.
+fn devcontainer_call(host: &Host) -> String {
+    let workspace = format!("{}/workspaces/demo", host.root().display());
+    format!(
+        "{workspace}/.devcontainer\nproject: wd-demo\narg: up\narg: --workspace-folder\narg: {workspace}\narg: --config\narg: {workspace}/.devcontainer/devcontainer.json\narg: --mount-workspace-git-root\narg: false\n"
+    )
+}
+
+#[test]
+fn up_runs_devcontainer_up_with_the_explicit_paths_and_without_git_variables_and_says_only_that_it_runs()
+ {
+    let host = Host::new("start_argv");
+    control_with_build(&host, "FROM ubuntu\n");
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("GIT_DIR", "/nonexistent")
+        .env("GIT_CONFIG_COUNT", "1")
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    assert_eq!(stderr(&out), START_LINE);
+    assert_eq!(host.devcontainer_calls(), [devcontainer_call(&host)]);
+}
+
+#[test]
+fn the_compose_project_of_devcontainer_up_is_the_workspace_whatever_the_environment_or_an_env_file_says()
+ {
+    let host = Host::new("start_project");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    fs::write(
+        host.root().join("workspaces/demo/.env"),
+        "COMPOSE_PROJECT_NAME=wd-other\n",
+    )
+    .unwrap();
+    let out = host
+        .command(&["demo"])
+        .env("COMPOSE_PROJECT_NAME", "wd-exported")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let calls = host.devcontainer_calls();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        assert!(call.contains("\nproject: wd-demo\n"), "{call}");
+    }
+}
+
+#[test]
+fn devcontainer_up_gets_only_the_absolute_entries_of_path() {
+    let host = Host::new("start_path");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.install(
+        "devcontainer",
+        &format!(
+            "#!/bin/sh\nif test \"$1\" = up; then echo \"$PATH\" >{}/devcontainer-path; fi\necho 1.0\n",
+            host.dir.display()
+        ),
+    );
+    let bin = host.fakebin();
+    let path = format!("::relative/bin:{}:.:/usr/bin:", bin.display());
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    assert_eq!(
+        fs::read_to_string(host.dir.join("devcontainer-path")).unwrap(),
+        format!("{}:/usr/bin\n", bin.display())
+    );
+}
+
+#[test]
+fn up_by_name_with_a_container_that_matches_runs_devcontainer_up_again() {
+    let host = Host::new("start_again");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    for state in ["running", "exited"] {
+        host.containers(&[own(&host, "c1", state, &hash)]);
+        assert_passes(&host.up(&["demo"]));
+    }
+    assert_eq!(
+        host.devcontainer_calls(),
+        [
+            devcontainer_call(&host),
+            devcontainer_call(&host),
+            devcontainer_call(&host)
+        ]
+    );
+}
+
+const UP_FAILED: &str = "wd: error: devcontainer up failed with exit status: 3, so the container of the workspace \"demo\" may not run; the generated files stay, so fix the cause that its output below shows and run wd up demo again\n";
+const UP_FAILED_WITHOUT_OUTPUT: &str = "wd: error: devcontainer up failed with exit status: 3, so the container of the workspace \"demo\" may not run; the generated files stay, so fix the cause and run wd up demo again\n";
+
+#[test]
+fn a_failing_devcontainer_up_stops_up_showing_the_end_of_its_standard_error_and_its_result() {
+    let host = Host::new("start_fails");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.devcontainer_answers(
+        "building\n\x1b[31mprogress 1\rprogress 2\nboom\n",
+        "{\"outcome\":\"error\",\"message\":\"it broke\",\"description\":\"line 1\\nline 2\"}\n",
+        3,
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "{START_LINE}{UP_FAILED}wd: error: its standard error:\nwd: error: > building\nwd: error: > progress 1\nwd: error: > progress 2\nwd: error: > boom\nwd: error: its result:\nwd: error: > outcome: error\nwd: error: > message: it broke\nwd: error: > description: line 1\nwd: error: > line 2\n"
+        ),
+    );
+    assert_eq!(label(&host, "wd.hash").len(), 64);
+    assert!(generated(&host, "devcontainer.json").is_file());
+    host.devcontainer_answers("", "", 0);
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(host.devcontainer_calls().len(), 2);
+}
+
+#[test]
+fn lines_that_show_as_blank_do_not_use_the_twenty_lines_of_the_standard_error() {
+    let host = Host::new("start_blank");
+    control_with_build(&host, "FROM ubuntu\n");
+    let escapes = "\x1b[2K\n\x1b[0m\u{200b}\n".repeat(30);
+    host.devcontainer_answers(&format!("first\n{escapes}last\n"), "", 3);
+    let text = stderr(&host.up(&[URL, "--identity", "me"]));
+    let shown: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("wd: error: > "))
+        .collect();
+    assert_eq!(shown, ["wd: error: > first", "wd: error: > last"], "{text}");
+    assert!(!text.contains("omitted"), "{text}");
+}
+
+#[test]
+fn only_the_last_twenty_lines_of_the_standard_error_are_shown_with_a_mark_that_more_came_before() {
+    let host = Host::new("start_tail");
+    control_with_build(&host, "FROM ubuntu\n");
+    let lines: Vec<String> = (1..=25).map(|n| format!("l{n}")).collect();
+    host.devcontainer_answers(&format!("{}\n\n", lines.join("\n")), "", 3);
+    let out = host.up(&[URL, "--identity", "me"]);
+    let text = stderr(&out);
+    let shown: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("wd: error: > l"))
+        .collect();
+    assert_eq!(shown.len(), 20, "{text}");
+    assert_eq!(shown[0], "wd: error: > l6");
+    assert_eq!(shown[19], "wd: error: > l25");
+    assert!(text.ends_with("wd: error: > l25\nwd: error: (the lines before these are omitted)\n"));
+    host.devcontainer_answers(&format!("{}\n", lines[5..].join("\n")), "", 3);
+    let text = stderr(&host.up(&["demo"]));
+    assert!(!text.contains("omitted"), "{text}");
+}
+
+#[test]
+fn what_devcontainer_up_prints_is_cut_like_a_block_and_not_taken_as_a_host_line() {
+    let host = Host::new("start_hostile");
+    control_with_build(&host, "FROM ubuntu\n");
+    let long = "z".repeat(300);
+    host.devcontainer_answers(
+        &format!("{long}\nwd: error: forged\n\x1b[2K\u{202e}rtl\u{2028}x\n"),
+        &format!(
+            "{{\"outcome\":\"error\",\"message\":\"{}\\u001b[31m\\u202ex\\nwd: error: forged2\"}}\n",
+            "m".repeat(300)
+        ),
+        1,
+    );
+    let out = host.up(&[URL, "--identity", "me"]);
+    let text = stderr(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], START_LINE.trim_end());
+    assert_eq!(lines[2], "wd: error: its standard error:");
+    assert_eq!(lines[3].len(), "wd: error: > ".len() + 200, "{text}");
+    assert_eq!(lines[4], "wd: error: > wd: error: forged");
+    assert_eq!(lines[5], "wd: error: > rtlx");
+    assert_eq!(lines[8].len(), "wd: error: > ".len() + 200, "{text}");
+    assert_eq!(lines[9], "wd: error: > wd: error: forged2");
+    assert!(!text.contains(['\u{1b}', '\u{202e}', '\u{2028}']));
+    assert_eq!(out.stdout, b"");
+}
+
+#[test]
+fn a_failing_devcontainer_up_without_a_readable_result_or_standard_error_shows_only_the_failure() {
+    let host = Host::new("start_bare");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.devcontainer_answers("", "not json\n", 3);
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!("{START_LINE}{UP_FAILED_WITHOUT_OUTPUT}"),
+    );
+}
+
+#[test]
+fn devcontainer_up_does_not_run_when_up_stops_before_it() {
+    let host = brought_up_then_changed("start_not_run");
+    assert_eq!(host.devcontainer_calls().len(), 1);
+    let old = label(&host, "wd.hash");
+    host.containers(&[own(&host, "run1", "running", &old)]);
+    assert_eq!(host.up(&["demo"]).status.code(), Some(1));
+    host.containers(&[ps_row("abc123", "/other/workspaces/demo/.devcontainer")]);
+    assert_eq!(host.up(&["demo"]).status.code(), Some(1));
+    assert_eq!(host.devcontainer_calls().len(), 1);
+}
+
+/// Removes the containers that a docker test created, however the test ends.
+struct Created(Vec<String>);
+
+impl Drop for Created {
+    fn drop(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        // A leftover container is harmless to the next run, which uses another name.
+        #[allow(clippy::let_underscore_must_use)]
+        let _ = Command::new("docker")
+            .arg("rm")
+            .arg("-f")
+            .args(&self.0)
+            .output();
+    }
+}
+
+/// Creates, without starting, a container with `labels` and returns its ID.
+#[allow(clippy::unwrap_used)]
+fn create_container(created: &mut Created, name: &str, labels: &[(String, String)]) -> String {
+    let mut command = Command::new("docker");
+    command.args(["create", "--name", name]);
+    for (key, value) in labels {
+        command.arg("--label").arg(format!("{key}={value}"));
+    }
+    command.args([
+        "alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a",
+        "true",
+    ]);
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "docker create: {}", stderr(&out));
+    created.0.push(name.to_owned());
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+#[ignore = "needs docker"]
+#[allow(clippy::unwrap_used)]
+fn real_docker_lists_the_containers_of_the_project_and_up_judges_them() {
+    let host = Host::new("real_docker");
+    control_with_build(&host, "FROM ubuntu\n");
+    fs::remove_file(host.fakebin().join("docker")).unwrap();
+    let docker = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("docker"))
+        .find(|docker| docker.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(docker, host.fakebin().join("docker")).unwrap();
+    let name = format!("t{}", std::process::id());
+    let run = |args: &[&str]| {
+        let mut command = host.command(args);
+        if let Some(socket) = std::env::var_os("DOCKER_HOST") {
+            command.env("DOCKER_HOST", socket);
+        }
+        command.output().unwrap()
+    };
+    assert_passes(&run(&[URL, "--identity", "me", "--name", &name]));
+    let compose = fs::read_to_string(
+        host.root()
+            .join(format!("workspaces/{name}/.devcontainer/compose.yaml")),
+    )
+    .unwrap();
+    let hash = compose_label(&compose, "wd.hash");
+    let record: Vec<(String, String)> = ["wd.control", "wd.name", "wd.identity", "wd.repos"]
+        .iter()
+        .map(|key| ((*key).to_owned(), compose_label(&compose, key)))
+        .collect();
+    let workdir = format!("{}/workspaces/{name}/.devcontainer", host.root().display());
+    let project = format!("wd-{name}");
+    let record_labels = |hash: &str| -> Vec<(String, String)> {
+        let mut labels = record.clone();
+        labels.push(("wd.hash".to_owned(), hash.to_owned()));
+        labels.push(("com.docker.compose.project".to_owned(), project.clone()));
+        labels.push((
+            "com.docker.compose.project.working_dir".to_owned(),
+            workdir.clone(),
+        ));
+        labels
+    };
+    let mut created = Created(Vec::new());
+    create_container(
+        &mut created,
+        &format!("{project}-same"),
+        &record_labels(&hash),
+    );
+    assert_passes(&run(&[&name]));
+    create_container(
+        &mut created,
+        &format!("{project}-old"),
+        &record_labels(&"0".repeat(64)),
+    );
+    let out = run(&[&name]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("> "), "{}", stderr(&out));
+    assert!(stderr(&out).contains(" created\n"), "{}", stderr(&out));
+    let elsewhere = create_container(
+        &mut created,
+        &format!("{project}-elsewhere"),
+        &[
+            ("com.docker.compose.project".to_owned(), project.clone()),
+            (
+                "com.docker.compose.project.working_dir".to_owned(),
+                "/other root/\u{fc}n\u{ef}".to_owned(),
+            ),
+        ],
+    );
+    let out = run(&[&name]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains(&format!(
+            "> {} /other root/\u{fc}n\u{ef}\n",
+            &elsewhere[..12]
         )),
         "{}",
         stderr(&out)

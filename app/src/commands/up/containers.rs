@@ -16,7 +16,7 @@ pub(super) struct Own {
 pub(super) fn of_this_root(root: &Root, name: &Name, new: bool) -> Result<Vec<Own>, Error> {
     let expected = root.workdir(name).to_string_lossy().into_owned();
     let (own, other): (Vec<Container>, Vec<Container>) =
-        docker::project_containers(&format!("wd-{}", name.as_str()))?
+        docker::project_containers(&name.project())?
             .into_iter()
             .partition(|container| container.working_dir.is(&expected));
     if other.is_empty() {

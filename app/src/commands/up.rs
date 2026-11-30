@@ -9,6 +9,7 @@ mod materialize;
 mod precheck;
 mod scan;
 mod sha256;
+mod start;
 
 use std::ffi::OsString;
 
@@ -181,15 +182,8 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
-    let folder = workdir
-        .parent()
-        .unwrap_or(&workspace_dir)
-        .to_string_lossy()
-        .into_owned();
-    let config = workdir
-        .join("devcontainer.json")
-        .to_string_lossy()
-        .into_owned();
+    let folder = workdir.parent().unwrap_or(&workspace_dir).to_owned();
+    let config = workdir.join("devcontainer.json");
     let resolved = generate::Resolved {
         call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
@@ -208,11 +202,17 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             hash: &generated.hash,
             changed_from: changed_from.as_ref(),
             identity: &identity,
-            folder,
-            config,
+            folder: folder.to_string_lossy().into_owned(),
+            config: config.to_string_lossy().into_owned(),
         },
     )?;
-    Ok(())
+    start::run(
+        &call_name,
+        &start::Place {
+            folder: &folder,
+            config: &config,
+        },
+    )
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.

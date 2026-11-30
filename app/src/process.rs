@@ -1,11 +1,22 @@
 //! The only place that runs external commands.
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::io::{self, ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
+
+use crate::output::Untrusted;
 
 const GIT_PREFIX: &[u8] = b"GIT_";
+/// The most bytes of one read of a line, so that a line without an end cannot fill the memory.
+const LINE_LIMIT: u64 = 64 << 10;
+/// The most bytes of standard output that `devcontainer` keeps.
+const STDOUT_LIMIT: u64 = 64 << 10;
+/// The most lines of standard error that `devcontainer` keeps, the last ones.
+const STDERR_LINES: usize = 20;
+/// The variable that sets the compose project of the devcontainer CLI and of docker compose before any `.env` file and any `name:`.
+const PROJECT_VARIABLE: &str = "COMPOSE_PROJECT_NAME";
 
 #[derive(Debug, Clone)]
 pub enum Stdin {
@@ -23,6 +34,117 @@ pub fn capture(program: &str, args: &[&str]) -> io::Result<Output> {
     command.args(args).stdin(Stdio::null());
     remove_git_variables(&mut command);
     command.output()
+}
+
+/// The end of a `devcontainer` run, with what it wrote.
+#[derive(Debug)]
+pub struct Logged {
+    pub status: ExitStatus,
+    /// The start of what it wrote to its standard output.
+    pub stdout: Vec<u8>,
+    /// The last non-blank lines of its standard error, at most `STDERR_LINES`, where a carriage return also ends a line.
+    pub stderr: Vec<String>,
+    /// Whether it wrote more lines than `stderr` holds.
+    pub stderr_cut: bool,
+}
+
+/// The command for a tool that reads the compose project, in `cwd`, with nothing on its standard input and with its output piped. Every such run goes through here, so that the project is `project` whatever the environment of wd or a `.env` file of the workspace says.
+#[allow(clippy::disallowed_methods)]
+fn compose_tool(program: &str, project: &str, args: &[&OsStr], cwd: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    remove_git_variables(&mut command);
+    // A non-empty dockerComposeFile and this project name keep the CLI from reading the `.env` of the workspace, which the container can write.
+    command.env(PROJECT_VARIABLE, project);
+    absolute_path_entries(&mut command);
+    command
+}
+
+/// Drops the empty and relative entries of PATH, since the CLI runs docker, compose and `initializeCommand` in the workspace folder, which the container can write.
+fn absolute_path_entries(command: &mut Command) {
+    if let Some(path) = std::env::var_os("PATH") {
+        set_path(command, &path);
+    }
+}
+
+/// An empty PATH would mean the working directory to execvp and libuv, so PATH is removed when no absolute entry is left.
+fn set_path(command: &mut Command, path: &OsStr) {
+    match std::env::join_paths(only_absolute(path)) {
+        Ok(kept) if !kept.is_empty() => command.env("PATH", kept),
+        _ => command.env_remove("PATH"),
+    };
+}
+
+fn only_absolute(path: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .collect()
+}
+
+/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it.
+pub fn devcontainer(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Logged> {
+    let mut child = compose_tool("devcontainer", project, args, cwd).spawn()?;
+    // Read from another thread, so that neither pipe filling up can block the tool.
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
+        let Some(mut pipe) = stdout else {
+            return Ok(Vec::new());
+        };
+        let mut kept = Vec::new();
+        (&mut pipe).take(STDOUT_LIMIT).read_to_end(&mut kept)?;
+        io::copy(&mut pipe, &mut io::sink())?;
+        Ok(kept)
+    });
+    let tail = match child.stderr.take() {
+        Some(pipe) => last_lines(BufReader::new(pipe)),
+        None => Ok((Vec::new(), false)),
+    };
+    let status = child.wait()?;
+    let stdout = reader
+        .join()
+        .map_err(|_| io::Error::other("the thread that reads the output panicked"))??;
+    let (stderr, stderr_cut) = tail?;
+    Ok(Logged {
+        status,
+        stdout,
+        stderr,
+        stderr_cut,
+    })
+}
+
+/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them.
+fn last_lines(mut pipe: BufReader<std::process::ChildStderr>) -> io::Result<(Vec<String>, bool)> {
+    let mut kept = VecDeque::new();
+    let mut cut = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (&mut pipe).take(LINE_LIMIT).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok((kept.into(), cut));
+        }
+        for part in line.split(|byte| matches!(byte, b'\n' | b'\r')) {
+            let text = String::from_utf8_lossy(part);
+            // What is shown is sanitized, so a line that sanitizes to nothing is blank.
+            if Untrusted::new(text.to_string())
+                .sanitized()
+                .trim()
+                .is_empty()
+            {
+                continue;
+            }
+            if kept.len() == STDERR_LINES {
+                kept.pop_front();
+                cut = true;
+            }
+            kept.push_back(text.into_owned());
+        }
+    }
 }
 
 fn remove_git_variables(command: &mut Command) {
@@ -76,5 +198,57 @@ pub fn git(
         Ok(Err(err)) if err.kind() != ErrorKind::BrokenPipe => Err(err),
         Ok(_) => Ok(output),
         Err(_) => Err(io::Error::other("the thread that writes to git panicked")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_absolute_entries_of_path_are_kept() {
+        for (path, expected) in [
+            ("/usr/bin:/bin", vec!["/usr/bin", "/bin"]),
+            ("/usr/bin::/bin", vec!["/usr/bin", "/bin"]),
+            (":/usr/bin:", vec!["/usr/bin"]),
+            (".:bin:../x:/opt/bin:./y", vec!["/opt/bin"]),
+            ("", vec![]),
+        ] {
+            let expected: Vec<PathBuf> = expected.into_iter().map(PathBuf::from).collect();
+            assert_eq!(only_absolute(OsStr::new(path)), expected, "{path:?}");
+        }
+    }
+
+    #[allow(clippy::disallowed_methods)]
+    fn command() -> Command {
+        Command::new("true")
+    }
+
+    #[test]
+    fn path_is_removed_when_no_absolute_entry_is_left() {
+        for path in ["", ":", ".", "bin:./x", ":rel:"] {
+            let mut command = command();
+            command.env("PATH", "/stale");
+            set_path(&mut command, OsStr::new(path));
+            let path_env: Vec<_> = command
+                .get_envs()
+                .filter(|(key, _)| *key == "PATH")
+                .collect();
+            assert_eq!(path_env, [(OsStr::new("PATH"), None)], "{path:?}");
+        }
+    }
+
+    #[test]
+    fn path_keeps_the_absolute_entries() {
+        let mut command = command();
+        set_path(&mut command, OsStr::new(".:/usr/bin::/bin"));
+        let path_env: Vec<_> = command
+            .get_envs()
+            .filter(|(key, _)| *key == "PATH")
+            .collect();
+        assert_eq!(
+            path_env,
+            [(OsStr::new("PATH"), Some(OsStr::new("/usr/bin:/bin")))]
+        );
     }
 }

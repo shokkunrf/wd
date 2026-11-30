@@ -100,6 +100,9 @@ fn sanitize(text: &str) -> String {
     out
 }
 
+/// What follows a block of the last lines of an output that had more.
+pub const TAIL_CUT: &str = "(the lines before these are omitted)";
+
 const BLOCK_LINES: usize = 20;
 const BLOCK_WIDTH: usize = 200;
 
