@@ -6,14 +6,12 @@ use crate::workspace::Agent;
 const WD_FEATURE: (&str, &str) = ("ghcr.io/shokkunrf/devcontainer-features/wd", "2.0.0");
 
 /// The reference of the wd feature.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) fn wd() -> String {
     let (id, version) = WD_FEATURE;
     format!("{id}:{version}")
 }
 
 /// The `version` option of the wd feature: the tag of the Release of this wd.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) fn wd_version_option() -> String {
     format!("v{}", crate::VERSION)
 }
@@ -28,7 +26,6 @@ fn agent_feature(agent: Agent) -> (&'static str, &'static str) {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) fn agent(agent: Agent) -> String {
     let (id, version) = agent_feature(agent);
     format!("{id}:{version}")

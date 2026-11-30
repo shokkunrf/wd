@@ -136,7 +136,7 @@ mod tests {
         let text = uncommented_template();
         for (key, kind) in [("bot", Kind::App), ("me", Kind::User)] {
             let key = Name::parse(key).unwrap();
-            assert_eq!(ledger::read(text.as_bytes(), &key).unwrap(), kind);
+            assert_eq!(ledger::read(text.as_bytes(), &key).unwrap().kind(), kind);
         }
     }
 }
