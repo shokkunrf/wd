@@ -4,6 +4,7 @@ mod features;
 mod generate;
 mod inspect;
 mod jsonc;
+mod materialize;
 mod precheck;
 mod sha256;
 
@@ -50,10 +51,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         })?;
     same_control(copy.url(), &workspace)?;
     let call_name = workspace.name().clone();
-    let workdir = root
-        .workspaces()
-        .join(call_name.as_str())
-        .join(".devcontainer");
+    let workspace_dir = root.workspaces().join(call_name.as_str());
+    let workdir = workspace_dir.join(".devcontainer");
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
@@ -68,7 +67,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         socket,
         workdir,
     };
-    let _generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
+    let generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
+    materialize::run(&workspace_dir, &generated)?;
     Ok(())
 }
 
