@@ -1,4 +1,4 @@
-//! `wd up <URL> --identity <key>`: brings a workspace up on the host.
+//! `wd up <URL | name>`: brings a workspace up on the host.
 
 mod features;
 mod generate;
@@ -16,7 +16,7 @@ use crate::error::Error;
 use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
-use crate::root;
+use crate::root::{self, Root};
 use crate::token;
 use crate::workspace::{self, Failure, Workspace};
 use crate::yaml;
@@ -30,24 +30,59 @@ struct Args {
     name: Option<Name>,
 }
 
+/// How `wd up` found out whether the workspace is brought up, which decides how its name is chosen.
+enum Existing {
+    /// The record of the workspace that the control already has.
+    Found(scan::Found),
+    /// A first bring-up, with the name that `--name` asked for and every workspace there is.
+    No {
+        asked: Option<Name>,
+        all: Vec<scan::Found>,
+    },
+}
+
+/// What step 1 decided: the control, the workspace and the identity.
+struct Entry {
+    url: RepoUrl,
+    existing: Existing,
+    identity: Name,
+}
+
 /// `parser` has consumed the command name.
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
-    let url = target(&args.target)?;
+    let target = target(&args.target)?;
+    if matches!(target, Target::Name(_)) && args.name.is_some() {
+        return Err(Error::NameWithName);
+    }
     let root = root::resolve()?;
-    let all = scan::run(&root)?;
-    let existing = all
+    let entry = match target {
+        Target::Url(url) => by_url(&root, url, args.name, args.identity)?,
+        Target::Name(name) => by_name(&root, &name, args.identity)?,
+    };
+    bring_up(&root, entry)
+}
+
+/// Finds out from the records of every workspace whether the control of `url` is brought up.
+fn by_url(
+    root: &Root,
+    url: RepoUrl,
+    asked: Option<Name>,
+    identity: Option<Name>,
+) -> Result<Entry, Error> {
+    let all = scan::run(root)?;
+    let found = all
         .iter()
         .find(|found| found.record.control == url.identifier())
         .cloned();
-    if let (Some(given), Some(found)) = (&args.name, &existing)
+    if let (Some(given), Some(found)) = (&asked, &found)
         && *given != found.name
     {
         return Err(Error::AlreadyMaterialized {
             name: found.name.as_str().to_owned(),
         });
     }
-    let identity = match (args.identity, &existing) {
+    let identity = match (identity, &found) {
         (Some(identity), _) => identity,
         (None, Some(found)) => found.record.identity.clone(),
         (None, None) => {
@@ -56,16 +91,56 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             });
         }
     };
+    let existing = match found {
+        Some(found) => Existing::Found(found),
+        None => Existing::No { asked, all },
+    };
+    Ok(Entry {
+        url,
+        existing,
+        identity,
+    })
+}
+
+/// Reads the record of the workspace `name` alone, so that other workspaces may be broken.
+fn by_name(root: &Root, name: &Name, identity: Option<Name>) -> Result<Entry, Error> {
+    let found = scan::one(root, name)?;
+    let control = found.record.control.clone();
+    let url = RepoUrl::parse(&format!("https://{control}")).map_err(|reason| Error::NoRecord {
+        name: name.as_str().to_owned(),
+        reason,
+    })?;
+    if !ControlCopy::exists(root, &url)? {
+        return Err(Error::ControlCopyMissing {
+            name: name.as_str().to_owned(),
+            control,
+        });
+    }
+    let identity = identity.unwrap_or_else(|| found.record.identity.clone());
+    Ok(Entry {
+        url,
+        existing: Existing::Found(found),
+        identity,
+    })
+}
+
+fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
+    let Entry {
+        url,
+        existing,
+        identity,
+    } = entry;
     let (auth, entry) = precheck::run(&identity, &url)?;
-    let copy = if existing.is_some() && ControlCopy::exists(&root, &url)? {
-        ControlCopy::open(&root, url, auth)?
+    let brought_up = matches!(existing, Existing::Found(_));
+    let copy = if brought_up && ControlCopy::exists(root, &url)? {
+        ControlCopy::open(root, url, auth)?
     } else {
-        ControlCopy::create(&root, url, auth)?
+        ControlCopy::create(root, url, auth)?
     };
     copy.fetch()?;
     let head = copy.workspace_yaml().map_err(|err| match &existing {
-        Some(found) => err.brought_up_as(found.name.as_str()),
-        None => err,
+        Existing::Found(found) => err.brought_up_as(found.name.as_str()),
+        Existing::No { .. } => err,
     })?;
     let devcontainer = copy.devcontainer(&head.sha)?;
     let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
@@ -75,18 +150,18 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             problems,
         })?;
     same_control(copy.url(), &workspace)?;
-    let call_name = match &existing {
-        Some(found) => {
+    let call_name = match existing {
+        Existing::Found(found) => {
             if found.record.name != *workspace.name() {
                 return Err(Error::NameChanged {
                     recorded: found.record.name.as_str().to_owned(),
                     current: workspace.name().as_str().to_owned(),
                 });
             }
-            found.name.clone()
+            found.name
         }
-        None => {
-            let name = args.name.unwrap_or_else(|| workspace.name().clone());
+        Existing::No { asked, all } => {
+            let name = asked.unwrap_or_else(|| workspace.name().clone());
             unused_name(&name, &all)?;
             name
         }
@@ -201,16 +276,19 @@ fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
         .map_err(|value| Error::NotUtf8 { what, value })
 }
 
-/// The control's URL; a workspace name is recognized only to say that it is not supported yet.
-fn target(arg: &str) -> Result<RepoUrl, Error> {
+/// What `wd up` was given to point at the workspace.
+enum Target {
+    Url(RepoUrl),
+    Name(Name),
+}
+
+fn target(arg: &str) -> Result<Target, Error> {
     let url_reason = match RepoUrl::parse(arg) {
-        Ok(url) => return Ok(url),
+        Ok(url) => return Ok(Target::Url(url)),
         Err(reason) => reason,
     };
     match Name::parse(arg) {
-        Ok(_) => Err(Error::UpByName {
-            name: arg.to_owned(),
-        }),
+        Ok(name) => Ok(Target::Name(name)),
         Err(name_reason) => Err(Error::NeitherUrlNorName {
             arg: arg.to_owned(),
             url_reason,
