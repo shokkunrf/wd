@@ -1,5 +1,7 @@
 //! The control copy, the bare repository under controls/ that is the only one host git touches.
 
+pub mod devcontainer;
+
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Output;
@@ -11,6 +13,7 @@ use crate::repo_url::RepoUrl;
 use crate::root::Root;
 use crate::token::Token;
 use crate::yaml;
+use devcontainer::{Devcontainer, File};
 
 const WORKSPACE_YAML: &str = "workspace.yaml";
 const ORIGIN_REFS: &str = "refs/remotes/origin/";
@@ -119,8 +122,8 @@ impl ControlCopy {
         &self.url
     }
 
-    /// The bytes of workspace.yaml in the commit that origin/HEAD points to.
-    pub fn workspace_yaml(&self) -> Result<Vec<u8>, Error> {
+    /// The commit that origin/HEAD points to, and the bytes of workspace.yaml in it.
+    pub fn workspace_yaml(&self) -> Result<Head, Error> {
         let url = || self.url.as_str().to_owned();
         let branches = self.origin_branches()?;
         if branches.is_empty() {
@@ -132,7 +135,7 @@ impl ControlCopy {
             Some(commit) => self.ls_tree(commit)?,
             None => None,
         };
-        let Some(entry) = entry else {
+        let (Some(sha), Some(entry)) = (head.clone(), entry) else {
             let mut having = Vec::new();
             for branch in branches {
                 // Only a hint, so a branch that git cannot read counts as one without the file.
@@ -170,7 +173,85 @@ impl ControlCopy {
             ],
         )?;
         self.succeeded("cat-file", &out)?;
-        Ok(out.stdout)
+        Ok(Head {
+            sha,
+            workspace_yaml: out.stdout,
+        })
+    }
+
+    /// The files of `.devcontainer/` in `sha`, read by object id so that nothing is read from another commit.
+    pub fn devcontainer(&self, sha: &str) -> Result<Devcontainer, Error> {
+        let url = || self.url.as_str().to_owned();
+        let out = self.git(
+            Reach::Copy,
+            &[
+                &self.git_dir(),
+                OsStr::new("ls-tree"),
+                OsStr::new("-r"),
+                OsStr::new("-z"),
+                OsStr::new("--long"),
+                OsStr::new(sha),
+                OsStr::new("--"),
+                OsStr::new(devcontainer::DIR),
+            ],
+        )?;
+        self.succeeded("ls-tree", &out)?;
+        let entries = devcontainer::parse(&out.stdout)
+            .map_err(|devcontainer::Unreadable| Error::GitFailed {
+                command: "ls-tree",
+                path: self.path.clone(),
+                status: "a line that wd cannot read".to_owned(),
+                stderr: Vec::new(),
+            })?
+            .map_err(|problem| Error::DevcontainerTree {
+                url: url(),
+                problem,
+            })?;
+        let blobs = self.blobs(&entries)?;
+        let mut json = None;
+        let mut files = Vec::new();
+        for (entry, content) in entries.into_iter().zip(blobs) {
+            if entry.path == devcontainer::JSON {
+                json = Some(content);
+            } else {
+                files.push(File {
+                    path: entry.path,
+                    mode: entry.mode,
+                    content,
+                });
+            }
+        }
+        // The listing has been checked to hold devcontainer.json.
+        let json = json.ok_or_else(|| Error::DevcontainerTree {
+            url: url(),
+            problem: devcontainer::Problem::Missing,
+        })?;
+        Ok(Devcontainer { json, files })
+    }
+
+    /// The content of the blob of each entry, read by one `git cat-file --batch`.
+    fn blobs(&self, entries: &[devcontainer::Entry]) -> Result<Vec<Vec<u8>>, Error> {
+        let mut input = Vec::new();
+        for entry in entries {
+            input.extend_from_slice(entry.object.as_bytes());
+            input.push(b'\n');
+        }
+        let out = self.run(
+            Reach::Copy,
+            &[
+                &self.git_dir(),
+                OsStr::new("cat-file"),
+                OsStr::new("--batch"),
+            ],
+            Some(input),
+        )?;
+        self.succeeded("cat-file", &out)?;
+        devcontainer::split_blobs(&out.stdout, entries).ok_or_else(|| Error::GitFailed {
+            command: "cat-file",
+            path: self.path.clone(),
+            status: "output that wd cannot read".to_owned(),
+            stderr: Vec::new(),
+        })
     }
 
     /// The names of the branches under refs/remotes/origin/.
@@ -235,6 +316,11 @@ impl ControlCopy {
     }
 
     fn git(&self, reach: Reach, args: &[&OsStr]) -> Result<Output, Error> {
+        self.run(reach, args, None)
+    }
+
+    /// Runs git with `input` on its standard input, or with the standard input that the identity needs.
+    fn run(&self, reach: Reach, args: &[&OsStr], input: Option<Vec<u8>>) -> Result<Output, Error> {
         let (env, stdin) = match &self.auth {
             // A github-app identity runs unattended, so git must not wait for the terminal.
             Auth::App(token) => {
@@ -246,6 +332,7 @@ impl ControlCopy {
             }
             Auth::User => (Vec::new(), Stdin::Inherit),
         };
+        let stdin = input.map_or(stdin, Stdin::Bytes);
         process::git(&self.cwd, args, &env, stdin).map_err(|err| Error::GitSpawn {
             reason: err.to_string(),
         })
@@ -263,6 +350,14 @@ impl ControlCopy {
             })
         }
     }
+}
+
+/// What origin/HEAD leads to.
+#[derive(Debug)]
+pub struct Head {
+    /// The commit that every later read of the control comes from.
+    pub sha: String,
+    pub workspace_yaml: Vec<u8>,
 }
 
 /// One line of `git ls-tree -l`.

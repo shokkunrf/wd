@@ -36,8 +36,9 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let auth = precheck::run(&identity, &url)?;
     let copy = ControlCopy::create(&root, url, auth)?;
     copy.fetch()?;
-    let bytes = copy.workspace_yaml()?;
-    let workspace = read_workspace(copy.url(), &bytes)?;
+    let head = copy.workspace_yaml()?;
+    let _devcontainer = copy.devcontainer(&head.sha)?;
+    let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
     same_control(copy.url(), &workspace)
 }
 
