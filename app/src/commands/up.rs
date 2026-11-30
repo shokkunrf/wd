@@ -16,6 +16,7 @@ use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
 use crate::root;
+use crate::scan;
 use crate::token;
 use crate::workspace::{self, Failure, Workspace};
 use crate::yaml;
@@ -26,6 +27,7 @@ pub const RUNS: Runs = Runs::Host;
 struct Args {
     target: String,
     identity: Option<Name>,
+    name: Option<Name>,
 }
 
 /// `parser` has consumed the command name.
@@ -33,15 +35,38 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
     let url = target(&args.target)?;
     let root = root::resolve()?;
-    let Some(identity) = args.identity else {
-        return Err(Error::IdentityRequired {
-            url: url.as_str().to_owned(),
+    let all = scan::run(&root)?;
+    let existing = all
+        .iter()
+        .find(|found| found.record().control() == url.identifier())
+        .cloned();
+    if let (Some(given), Some(found)) = (&args.name, &existing)
+        && given != found.name()
+    {
+        return Err(Error::AlreadyMaterialized {
+            name: found.name().as_str().to_owned(),
         });
+    }
+    let identity = match (args.identity, &existing) {
+        (Some(identity), _) => identity,
+        (None, Some(found)) => found.record().identity().clone(),
+        (None, None) => {
+            return Err(Error::IdentityRequired {
+                url: url.as_str().to_owned(),
+            });
+        }
     };
     let (auth, entry) = precheck::run(&identity, &url)?;
-    let copy = ControlCopy::create(&root, url, auth)?;
+    let copy = if existing.is_some() && ControlCopy::is_made(&root, &url)? {
+        ControlCopy::open(&root, url, auth)?
+    } else {
+        ControlCopy::create(&root, url, auth)?
+    };
     copy.fetch()?;
-    let head = copy.workspace_yaml()?;
+    let head = copy.workspace_yaml().map_err(|err| match &existing {
+        Some(found) => err.brought_up_as(found.name().as_str()),
+        None => err,
+    })?;
     let devcontainer = copy.devcontainer(&head.sha)?;
     let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
     let checked =
@@ -50,7 +75,23 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             problems,
         })?;
     same_control(copy.url(), &workspace)?;
-    let call_name = workspace.name().clone();
+    let call_name = match &existing {
+        Some(found) => {
+            if found.record().name() != workspace.name() {
+                return Err(Error::NameChanged {
+                    name: found.name().as_str().to_owned(),
+                    recorded: found.record().name().as_str().to_owned(),
+                    current: workspace.name().as_str().to_owned(),
+                });
+            }
+            found.name().clone()
+        }
+        None => {
+            let name = args.name.unwrap_or_else(|| workspace.name().clone());
+            unused_name(&name, &all)?;
+            name
+        }
+    };
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = workspace_dir.join(".devcontainer");
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
@@ -70,6 +111,17 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
     materialize::run(&workspace_dir, &generated)?;
     Ok(())
+}
+
+/// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.
+fn unused_name(name: &Name, all: &[scan::Found]) -> Result<(), Error> {
+    match all.iter().find(|found| found.name() == name) {
+        Some(found) => Err(Error::NameTaken {
+            name: name.as_str().to_owned(),
+            control: found.record().control().to_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Checks workspace.yaml of the control as validate does.
@@ -111,6 +163,7 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
 
     let mut target = None;
     let mut identity = None;
+    let mut name = None;
     while let Some(arg) = parser.next()? {
         match arg {
             Long("identity") if identity.is_some() => {
@@ -123,6 +176,13 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
                 identity =
                     Some(Name::parse(&value).map_err(|reason| Error::BadIdentity { reason })?);
             }
+            Long("name") if name.is_some() => {
+                return Err(Error::Repeated { option: "--name" });
+            }
+            Long("name") => {
+                let value = utf8(parser.value()?, "the value of --name")?;
+                name = Some(Name::parse(&value).map_err(|reason| Error::BadName { reason })?);
+            }
             Value(value) if target.is_none() => {
                 target = Some(utf8(value, "the argument of wd up")?);
             }
@@ -132,6 +192,7 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
     Ok(Args {
         target: target.ok_or(Error::MissingTarget)?,
         identity,
+        name,
     })
 }
 
