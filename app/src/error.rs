@@ -128,6 +128,13 @@ pub enum Error {
         url: String,
         problems: Vec<yaml::Error>,
     },
+    /// `.devcontainer/` of a workspace directory, or something under it, is not a real directory or a regular file.
+    DevcontainerEntry {
+        /// The name of the workspace directory.
+        workspace: String,
+        path: PathBuf,
+        what: String,
+    },
     /// The path of the token socket cannot be written to compose.yaml.
     SocketPath {
         path: String,
@@ -430,6 +437,17 @@ impl fmt::Display for Error {
                     "fix workspace.yaml in your clone of the control, then commit and push it"
                 )
             }
+            Error::DevcontainerEntry {
+                workspace,
+                path,
+                what,
+            } => write!(
+                f,
+                "{} is {what}, so wd neither reads nor writes under .devcontainer/ of the workspace {}; check what is in it, run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                quote_path(path),
+                quote(workspace),
+                escape(workspace)
+            ),
             Error::SocketPath { path, found } => {
                 write!(f, "the token socket path {} ", quote(path))?;
                 match found {
