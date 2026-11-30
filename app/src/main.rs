@@ -4,6 +4,7 @@ mod containers;
 mod control;
 mod docker;
 mod error;
+mod exec;
 mod fs;
 mod ledger;
 mod location;

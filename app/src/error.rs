@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
-use crate::output::{Untrusted, escape, quote, quote_block, shell_word};
+use crate::output::{TAIL_CUT, Untrusted, escape, quote, quote_block, shell_word};
 use crate::root;
 use crate::yaml;
 
@@ -186,6 +186,21 @@ pub enum Error {
     /// A container of the workspace does not carry the hash of the generated files.
     Differs {
         recreate: Box<Recreate>,
+    },
+    /// devcontainer cannot be run.
+    DevcontainerSpawn {
+        reason: String,
+    },
+    /// `devcontainer up` ended without success.
+    DevcontainerUp {
+        name: String,
+        status: String,
+        /// The last lines that it wrote to its standard error.
+        stderr: Vec<Untrusted>,
+        /// Whether it wrote lines before those.
+        stderr_cut: bool,
+        /// The fields of its result, which it wrote to its standard output as one line of JSON.
+        result: Vec<Untrusted>,
     },
     /// docker cannot be run to list the containers of a project.
     DockerSpawn {
@@ -737,6 +752,39 @@ impl fmt::Display for Error {
                     escape(name),
                     escape(name)
                 )
+            }
+            Error::DevcontainerSpawn { reason } => write!(
+                f,
+                "cannot run devcontainer up: {reason}; check the installation of the devcontainer CLI"
+            ),
+            Error::DevcontainerUp {
+                name,
+                status,
+                stderr,
+                stderr_cut,
+                result,
+            } => {
+                let shows = if stderr.is_empty() && result.is_empty() {
+                    ""
+                } else {
+                    " that its output below shows"
+                };
+                write!(
+                    f,
+                    "devcontainer up failed with {status}, so the container of the workspace {} may not run; the generated files stay, so fix the cause{shows} and run wd up {} again",
+                    quote(name),
+                    escape(name)
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits standard error:\n{}", block(stderr))?;
+                    if *stderr_cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                if !result.is_empty() {
+                    write!(f, "\nits result:\n{}", block(result))?;
+                }
+                Ok(())
             }
             Error::DockerSpawn { reason } => write!(
                 f,

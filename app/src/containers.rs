@@ -25,11 +25,9 @@ impl Own {
 /// The containers of the project `wd-<name>`, stopped ones included, split into the ones whose working directory is `.devcontainer/` of this root's workspace and the others, which belong to a workspace of the same name in another place.
 pub fn split(root: &Root, name: &Name) -> Result<(Vec<Container>, Vec<Container>), Error> {
     let expected = root.workdir(name).to_string_lossy().into_owned();
-    Ok(
-        docker::project_containers(&format!("wd-{}", name.as_str()))?
-            .into_iter()
-            .partition(|container| container.working_dir.is(&expected)),
-    )
+    Ok(docker::project_containers(&name.project())?
+        .into_iter()
+        .partition(|container| container.working_dir.is(&expected)))
 }
 
 /// Checks the labels of each container as a record, as every read of a record does, and stops at the ones that fail.
