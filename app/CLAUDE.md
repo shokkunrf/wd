@@ -75,6 +75,8 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
 - `src/commands/up.rs` — `up`サブコマンド
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
+- `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すwdのfeatureとエージェントのfeatureの、バージョンの表と参照と、controlがそれを挙げていないかの判定
+- `src/commands/up/inspect.rs` — controlのdevcontainer.jsonの検査。wdが決める項目に触れないこと
 - `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
 - `src/commands/validate.rs` — `validate`サブコマンド
 - `src/error.rs` — エラーの型
@@ -91,7 +93,7 @@ CIで検査しないものは、レビューで見る。
 - `src/control.rs` — controlのコピーの作成とfetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査。mode、パス名、個数と大きさの上限
 - `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む
-- `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査が使う
+- `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査と、controlのdevcontainer.jsonの`image`と`build`の文字列が使う
 - `src/workspace.rs` — workspace.yamlのキー表と値の書式の検査、`control`の参照と一意性の検査
 - `tests/` — 実行ファイルを子プロセスとして実行する結合テスト
 - `about.toml`、`about.hbs` — リリースに同梱する依存の著作権表示の設定とテンプレート
