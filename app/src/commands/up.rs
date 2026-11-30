@@ -1,5 +1,6 @@
 //! `wd up <URL | name>`: brings a workspace up on the host.
 
+mod containers;
 mod features;
 mod generate;
 mod inspect;
@@ -132,8 +133,8 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         identity,
     } = entry;
     let (auth, entry) = precheck::run(&identity, &url)?;
-    let brought_up = matches!(existing, Existing::Found(_));
-    let copy = if brought_up && ControlCopy::is_made(root, &url)? {
+    let new = matches!(existing, Existing::No { .. });
+    let copy = if !new && ControlCopy::is_made(root, &url)? {
         ControlCopy::open(root, url, auth)?
     } else {
         ControlCopy::create(root, url, auth)?
@@ -168,6 +169,7 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             name
         }
     };
+    containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
