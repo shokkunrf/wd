@@ -40,8 +40,8 @@ pub fn socket_path() -> Result<PathBuf, String> {
     Ok(runtime_dir.join("wd").join("token.sock"))
 }
 
-/// Asks the issuer at `socket` for a token of `identity` limited to `repo`.
-pub fn issue(socket: &Path, identity: &Name, repo: &str) -> Result<Token, String> {
+/// Asks the issuer at `socket` for a token of `identity` limited to `repos`, which are not checked here.
+pub fn issue(socket: &Path, identity: &Name, repos: &[&str]) -> Result<Token, String> {
     let mut stream = fs::connect(socket).map_err(|err| format!("cannot connect: {err}"))?;
     let reason = |err: std::io::Error| match err.kind() {
         ErrorKind::WouldBlock | ErrorKind::TimedOut => {
@@ -54,13 +54,24 @@ pub fn issue(socket: &Path, identity: &Name, repo: &str) -> Result<Token, String
         .and_then(|()| stream.set_write_timeout(Some(TIMEOUT)))
         .map_err(|err| err.to_string())?;
     stream
-        .write_all(format!("token {} {repo}\n", identity.as_str()).as_bytes())
+        .write_all(request(identity, repos).as_bytes())
         .map_err(reason)?;
     let mut line = Vec::new();
     BufReader::new(stream.take(MAX_RESPONSE))
         .read_until(b'\n', &mut line)
         .map_err(reason)?;
     parse_response(&line)
+}
+
+/// `token <identity> [<repo>…]` with its newline.
+fn request(identity: &Name, repos: &[&str]) -> String {
+    let mut line = format!("token {}", identity.as_str());
+    for repo in repos {
+        line.push(' ');
+        line.push_str(repo);
+    }
+    line.push('\n');
+    line
 }
 
 /// Reads `ok <token> <expires>` or `err <reason>` with its newline.
@@ -94,6 +105,14 @@ fn is_word(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_lists_the_repos_after_the_identity() {
+        let me = Name::parse("me").unwrap();
+        assert_eq!(request(&me, &[]), "token me\n");
+        assert_eq!(request(&me, &["a"]), "token me a\n");
+        assert_eq!(request(&me, &["a", "b.c"]), "token me a b.c\n");
+    }
 
     #[test]
     fn an_ok_answer_gives_the_token() {
