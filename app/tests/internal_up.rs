@@ -1472,8 +1472,54 @@ fn a_local_branch_that_origin_has_all_of_is_moved_and_one_with_other_commits_sto
         ],
     );
     assert!(text.contains("repos/app.git"), "{text}");
+    assert!(
+        text.contains("push it to origin, where it becomes the base"),
+        "{text}"
+    );
+    assert!(text.contains("lost for good"), "{text}");
+    assert!(text.contains("run wd up again"), "{text}");
     assert!(!container.read_lock("work").contains("app:"));
     assert!(!worktree.exists());
+}
+
+#[test]
+fn a_branch_that_is_checked_out_in_another_worktree_stops_and_is_not_moved() {
+    let container = Container::new("wt_checked_out");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    let elsewhere = container.path("elsewhere");
+    container.inspect(
+        "app",
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt/work",
+            elsewhere.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    let old = container.inspect("app", &["rev-parse", "wt/work"]);
+    let next = container.advance("app", "main", "app.txt", "b");
+    assert_ne!(old, next);
+    let text = assert_stops(
+        &container.up(&sha),
+        &[
+            "the branch \"wt/work\" of the repo \"app\" is checked out in another worktree",
+            "elsewhere",
+            "run wd up again",
+        ],
+    );
+    assert!(!text.contains("already used"), "{text}");
+    assert_eq!(container.inspect("app", &["rev-parse", "wt/work"]), old);
+    assert_eq!(
+        container.read_lock("work"),
+        lock_text("", &[("control", &control)])
+    );
+    assert!(!container.worktree("work", "app").exists());
 }
 
 #[test]
