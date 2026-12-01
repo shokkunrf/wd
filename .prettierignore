@@ -1,0 +1,2 @@
+# Vendored upstream text that scripts/update-vendored-skills.sh writes verbatim
+skills/*/upstream-*
