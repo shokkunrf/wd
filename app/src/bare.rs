@@ -91,8 +91,12 @@ impl Bare {
         }
     }
 
-    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`.
-    pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the bare is there, which must then be a directory and not a symlink.
+    pub fn is_present(&self) -> Result<bool, Error> {
         let present = fs::entry_exists(&self.path).map_err(|err| Error::Filesystem {
             action: "check",
             path: self.path.clone(),
@@ -100,6 +104,13 @@ impl Bare {
         })?;
         if present {
             fs::check_dir(&self.path).map_err(|err| Error::dir("open", &self.path, err))?;
+        }
+        Ok(present)
+    }
+
+    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`.
+    pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
+        if self.is_present()? {
             return self.check_origin(url);
         }
         let repos = self.root.join("repos");
@@ -419,6 +430,11 @@ impl Bare {
         Ok(listed)
     }
 
+    /// What `forget_stale_at` finds, without forgetting anything: `Free` also stands for a stale entry that it would forget.
+    pub fn check_stale_at(&self, path: &Path, base: &str) -> Result<Listed, Error> {
+        Ok(self.inspect_at(path, base)?.0)
+    }
+
     /// What is at `path`, and the stale entry that may be forgotten when that is `Free`.
     fn inspect_at(&self, path: &Path, base: &str) -> Result<(Listed, Option<PathBuf>), Error> {
         let Some(worktree) = self.worktree_at(path)? else {
@@ -483,6 +499,17 @@ impl Bare {
         ])?;
         self.succeeded("worktree remove", &out)?;
         Ok(true)
+    }
+
+    /// Removes the worktree at `path` with whatever it holds, which the caller made a moment ago and has not let anyone change.
+    pub fn remove_new_worktree(&self, path: &Path) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            path.as_os_str(),
+        ])?;
+        self.succeeded("worktree remove", &out)
     }
 
     /// Forgets the one worktree of the bare at `path`, whose directory is gone, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.

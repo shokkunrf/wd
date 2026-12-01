@@ -21,6 +21,16 @@ pub struct Recreate {
     pub config: String,
 }
 
+/// A worktree that `wd internal open` made and could not remove again.
+#[derive(Debug)]
+pub struct LeftWorktree {
+    /// The bare that the worktree is registered in.
+    pub bare: PathBuf,
+    pub path: PathBuf,
+    /// Why git did not remove it, in one line.
+    pub reason: String,
+}
+
 #[derive(Debug)]
 pub enum Error {
     NoCommand,
@@ -161,6 +171,73 @@ pub enum Error {
     BaseMissing {
         repo: String,
         branch: String,
+    },
+    /// An argument of `wd internal open` is missing.
+    MissingOpenArgument {
+        what: &'static str,
+    },
+    /// An argument of `wd internal open` is not in its format.
+    BadOpenArgument {
+        what: &'static str,
+        /// Says what is wrong with the value, without the value when it may be long.
+        reason: String,
+    },
+    /// `.wd/workspace.yaml`, which the last `wd internal up` copies, is not there.
+    WorkspaceCopyMissing {
+        path: PathBuf,
+    },
+    /// `.wd/workspace.yaml` does not pass validate. One line per problem.
+    WorkspaceCopyInvalid {
+        path: PathBuf,
+        problems: Vec<yaml::Error>,
+    },
+    /// The repo of a `<repo>=pr:<N>` argument is not in repos[] of workspace.yaml.
+    RefRepoUnknown {
+        repo: String,
+    },
+    /// An instance cannot be opened at a pull request yet.
+    RefsUnsupported {
+        refs: Vec<String>,
+    },
+    /// `instances/<instance>/` is there, but its instance.lock cannot be had.
+    InstanceUnreadable {
+        instance: String,
+        path: PathBuf,
+        reason: String,
+    },
+    /// The instance is open, with other refs than the ones that were asked for.
+    RefsDiffer {
+        instance: String,
+        /// Each as `<repo>=pr:<N>`.
+        requested: Vec<String>,
+        recorded: Vec<String>,
+    },
+    /// `instances/<instance>/` was made by another run between the check and the claim.
+    InstanceClaimed {
+        instance: String,
+        path: PathBuf,
+    },
+    /// The bare of a repo of workspace.yaml is not there.
+    BareMissing {
+        repo: String,
+        path: PathBuf,
+    },
+    /// Several repos stop `wd internal open` before anything is made, each with a message of one line.
+    OpenBlocked {
+        instance: String,
+        problems: Vec<Error>,
+    },
+    /// The system clock gives no time that instance.lock can hold.
+    ClockUnusable,
+    /// `wd internal open` stopped and could not take everything it made back.
+    RollbackFailed {
+        cause: Box<Error>,
+        /// The worktrees of this run that stay, the last made first.
+        worktrees: Vec<LeftWorktree>,
+        /// `instances/<instance>/`, which stays while a worktree is in it, and when it could not be removed.
+        dir: PathBuf,
+        /// Why the directory could not be removed, when it was tried.
+        dir_failure: Option<String>,
     },
     /// The repos that workspace.yaml no longer has hold work that is not saved.
     UnsavedWork {
@@ -499,6 +576,28 @@ impl Error {
         }
     }
 
+    /// The first line of the message.
+    pub fn first_line(&self) -> String {
+        self.to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Why a git call failed, in one line: the first line of its standard error, trimmed, and for another error the first line of the message.
+    pub fn reason(&self) -> String {
+        if let Error::BareGit { stderr, status, .. } = self {
+            let line = String::from_utf8_lossy(stderr)
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| line.chars().take(REASON_CHARS).collect::<String>());
+            return line.unwrap_or_else(|| status.clone());
+        }
+        self.first_line()
+    }
+
     /// The stop for a stale entry of a worktree at `path` that is detached at `head`, which `base` does not have.
     pub fn stale_detached(
         repo: &str,
@@ -623,6 +722,13 @@ fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
 
 /// The most detail lines that an error of `wd internal` has after its first line. The host shows the last 20 lines of what the container wrote, so the first line stays within them.
 const DETAIL_LINES: usize = 15;
+
+/// The lines of the stop that a failed rollback follows, apart from the line that says how many were left out.
+const CAUSE_LINES: usize = 4;
+/// The worktrees that a failed rollback lists, which the rest are counted after.
+const LEFT_SHOWN: usize = 5;
+/// The most characters of the line of git that says why it failed.
+const REASON_CHARS: usize = 160;
 
 /// The line that says how many detail lines were left out.
 fn more_lines(hidden: usize) -> String {
@@ -849,6 +955,147 @@ impl fmt::Display for Error {
                 quote(repo),
                 quote(branch)
             ),
+            Error::MissingOpenArgument { what } => write!(
+                f,
+                "wd internal open is missing {what}; it takes <instance> <purpose> [<repo>=pr:<N>...], which wd open on the host gives"
+            ),
+            Error::BadOpenArgument { what, reason } => write!(
+                f,
+                "the argument {what} of wd internal open is invalid: {reason}; wd open on the host gives it, so run wd open again with a valid one"
+            ),
+            Error::WorkspaceCopyMissing { path } => write!(
+                f,
+                "wd up has not finished, since {} is not there; run wd up on the host",
+                quote_path(path)
+            ),
+            Error::WorkspaceCopyInvalid { path, problems } => {
+                for problem in problems.iter().take(DETAIL_LINES) {
+                    writeln!(f, "{}: {problem}", show(path))?;
+                }
+                if problems.len() > DETAIL_LINES {
+                    writeln!(f, "{}", more_lines(problems.len() - DETAIL_LINES))?;
+                }
+                write!(f, "run wd up on the host to write it again")
+            }
+            Error::RefRepoUnknown { repo } => write!(
+                f,
+                "the repo {} of a <repo>=pr:<N> argument is not in repos of workspace.yaml; give a repo of the workspace",
+                quote(repo)
+            ),
+            Error::RefsUnsupported { refs } => write!(
+                f,
+                "opening an instance at a pull request is not supported yet, but {} was given; open the instance by its name alone",
+                refs.iter()
+                    .take(DETAIL_LINES)
+                    .map(|text| quote(text))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Error::InstanceUnreadable {
+                instance,
+                path,
+                reason,
+            } => write!(
+                f,
+                "the instance {} is there, but {} cannot be used: {reason}; nothing was changed, so check the instance by hand: a wd open of it may still be running, and a stopped one leaves worktrees that git worktree remove takes back on each repos/<repo>.git, before you remove instances/{} when it holds nothing that you need",
+                quote(instance),
+                quote_path(path),
+                escape(instance)
+            ),
+            Error::RefsDiffer {
+                instance,
+                requested,
+                recorded,
+            } => {
+                let show = |refs: &[String]| {
+                    if refs.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        refs.iter()
+                            .take(DETAIL_LINES)
+                            .map(|text| quote(text))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                };
+                write!(
+                    f,
+                    "the instance {} is open with other refs than the ones that were asked for; asked for: {}; recorded in instance.lock: {}; open it with the recorded refs, or close it first",
+                    quote(instance),
+                    show(requested),
+                    show(recorded)
+                )
+            }
+            Error::InstanceClaimed { instance, path } => write!(
+                f,
+                "{} was made by another run while this one began, so nothing was changed; if no other wd open of the instance {} is running, check what is there and run wd open again",
+                quote_path(path),
+                quote(instance)
+            ),
+            Error::BareMissing { repo, path } => write!(
+                f,
+                "the bare of the repo {} is not there, since {} does not exist; run wd up on the host",
+                quote(repo),
+                quote_path(path)
+            ),
+            Error::OpenBlocked { instance, problems } => {
+                write!(
+                    f,
+                    "{} repos stop opening the instance {}, so nothing was made:",
+                    problems.len(),
+                    quote(instance)
+                )?;
+                for problem in problems.iter().take(DETAIL_LINES) {
+                    write!(f, "\n{}", problem.first_line())?;
+                }
+                if problems.len() > DETAIL_LINES {
+                    write!(f, "\n{}", more_lines(problems.len() - DETAIL_LINES))?;
+                }
+                Ok(())
+            }
+            Error::ClockUnusable => write!(
+                f,
+                "the clock of the container gives no time between 1970 and 9999 for instance.lock; set the clock"
+            ),
+            Error::RollbackFailed {
+                cause,
+                worktrees,
+                dir,
+                dir_failure,
+            } => {
+                let text = cause.to_string();
+                let lines: Vec<&str> = text.lines().collect();
+                let shown: Vec<&str> = lines.iter().take(CAUSE_LINES).copied().collect();
+                write!(f, "{}", shown.join("\n"))?;
+                if lines.len() > CAUSE_LINES {
+                    write!(f, "\n{}", more_lines(lines.len() - CAUSE_LINES))?;
+                }
+                write!(
+                    f,
+                    "\nthe instance could not be taken back completely, so remove what is left by hand:"
+                )?;
+                for left in worktrees.iter().take(LEFT_SHOWN) {
+                    write!(
+                        f,
+                        "\ngit -C {} worktree remove --force {}  # it failed: {}",
+                        shell_word(&left.bare.to_string_lossy()),
+                        shell_word(&left.path.to_string_lossy()),
+                        escape(&left.reason)
+                    )?;
+                }
+                if worktrees.len() > LEFT_SHOWN {
+                    write!(f, "\n{}", more_lines(worktrees.len() - LEFT_SHOWN))?;
+                }
+                write!(
+                    f,
+                    "\nthen, when nothing in it is needed, rm -r {}",
+                    shell_word(&dir.to_string_lossy())
+                )?;
+                if let Some(reason) = dir_failure {
+                    write!(f, "  # it could not be removed: {}", escape(reason))?;
+                }
+                Ok(())
+            }
             Error::UnsavedWork {
                 dirty,
                 unpushed,
@@ -1573,6 +1820,106 @@ mod tests {
             assert_eq!(text.lines().count(), 16, "{text}");
             assert!(!text.contains("more"), "{text}");
         }
+    }
+
+    fn left(repo: &str, reason: &str) -> LeftWorktree {
+        LeftWorktree {
+            bare: PathBuf::from(format!("/ws/repos/{repo}.git")),
+            path: PathBuf::from(format!("/ws/instances/work/repos/{repo}")),
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn fetch_failure(lines: usize) -> Error {
+        let stderr: String = (0..lines).map(|n| format!("line {n}\n")).collect();
+        Error::FetchFailed {
+            repo: "app".to_owned(),
+            url: "https://github.com/o/r".to_owned(),
+            stderr: stderr.into_bytes(),
+        }
+    }
+
+    #[test]
+    fn a_stop_of_internal_open_that_could_not_be_taken_back_stays_well_within_the_detail_lines() {
+        let err = Error::RollbackFailed {
+            cause: Box::new(fetch_failure(40)),
+            worktrees: (0..9)
+                .map(|n| left(&format!("r{n}"), "fatal: no"))
+                .collect(),
+            dir: PathBuf::from("/ws/instances/work"),
+            dir_failure: None,
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() <= 13, "{text}");
+        assert!(lines[0].starts_with("cannot reach origin of the repo"));
+        assert_eq!(&lines[1..4], ["line 0", "line 1", "line 2"]);
+        assert_eq!(lines[4], "and 13 more");
+        assert!(lines[5].contains("taken back"), "{text}");
+        assert_eq!(
+            lines[6],
+            "git -C /ws/repos/r0.git worktree remove --force /ws/instances/work/repos/r0  # it failed: fatal: no"
+        );
+        assert_eq!(
+            lines[10],
+            "git -C /ws/repos/r4.git worktree remove --force /ws/instances/work/repos/r4  # it failed: fatal: no"
+        );
+        assert_eq!(
+            &lines[11..],
+            [
+                "and 4 more",
+                "then, when nothing in it is needed, rm -r /ws/instances/work"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_that_could_only_not_remove_the_directory_says_why_and_how() {
+        let err = Error::RollbackFailed {
+            cause: Box::new(Error::ClockUnusable),
+            worktrees: Vec::new(),
+            dir: PathBuf::from("/ws/instances/my work"),
+            dir_failure: Some("permission denied".to_owned()),
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(
+            lines[2],
+            "then, when nothing in it is needed, rm -r '/ws/instances/my work'  # it could not be removed: permission denied"
+        );
+    }
+
+    #[test]
+    fn the_reason_of_a_failed_git_call_is_its_first_line_trimmed() {
+        let git = |stderr: &str| Error::BareGit {
+            command: "worktree remove",
+            path: PathBuf::from("/r"),
+            status: "exit status: 128".to_owned(),
+            stderr: stderr.as_bytes().to_vec(),
+            retry: "wd open",
+        };
+        assert_eq!(git("\n  fatal: locked  \nmore\n").reason(), "fatal: locked");
+        assert_eq!(git("").reason(), "exit status: 128");
+        assert!(Error::ClockUnusable.reason().starts_with("the clock"));
+    }
+
+    #[test]
+    fn several_repos_that_stop_an_open_are_named_one_per_line_and_counted_after_fifteen() {
+        let problem = |n: usize| Error::BaseMissing {
+            repo: format!("r{n}"),
+            branch: "gone".to_owned(),
+        };
+        let err = Error::OpenBlocked {
+            instance: "work".to_owned(),
+            problems: (0..20).map(problem).collect(),
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 17, "{text}");
+        assert!(lines[0].starts_with("20 repos stop opening the instance \"work\""));
+        assert!(lines[1].contains("\"r0\""));
+        assert_eq!(lines[16], "and 5 more");
     }
 
     #[test]
