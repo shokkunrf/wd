@@ -1059,6 +1059,30 @@ fn a_branch_that_moves_after_it_was_checked_is_not_reset_and_the_instance_is_tak
 }
 
 #[test]
+fn a_branch_that_cannot_be_updated_without_moving_is_a_git_failure_and_not_a_move() {
+    let container = ready("locked_ref");
+    container.inspect("app", &["branch", "wt/work", "origin/main"]);
+    let tip = container.inspect("app", &["rev-parse", "wt/work"]);
+    let bare = container.bare("app");
+    let stale_lock = bare.join("refs/heads/wt/work.lock");
+    container.wrap_git(&format!(
+        "case \"$*\" in\n*'merge-base'*) : > {lock};;\nesac",
+        lock = stale_lock.display()
+    ));
+    let text = assert_stops(
+        &container.open(&["work", "p"]),
+        &["git update-ref failed", "run wd open again"],
+    );
+    assert!(!text.contains("moved while"), "{text}");
+    assert!(!text.contains("wd up"), "{text}");
+    assert_eq!(container.inspect("app", &["rev-parse", "wt/work"]), tip);
+    assert!(!container.instance_dir("work").exists());
+    for (repo, _) in REPOS {
+        assert_eq!(container.worktrees(repo), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_stop_after_a_worktree_is_made_removes_the_worktree_and_the_instance_and_keeps_the_branch() {
     let container = ready("rollback");
     container.fail_git_on(&container.adding("app"), "fatal: simulated failure");
