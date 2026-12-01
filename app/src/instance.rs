@@ -20,7 +20,8 @@ const FILE_MODE: u32 = 0o644;
 #[derive(Debug, Clone)]
 pub struct Lock {
     created_at: String,
-    port_base: i64,
+    /// Absent until a port band is assigned to the instance.
+    port_base: Option<i64>,
     /// The `pr:<N>` of each repo that an instance points to a pull request.
     refs: Vec<(Name, String)>,
     /// The commit that each repo's worktree was made from.
@@ -58,11 +59,10 @@ impl Lock {
 
     /// The text of the file, in the format that `set` writes. `sha` always has an entry, since every instance has a worktree of each repo.
     fn render(&self) -> String {
-        let mut text = format!(
-            "created_at: {}\nport_base: {}\n",
-            yaml::write_scalar(&self.created_at),
-            self.port_base
-        );
+        let mut text = format!("created_at: {}\n", yaml::write_scalar(&self.created_at));
+        if let Some(port_base) = self.port_base {
+            text.push_str(&format!("port_base: {port_base}\n"));
+        }
         if !self.refs.is_empty() {
             text.push_str("refs:\n");
             for (name, value) in &self.refs {
@@ -172,7 +172,7 @@ fn read(bytes: &[u8]) -> Result<Lock, yaml::Error> {
     let missing = |key: &str| yaml::Error::new(root.pos(), format!("missing key `{key}`"));
     Ok(Lock {
         created_at: created_at.ok_or_else(|| missing(KEYS[0]))?,
-        port_base: port_base.ok_or_else(|| missing(KEYS[1]))?,
+        port_base,
         refs,
         sha: if sha.is_empty() {
             return Err(missing(KEYS[3]));
@@ -319,6 +319,12 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_without_port_base_is_read_and_written_back_without_it() {
+        let text = format!("created_at: 2026-09-30T12:34:56Z\nsha:\n  wd: {SHA}\n");
+        assert_eq!(lock(&text).unwrap().render(), text);
+    }
+
+    #[test]
     fn adding_and_removing_repos_changes_sha_and_refs() {
         let mut lock = lock(&format!(
             "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nrefs:\n  wd: pr:1\nsha:\n  wd: {SHA}\n  app: {SHA}\n"
@@ -345,7 +351,6 @@ mod tests {
         assert!(lock(&good).is_ok());
         for (from, to) in [
             ("created_at: 2026-09-30T12:34:56Z\n", ""),
-            ("port_base: 10000\n", ""),
             ("2026-09-30T12:34:56Z", "yesterday"),
             ("port_base: 10000", "port_base: 9999"),
             ("port_base: 10000", "port_base: 32700"),

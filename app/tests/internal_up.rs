@@ -1477,6 +1477,24 @@ fn a_local_branch_that_origin_has_all_of_is_moved_and_one_with_other_commits_sto
 }
 
 #[test]
+fn a_lock_without_port_base_is_read_and_stays_without_it_when_it_is_written() {
+    let container = Container::new("wt_no_port");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    let before = format!("created_at: 2026-09-30T12:34:56Z\nsha:\n  control: {control}\n");
+    container.lock("work", &before);
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {base}\n")
+    );
+}
+
+#[test]
 fn a_worktree_that_a_stopped_run_made_without_saving_the_lock_is_recorded_by_the_next_run() {
     let container = Container::new("wt_resume");
     let sha = container.control(&[("control", "develop")]);
