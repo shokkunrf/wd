@@ -740,16 +740,10 @@ fn a_failing_issuer_stops_get_without_showing_a_token() {
 }
 
 #[cfg(debug_assertions)]
-/// `git credential fill` for `input` with the shell wrapper form of the helper, without any network.
+/// `git credential fill` for `input` with the helper registered as the generated compose registers it (the executable with its arguments), without any network.
 #[allow(clippy::unwrap_used)]
 fn git_fill(scratch: &Scratch, env: &[(&str, &str)], input: &str) -> Output {
-    let helper = scratch.path("git-credential-wd");
-    fs::write(
-        &helper,
-        format!("#!/bin/sh\nexec '{WD}' internal credential \"$@\"\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let helper = format!("{WD} internal credential");
     let mut command = scratch.git_command(&scratch.dir);
     command
         .args(["credential", "fill"])
