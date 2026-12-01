@@ -87,6 +87,7 @@ fn wd_env(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
         .env_remove("WD_IDENTITY")
         .env_remove("WD_TOKEN_REPOS")
         .env_remove("WD_TEST_TOKEN_SOCKET")
+        .env_remove("GH_TOKEN")
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -804,4 +805,238 @@ fn git_fills_a_github_credential_from_the_helper_and_nothing_for_other_hosts() {
         stderr_of(&out)
     );
     assert_eq!(lines_of(&requests).len(), 1);
+}
+
+#[cfg(debug_assertions)]
+const FAKE_GH: &str = "#!/bin/sh
+printf 'args:'
+for arg in \"$@\"; do printf ' [%s]' \"$arg\"; done
+printf '\\n'
+printf 'token:%s\\n' \"${GH_TOKEN-unset}\"
+printf 'stdin:'
+cat
+printf 'to stderr\\n' >&2
+exit \"${FAKE_GH_EXIT:-0}\"
+";
+
+#[cfg(debug_assertions)]
+/// A directory with a `gh` that shows what it got, for the PATH of a test.
+#[allow(clippy::unwrap_used)]
+fn fake_gh_dir(scratch: &Scratch, script: &str) -> PathBuf {
+    let dir = scratch.path("realbin");
+    fs::create_dir_all(&dir).unwrap();
+    let gh = dir.join("gh");
+    fs::write(&gh, script).unwrap();
+    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    dir
+}
+
+#[cfg(debug_assertions)]
+/// A container whose PATH is `path`, which the fake gh needs to find cat, `path` being a directory of the real gh or more.
+fn gh_env<'a>(socket: &'a str, path: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut env = container(socket);
+    env.push(("PATH", path));
+    env
+}
+
+#[cfg(debug_assertions)]
+/// The PATH of a test with the fake gh first and the system tools behind it.
+fn with_system(bin: &Path) -> String {
+    format!("{}:/usr/bin:/bin", bin.display())
+}
+
+#[cfg(debug_assertions)]
+#[allow(clippy::unwrap_used)]
+fn run_gh(env: &[(&str, &str)], args: &[&str], stdin: &[u8]) -> Output {
+    let mut all = vec!["internal", "gh"];
+    all.extend_from_slice(args);
+    wd_env(&all, env, stdin)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_runs_the_real_gh_with_a_token_and_passes_arguments_input_and_output() {
+    let scratch = Scratch::new("gh-token");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let bin = fake_gh_dir(&scratch, FAKE_GH);
+    let path = format!("/usr/local/wd:{}", with_system(&bin));
+    let env = gh_env(socket.to_str().unwrap(), &path);
+    let args = ["--version", "-R", "o/r", "--", "", "a b", "--help", "$HOME"];
+    let out = run_gh(&env, &args, b"input\n");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout.clone()).unwrap(),
+        format!(
+            "args: [--version] [-R] [o/r] [--] [] [a b] [--help] [$HOME]\ntoken:{TOKEN}\nstdin:input\n"
+        )
+    );
+    assert_eq!(stderr_of(&out), "to stderr\n");
+    assert_eq!(lines_of(&requests), ["token bot autopilot-sandbox wd\n"]);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_passes_the_exit_code_of_the_real_gh_through() {
+    let scratch = Scratch::new("gh-exit");
+    let socket = scratch.path("token.sock");
+    fake_issuer(&socket, &ok_answer());
+    let bin = fake_gh_dir(&scratch, FAKE_GH);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    for code in ["0", "1", "4", "127"] {
+        let mut env = gh_env(socket.to_str().unwrap(), &path);
+        env.push(("FAKE_GH_EXIT", code));
+        let out = run_gh(&env, &[], b"");
+        assert_eq!(out.status.code(), code.parse().ok(), "{code}");
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_token_of_the_token_socket_replaces_the_one_in_the_environment() {
+    let scratch = Scratch::new("gh-replace");
+    let socket = scratch.path("token.sock");
+    fake_issuer(&socket, &ok_answer());
+    let bin = fake_gh_dir(&scratch, FAKE_GH);
+    let path = with_system(&bin);
+    let mut env = gh_env(socket.to_str().unwrap(), &path);
+    env.push(("GH_TOKEN", "from-the-environment"));
+    let out = run_gh(&env, &[], b"");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(&format!("token:{TOKEN}\n")), "{stdout}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn without_a_token_socket_gh_runs_unchanged_and_asks_nobody() {
+    let scratch = Scratch::new("gh-nosocket");
+    let bin = fake_gh_dir(&scratch, FAKE_GH);
+    let absent = scratch.path("absent.sock");
+    let path = with_system(&bin);
+    let mut env = gh_env(absent.to_str().unwrap(), &path);
+    let out = run_gh(&env, &["auth", "status"], b"");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "args: [auth] [status]\ntoken:unset\nstdin:"
+    );
+    env.push(("GH_TOKEN", "mine"));
+    let out = run_gh(&env, &[], b"");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("token:mine\n"), "{stdout}");
+    let plain = scratch.path("plain");
+    fs::write(&plain, "").unwrap();
+    let path = with_system(&bin);
+    let env = gh_env(plain.to_str().unwrap(), &path);
+    let out = run_gh(&env, &[], b"");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("token:unset\n"), "{stdout}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_does_not_run_when_the_issuer_fails() {
+    let scratch = Scratch::new("gh-fail");
+    let socket = scratch.path("token.sock");
+    fake_issuer(&socket, "err no such identity\n");
+    let marker = scratch.path("ran");
+    let script = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    let bin = fake_gh_dir(&scratch, &script);
+    let path = with_system(&bin);
+    let env = gh_env(socket.to_str().unwrap(), &path);
+    let out = run_gh(&env, &[], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(
+        stderr_of(&out).contains("did not issue a token: the issuer answered: no such identity"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(!marker.exists());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_stops_when_no_gh_is_in_path() {
+    let scratch = Scratch::new("gh-none");
+    let socket = scratch.path("token.sock");
+    let requests = fake_issuer(&socket, &ok_answer());
+    let empty = scratch.path("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let env = gh_env(socket.to_str().unwrap(), empty.to_str().unwrap());
+    let out = run_gh(&env, &[], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr_of(&out),
+        "wd: error: no executable gh is in PATH outside /usr/local/wd; install it in the image of the control\n"
+    );
+    assert!(lines_of(&requests).is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_stops_when_the_real_gh_cannot_be_run() {
+    let scratch = Scratch::new("gh-badexec");
+    let bin = fake_gh_dir(&scratch, "#!/nonexistent/interpreter\n");
+    let absent = scratch.path("absent.sock");
+    let path = with_system(&bin);
+    let env = gh_env(absent.to_str().unwrap(), &path);
+    let out = run_gh(&env, &[], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr_of(&out),
+        format!(
+            "wd: error: cannot run \"{}\": No such file or directory (os error 2); check that it is installed in the image of the control and that this user may run it\n",
+            bin.join("gh").display()
+        )
+    );
+}
+
+#[cfg(debug_assertions)]
+/// A directory with a `gh` whose interpreter cannot be executed, which makes exec fail with EACCES.
+#[allow(clippy::unwrap_used)]
+fn denied_gh_dir(scratch: &Scratch, name: &str) -> PathBuf {
+    let dir = scratch.path(name);
+    fs::create_dir_all(&dir).unwrap();
+    let interpreter = dir.join("interpreter");
+    fs::write(&interpreter, "").unwrap();
+    fs::set_permissions(
+        &interpreter,
+        std::os::unix::fs::PermissionsExt::from_mode(0o644),
+    )
+    .unwrap();
+    let gh = dir.join("gh");
+    fs::write(&gh, format!("#!{}\n", interpreter.display())).unwrap();
+    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    dir
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn gh_goes_on_to_the_next_entry_of_path_when_one_is_not_allowed_to_run() {
+    let scratch = Scratch::new("gh-denied");
+    let absent = scratch.path("absent.sock");
+    let denied = denied_gh_dir(&scratch, "denied");
+    let bin = fake_gh_dir(&scratch, FAKE_GH);
+    let path = format!("{}:{}", denied.display(), with_system(&bin));
+    let env = gh_env(absent.to_str().unwrap(), &path);
+    let out = run_gh(&env, &["auth"], b"");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .starts_with("args: [auth]")
+    );
+
+    let path = denied.display().to_string();
+    let out = run_gh(&gh_env(absent.to_str().unwrap(), &path), &[], b"");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr_of(&out).contains(&format!(
+            "wd: error: cannot run \"{}\": Permission denied (os error 13)",
+            denied.join("gh").display()
+        )),
+        "{}",
+        stderr_of(&out)
+    );
 }

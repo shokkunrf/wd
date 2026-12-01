@@ -5,6 +5,7 @@ mod control;
 mod docker;
 mod error;
 mod exec;
+mod executable;
 mod fs;
 mod ledger;
 mod location;
@@ -89,6 +90,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             "internal credential",
             commands::internal::credential::RUNS,
             commands::internal::credential::run,
+        ),
+        Some("gh") => (
+            "internal gh",
+            commands::internal::gh::RUNS,
+            commands::internal::gh::run,
         ),
         Some("pre-push") => (
             "internal pre-push",
