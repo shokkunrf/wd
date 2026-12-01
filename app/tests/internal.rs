@@ -99,6 +99,27 @@ fn wd_env(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Writes an executable file through a child process, since a file that this process holds open for writing can be inherited by a child that another thread forks, and running it then fails with "Text file busy".
+#[allow(clippy::unwrap_used)]
+fn write_executable(path: &Path, content: &str) {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let mut child = Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&temp)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(content.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    fs::rename(&temp, path).unwrap();
+}
+
 #[allow(clippy::unwrap_used)]
 fn stderr_of(out: &Output) -> String {
     String::from_utf8(out.stderr.clone()).unwrap()
@@ -180,8 +201,7 @@ fn shipped(scratch: &Scratch, name: &str, wd: &str) -> PathBuf {
     assert!(text.contains("/usr/local/wd/wd"), "{name}");
     let copy = scratch.path("shipped").join(name);
     fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    fs::write(&copy, text.replace("/usr/local/wd/wd", wd)).unwrap();
-    fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&copy, &text.replace("/usr/local/wd/wd", wd));
     copy
 }
 
@@ -276,8 +296,7 @@ printf '\\nenv:%s\\nstdin:' \"$WD_PROBE\"
 cat
 exit \"${WD_EXIT:-0}\"
 ";
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&path, script);
     path
 }
 
@@ -879,8 +898,7 @@ fn fake_gh_dir(scratch: &Scratch, script: &str) -> PathBuf {
     let dir = scratch.path("realbin");
     fs::create_dir_all(&dir).unwrap();
     let gh = dir.join("gh");
-    fs::write(&gh, script).unwrap();
-    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&gh, script);
     dir
 }
 
@@ -1060,8 +1078,7 @@ fn denied_gh_dir(scratch: &Scratch, name: &str) -> PathBuf {
     )
     .unwrap();
     let gh = dir.join("gh");
-    fs::write(&gh, format!("#!{}\n", interpreter.display())).unwrap();
-    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&gh, &format!("#!{}\n", interpreter.display()));
     dir
 }
 

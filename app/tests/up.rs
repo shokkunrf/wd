@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 const WORKSPACE_YAML: &str = "name: demo
@@ -216,11 +216,7 @@ impl Host {
 
     /// Puts a shell script on PATH as `name`.
     fn install(&self, name: &str, script: &str) {
-        // Renamed into place, so no test thread can hold it open for writing while it runs.
-        let file = self.dir.join(name);
-        fs::write(&file, script).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&file, self.fakebin().join(name)).unwrap();
+        write_executable(&self.fakebin().join(name), script);
     }
 
     /// Puts a git on PATH that logs each call, and on fetch what the credential helpers answer for two hosts.
@@ -450,6 +446,27 @@ fn ps_full(id: &str, state: &str, working_dir: &str, labels: [&str; 5]) -> Strin
 #[allow(clippy::unwrap_used)]
 fn uid() -> u32 {
     fs::metadata("/proc/self").unwrap().uid()
+}
+
+/// Writes an executable file through a child process, since a file that this process holds open for writing can be inherited by a child that another thread forks, and running it then fails with "Text file busy".
+#[allow(clippy::unwrap_used)]
+fn write_executable(path: &Path, content: &str) {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let mut child = Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&temp)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(content.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    fs::rename(&temp, path).unwrap();
 }
 
 #[allow(clippy::unwrap_used, clippy::panic)]
