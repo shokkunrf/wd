@@ -1,3 +1,4 @@
+mod args;
 mod bare;
 mod commands;
 mod commit_id;
