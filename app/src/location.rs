@@ -1,6 +1,9 @@
 //! Where a command may run, decided only by whether WD_WORKSPACE is set.
 
+use std::ffi::OsStr;
+
 use crate::error::Error;
+use crate::name::Name;
 
 const WORKSPACE_VAR: &str = "WD_WORKSPACE";
 
@@ -8,13 +11,78 @@ const WORKSPACE_VAR: &str = "WD_WORKSPACE";
 pub enum Runs {
     Host,
     Anywhere,
+    Container,
 }
 
 pub fn check(command: &'static str, runs: Runs) -> Result<(), Error> {
-    match runs {
-        Runs::Host if std::env::var_os(WORKSPACE_VAR).is_some() => {
-            Err(Error::WrongPlace { command })
+    decide(command, runs, std::env::var_os(WORKSPACE_VAR).as_deref())
+}
+
+fn decide(command: &'static str, runs: Runs, workspace: Option<&OsStr>) -> Result<(), Error> {
+    match (runs, workspace) {
+        (Runs::Host, Some(_)) => Err(Error::WrongPlace { command }),
+        (Runs::Container, None) => Err(Error::NotInContainer { command }),
+        (Runs::Container, Some(value)) => {
+            // The value only marks the place, but a malformed one means the generated files are not what wd wrote.
+            match value.to_str().map(Name::parse) {
+                Some(Ok(_)) => Ok(()),
+                Some(Err(reason)) => Err(Error::BadWorkspaceVar { reason }),
+                None => Err(Error::BadWorkspaceVar {
+                    reason: format!("{value:?} is not valid UTF-8"),
+                }),
+            }
         }
-        Runs::Host | Runs::Anywhere => Ok(()),
+        (Runs::Host, None) | (Runs::Anywhere, _) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_of(runs: Runs, workspace: Option<&str>) -> Option<String> {
+        decide("x", runs, workspace.map(OsStr::new))
+            .err()
+            .map(|err| err.to_string())
+    }
+
+    #[test]
+    fn a_host_command_stops_when_workspace_is_set_even_if_it_is_empty() {
+        for value in ["demo", "", "Not Canonical"] {
+            let message = error_of(Runs::Host, Some(value)).unwrap();
+            assert!(
+                message.starts_with("`wd x` runs only on the host"),
+                "{message}"
+            );
+        }
+        assert_eq!(error_of(Runs::Host, None), None);
+    }
+
+    #[test]
+    fn a_container_command_stops_on_the_host_naming_the_command() {
+        let message = error_of(Runs::Container, None).unwrap();
+        assert!(
+            message.starts_with("`wd x` runs only inside the container"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_container_command_needs_a_canonical_workspace_name() {
+        assert_eq!(error_of(Runs::Container, Some("demo")), None);
+        for value in ["", "Demo", "a", "a b", "-a", "a--b"] {
+            let message = error_of(Runs::Container, Some(value)).unwrap();
+            assert!(
+                message.starts_with("WD_WORKSPACE is not usable: "),
+                "{message}"
+            );
+            assert!(message.contains(&format!("{value:?}")), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_command_for_anywhere_runs_in_both_places() {
+        assert_eq!(error_of(Runs::Anywhere, None), None);
+        assert_eq!(error_of(Runs::Anywhere, Some("demo")), None);
     }
 }

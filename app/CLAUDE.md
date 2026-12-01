@@ -86,12 +86,17 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
 - `src/commands/up/sha256.rs` — SHA-256。生成物のハッシュに使う
 - `src/commands/validate.rs` — `validate`サブコマンド
+- `src/commands/internal.rs` — `wd internal <動詞>`の動詞のモジュールの宣言。動詞は`src/commands/internal/`に置き、動く場所はどれもコンテナの中
+- `src/commands/internal/credential.rs` — `internal credential <操作>`。gitのcredential helper。`get`で、`protocol=https`かつ`host=github.com`のときだけ、発行ソケットのトークンを`username=x-access-token`と`password`で返す。それ以外の操作とhostには何も返さない
+- `src/commands/internal/gh.rs` — `internal gh [<引数>…]`。`/wd/token.sock`がソケットとしてあれば、トークンを`GH_TOKEN`に載せ、無ければそのまま、実体の`gh`に`exec`で替わる。引数は`--version`のようなオプションも含めてそのまま渡し、終了コードと入出力は実体のものになる。`exec`がEACCESで失敗したら、execvpと同じに`PATH`の次の候補を試す
+- `src/commands/internal/pre_push.rs` — `internal pre-push <remote> <url>`。gitがhookの標準入力に渡す行の転送先のrefを読む（ローカルのrefだけが空白を含んでよい）。hookの環境の`GIT_DIR`が指すrepoの`origin/HEAD`が指すブランチへのpushを拒む。`--git-dir`でのpushでも、作業ディレクトリのrepoではなくpush先のrepoで判定するためである。`GIT_DIR`が無いときと、`origin/HEAD`が決まらないときは、どのpushも判定できないので拒む
 - `src/error.rs` — エラーの型
 - `src/output.rs` — 標準出力と標準エラーへの書き込み。コンテナ由来の文字列を包む型と、引用ブロック
 - `src/docker.rs` — `docker ps`でのcompose projectのコンテナの列挙。記録の5つのラベルとworking_dirのラベルはurlqueryで受け取り、未検証の型に包む
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
-- `src/process.rs` — 外部コマンドの実行のラッパー。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
-- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する
+- `src/process.rs` — 外部コマンドの実行のラッパー。wdを別の実行ファイルに置き換える`replace_with`もここに置く。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
+- `src/executable.rs` — `PATH`から実行ファイルを、順に全部挙げる。絶対パスでないエントリと、指定したディレクトリ（`gh`のshimの`/usr/local/wd`）にあるものは、別のパスやsymlinkで指していても挙げない。実行できるかは、所有者ならownerのビット、他人ならgroupかotherのビットで決める。groupはunsafeなしでは分からないので近似で、実際に実行できなければ呼び手が次を試す
+- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
@@ -101,7 +106,7 @@ CIで検査しないものは、レビューで見る。
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
 - `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限
-- `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む
+- `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む。コンテナの中では、`/wd/token.sock`に`WD_IDENTITY`と`WD_TOKEN_REPOS`で頼む。debugビルドだけが、テストのために`WD_TEST_TOKEN_SOCKET`でソケットを替えられる
 - `src/workspace.rs` — workspace.yamlのキー表と値の書式の検査、`control`の参照と一意性の検査
 - `tests/` — 実行ファイルを子プロセスとして実行する結合テスト
 - `about.toml`、`about.hbs` — リリースに同梱する依存の著作権表示の設定とテンプレート
