@@ -63,7 +63,16 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
         format.push_str(&format!(" {{{{urlquery (.Label \"{label}\")}}}}"));
     }
     let filter = format!("label={PROJECT_LABEL}={project}");
-    let args = ["ps", "-a", "--filter", &filter, "--format", &format];
+    // The IDs are not cut, since down hands them to docker, which looks a name up before it looks an ID prefix up.
+    let args = [
+        "ps",
+        "-a",
+        "--no-trunc",
+        "--filter",
+        &filter,
+        "--format",
+        &format,
+    ];
     let out = process::capture("docker", &args).map_err(|err| Error::DockerSpawn {
         reason: err.to_string(),
     })?;
@@ -80,6 +89,7 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
             Some(container) => containers.push(container),
             None => {
                 return Err(Error::DockerOutput {
+                    command: "ps",
                     lines: lines(&out.stdout),
                 });
             }
