@@ -1,0 +1,258 @@
+//! A shared bare repo `repos/<repo>.git` of the workspace in the container, which git runs on with the credentials of the container.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crate::commit_id::CommitId;
+use crate::control::{REGULAR_MODE, TreeEntry};
+use crate::error::Error;
+use crate::fs;
+use crate::name::Name;
+use crate::output::{self, CLIP, clip, fit, quote};
+use crate::process;
+use crate::repo_url::RepoUrl;
+use crate::yaml;
+
+const WORKSPACE_YAML: &str = "workspace.yaml";
+/// The end of the name that the bare has until its origin is set, which is not that of a bare.
+const MAKING_SUFFIX: &str = ".git.making";
+
+/// What the `remote.origin.url` of a bare is, compared with the URL that workspace.yaml gives the repo.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Both give the same identifier.
+    Same,
+    /// The identifier of the bare, or what it has when that is no URL of an accepted form, and a worktree uses the bare, so that its origin is left as it is.
+    Differs(String),
+}
+
+pub struct Bare {
+    /// The root of the workspace, where every git call runs.
+    root: PathBuf,
+    path: PathBuf,
+    repo: Name,
+}
+
+impl Bare {
+    pub fn new(root: &Path, repo: &Name) -> Bare {
+        Bare {
+            root: root.to_owned(),
+            path: root.join("repos").join(format!("{}.git", repo.as_str())),
+            repo: repo.clone(),
+        }
+    }
+
+    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`. A new bare is made under another name and renamed into place with its origin set, so that a stop in the middle leaves no bare without an origin. A bare with another origin, or none, gets `url` when no worktree uses it.
+    pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
+        let present = fs::entry_exists(&self.path).map_err(|err| Error::Filesystem {
+            action: "check",
+            path: self.path.clone(),
+            reason: err.to_string(),
+        })?;
+        if present {
+            fs::check_dir(&self.path).map_err(|err| Error::dir("open", &self.path, err))?;
+            return self.check_origin(url);
+        }
+        let repos = self.root.join("repos");
+        fs::ensure_dir(&repos).map_err(|err| Error::dir("create", &repos, err))?;
+        let making = self.making();
+        fs::remove_dir_tree(&making).map_err(|err| Error::dir("remove", &making, err))?;
+        // An empty template leaves out the sample hooks.
+        let init = [
+            OsStr::new("init"),
+            OsStr::new("--bare"),
+            OsStr::new("--template="),
+            making.as_os_str(),
+        ];
+        let out = self.run(&init)?;
+        self.succeeded("init", &out)?;
+        let add = [
+            OsStr::new("remote"),
+            OsStr::new("add"),
+            OsStr::new("origin"),
+            OsStr::new(url.as_str()),
+        ];
+        self.succeeded("remote add", &self.git_in(&making, &add)?)?;
+        fs::rename(&making, &self.path).map_err(|err| Error::Filesystem {
+            action: "rename",
+            path: making.clone(),
+            reason: err.to_string(),
+        })?;
+        Ok(Origin::Same)
+    }
+
+    fn check_origin(&self, url: &RepoUrl) -> Result<Origin, Error> {
+        let out = self.git(&[
+            OsStr::new("config"),
+            OsStr::new("--get"),
+            OsStr::new("remote.origin.url"),
+        ])?;
+        let (missing, found) = match out.status.code() {
+            Some(0) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let text = text.trim_end_matches('\n');
+                match RepoUrl::parse(text) {
+                    Ok(found) if found.identifier() == url.identifier() => return Ok(Origin::Same),
+                    Ok(found) => (false, quote(found.identifier())),
+                    Err(_) => (
+                        false,
+                        format!("{}, which is not an accepted URL", quote(&clip(text, CLIP))),
+                    ),
+                }
+            }
+            // The key is absent.
+            Some(1) => (true, "no origin URL".to_owned()),
+            _ => return Err(self.failed("config", &out)),
+        };
+        // A worktree may hold commits of the old repo, which would count as unpushed and could be pushed to the new one.
+        if self.has_worktrees()? {
+            return Ok(Origin::Differs(found));
+        }
+        let verb = if missing { "add" } else { "set-url" };
+        let command = if missing {
+            "remote add"
+        } else {
+            "remote set-url"
+        };
+        let args = [
+            OsStr::new("remote"),
+            OsStr::new(verb),
+            OsStr::new("origin"),
+            OsStr::new(url.as_str()),
+        ];
+        self.succeeded(command, &self.git(&args)?)?;
+        output::notice(&format!(
+            "the bare of the repo {} has no worktree, so its origin is changed\nthe bare had the origin:\n{}\nthe bare now has the identifier:\n{}",
+            quote(self.repo.as_str()),
+            fit("  ", &found),
+            fit("  ", &quote(url.identifier()))
+        ));
+        Ok(Origin::Same)
+    }
+
+    /// Whether git lists a worktree of the bare apart from the bare itself.
+    fn has_worktrees(&self) -> Result<bool, Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("list"),
+            OsStr::new("--porcelain"),
+            OsStr::new("-z"),
+        ])?;
+        self.succeeded("worktree list", &out)?;
+        // The first entry is the bare.
+        let listed = out
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|field| field.starts_with(b"worktree "))
+            .count();
+        Ok(listed > 1)
+    }
+
+    /// Fetches origin and points `origin/HEAD` at its default branch. A failure to find that branch is no failure, since origin may have none yet.
+    pub fn fetch(&self, url: &RepoUrl) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("fetch"),
+            OsStr::new("--prune"),
+            OsStr::new("origin"),
+        ])?;
+        if !out.status.success() {
+            return Err(Error::FetchFailed {
+                repo: self.repo.as_str().to_owned(),
+                url: url.as_str().to_owned(),
+                stderr: out.stderr,
+            });
+        }
+        self.git(&[
+            OsStr::new("remote"),
+            OsStr::new("set-head"),
+            OsStr::new("origin"),
+            OsStr::new("-a"),
+        ])?;
+        Ok(())
+    }
+
+    pub fn has_commit(&self, sha: &CommitId) -> Result<bool, Error> {
+        let spec = format!("{}^{{commit}}", sha.as_str());
+        let out = self.git(&[OsStr::new("cat-file"), OsStr::new("-e"), OsStr::new(&spec)])?;
+        Ok(out.status.success())
+    }
+
+    /// The bytes of workspace.yaml in the commit, which must be a regular file of a size that the parser takes.
+    pub fn workspace_yaml(&self, sha: &CommitId) -> Result<Vec<u8>, Error> {
+        let unreadable = |reason: String| Error::WorkspaceYamlUnreadable {
+            sha: sha.as_str().to_owned(),
+            reason,
+        };
+        let out = self.git(&[
+            OsStr::new("ls-tree"),
+            OsStr::new("-l"),
+            OsStr::new(sha.as_str()),
+            OsStr::new("--"),
+            OsStr::new(WORKSPACE_YAML),
+        ])?;
+        self.succeeded("ls-tree", &out)?;
+        let entry = TreeEntry::parse(&out.stdout)
+            .ok_or_else(|| unreadable("it has no workspace.yaml".to_owned()))?;
+        if entry.mode != REGULAR_MODE {
+            return Err(unreadable(format!(
+                "workspace.yaml is not a regular file but has the mode {}",
+                quote(&entry.mode)
+            )));
+        }
+        if let Some(size) = entry.size
+            && size > yaml::MAX_BYTES as u64
+        {
+            return Err(unreadable(yaml::Error::too_large(size).to_string()));
+        }
+        let spec = format!("{}:{WORKSPACE_YAML}", sha.as_str());
+        let out = self.git(&[
+            OsStr::new("cat-file"),
+            OsStr::new("blob"),
+            OsStr::new(&spec),
+        ])?;
+        self.succeeded("cat-file", &out)?;
+        Ok(out.stdout)
+    }
+
+    fn making(&self) -> PathBuf {
+        self.root
+            .join("repos")
+            .join(format!("{}{MAKING_SUFFIX}", self.repo.as_str()))
+    }
+
+    /// Runs git on this bare.
+    fn git(&self, args: &[&OsStr]) -> Result<Output, Error> {
+        self.git_in(&self.path, args)
+    }
+
+    /// Runs git on the bare at `dir`.
+    fn git_in(&self, dir: &Path, args: &[&OsStr]) -> Result<Output, Error> {
+        let mut all = vec![OsStr::new("--git-dir"), dir.as_os_str()];
+        all.extend_from_slice(args);
+        self.run(&all)
+    }
+
+    fn run(&self, args: &[&OsStr]) -> Result<Output, Error> {
+        process::container_git(&self.root, args).map_err(|err| Error::GitSpawn {
+            reason: err.to_string(),
+        })
+    }
+
+    fn succeeded(&self, command: &'static str, out: &Output) -> Result<(), Error> {
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(self.failed(command, out))
+        }
+    }
+
+    fn failed(&self, command: &'static str, out: &Output) -> Error {
+        Error::BareGit {
+            command,
+            path: self.path.clone(),
+            status: out.status.to_string(),
+            stderr: out.stderr.clone(),
+        }
+    }
+}

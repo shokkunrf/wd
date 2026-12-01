@@ -18,7 +18,7 @@ use devcontainer::{Devcontainer, File};
 const WORKSPACE_YAML: &str = "workspace.yaml";
 const ORIGIN_REFS: &str = "refs/remotes/origin/";
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-const REGULAR_MODE: &str = "100644";
+pub const REGULAR_MODE: &str = "100644";
 
 /// The variable that passes the token of a github-app identity to the credential helper, so it is never on disk.
 const TOKEN_VAR: &str = "WD_CONTROL_TOKEN";
@@ -434,16 +434,16 @@ pub struct Head {
 
 /// One line of `git ls-tree -l`.
 #[derive(Debug, PartialEq, Eq)]
-struct TreeEntry {
-    mode: String,
-    object: String,
+pub struct TreeEntry {
+    pub mode: String,
+    pub object: String,
     /// None for an entry that is not a blob.
-    size: Option<u64>,
+    pub size: Option<u64>,
 }
 
 impl TreeEntry {
     /// Reads `<mode> <type> <object> <size>\t<path>` of the first line, or None when there is no line.
-    fn parse(stdout: &[u8]) -> Option<TreeEntry> {
+    pub fn parse(stdout: &[u8]) -> Option<TreeEntry> {
         let text = String::from_utf8_lossy(stdout);
         let (meta, _) = text.lines().next()?.split_once('\t')?;
         let fields: Vec<&str> = meta.split_whitespace().collect();
