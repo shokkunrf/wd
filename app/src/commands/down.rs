@@ -1,5 +1,6 @@
 //! `wd down <name> [--force]`: stops and removes the containers of a workspace, which are told from the ones of another place by their labels.
 
+mod network;
 mod remove;
 
 use crate::args::{self, utf8};
@@ -42,18 +43,20 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             "no container of the workspace {}",
             quote(name.as_str())
         ));
-        return Ok(());
+    } else {
+        if targets.iter().any(|target| !target.container.is_stopped()) {
+            output::notice(
+                "dirty and unpushed work in a container that is not stopped is unknown, since wd does not ask the container for it yet",
+            );
+        }
+        if !args.force {
+            changed_while_running(&root, name, record.as_ref(), &targets)?;
+        }
+        let containers: Vec<Container> =
+            targets.into_iter().map(|target| target.container).collect();
+        remove::run(&containers)?;
     }
-    if targets.iter().any(|target| !target.container.is_stopped()) {
-        output::notice(
-            "dirty and unpushed work in a container that is not stopped is unknown, since wd does not ask the container for it yet",
-        );
-    }
-    if !args.force {
-        changed_while_running(&root, name, record.as_ref(), &targets)?;
-    }
-    let containers: Vec<Container> = targets.into_iter().map(|target| target.container).collect();
-    remove::run(&containers)
+    network::run(&root, name, record.as_ref())
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
