@@ -1,10 +1,13 @@
+mod args;
 mod bare;
 mod commands;
 mod commit_id;
 mod config;
+mod containers;
 mod control;
 mod docker;
 mod error;
+mod exec;
 mod executable;
 mod fs;
 mod git_version;
@@ -17,6 +20,7 @@ mod process;
 mod record;
 mod repo_url;
 mod root;
+mod scan;
 mod token;
 mod workspace;
 mod yaml;
@@ -60,6 +64,7 @@ fn run(args: Vec<OsString>) -> Result<(), Error> {
             let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
                 Some("init") => ("init", commands::init::RUNS, commands::init::run),
                 Some("internal") => return internal(&mut parser),
+                Some("open") => ("open", commands::open::RUNS, commands::open::run),
                 Some("up") => ("up", commands::up::RUNS, commands::up::run),
                 Some("validate") => (
                     "validate",

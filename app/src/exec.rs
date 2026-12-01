@@ -1,0 +1,71 @@
+//! The paths that the devcontainer CLI is pointed to for a workspace, and `devcontainer exec` in its container.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use crate::error::Error;
+use crate::name::Name;
+use crate::output::shell_word;
+use crate::process::{self, Logged};
+use crate::root::Root;
+
+/// Where the container has the executable of wd, which the host calls by this path and not through PATH.
+pub const CONTAINER_WD: &str = "/usr/local/wd/wd";
+
+/// The `--workspace-folder` and the `--config` of the devcontainer CLI, which are the paths that wd shows a person for `devcontainer exec`.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub folder: PathBuf,
+    pub config: PathBuf,
+}
+
+impl Place {
+    pub fn of(root: &Root, name: &Name) -> Place {
+        let workdir = root.workdir(name);
+        let folder = workdir
+            .parent()
+            .map_or_else(|| root.workspaces().join(name.as_str()), Path::to_owned);
+        Place {
+            folder,
+            config: workdir.join("devcontainer.json"),
+        }
+    }
+
+    /// The directory that wd wrote the generated files to, in which the CLI runs.
+    pub fn cwd(&self) -> &Path {
+        self.config.parent().unwrap_or(&self.folder)
+    }
+
+    /// The command line that a person types to run `command` in the container.
+    pub fn command_line(&self, command: &[&str]) -> String {
+        let mut line = format!(
+            "devcontainer exec --workspace-folder {} --config {} --",
+            shell_word(&self.folder.to_string_lossy()),
+            shell_word(&self.config.to_string_lossy())
+        );
+        for word in command {
+            line.push(' ');
+            line.push_str(&shell_word(word));
+        }
+        line
+    }
+}
+
+/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it.
+pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Error> {
+    let mut args = vec![
+        OsStr::new("exec"),
+        OsStr::new("--workspace-folder"),
+        place.folder.as_os_str(),
+        OsStr::new("--config"),
+        place.config.as_os_str(),
+        OsStr::new("--"),
+    ];
+    args.extend_from_slice(command);
+    process::devcontainer(&name.project(), &args, place.cwd()).map_err(|err| {
+        Error::DevcontainerSpawn {
+            command: "devcontainer exec",
+            reason: err.to_string(),
+        }
+    })
+}

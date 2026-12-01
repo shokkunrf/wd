@@ -8,18 +8,18 @@ mod internal_up;
 mod jsonc;
 mod materialize;
 mod precheck;
-mod scan;
 mod sha256;
 mod start;
 
-use std::ffi::OsString;
-
+use crate::args::{self, Target, utf8};
 use crate::control::ControlCopy;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
 use crate::root::{self, Root};
+use crate::scan;
 use crate::token;
 use crate::workspace::{self, Workspace};
 
@@ -53,7 +53,7 @@ struct Entry {
 /// `parser` has consumed the command name.
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
-    let target = target(&args.target)?;
+    let target = args::target(&args.target)?;
     if matches!(target, Target::Name(_)) && args.name.is_some() {
         return Err(Error::NameWithName);
     }
@@ -177,13 +177,12 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     let own = containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
+    let place = Place::of(root, &call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
-    let folder = workdir.parent().unwrap_or(&workspace_dir).to_owned();
-    let config = workdir.join("devcontainer.json");
     let resolved = generate::Resolved {
         call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
@@ -202,14 +201,10 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             hash: &generated.hash,
             changed_from: changed_from.as_ref(),
             identity: &identity,
-            folder: folder.to_string_lossy().into_owned(),
-            config: config.to_string_lossy().into_owned(),
+            folder: place.folder.to_string_lossy().into_owned(),
+            config: place.config.to_string_lossy().into_owned(),
         },
     )?;
-    let place = start::Place {
-        folder: &folder,
-        config: &config,
-    };
     start::run(&call_name, &place)?;
     internal_up::run(
         &call_name,
@@ -293,31 +288,4 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
         identity,
         name,
     })
-}
-
-fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
-    value
-        .into_string()
-        .map_err(|value| Error::NotUtf8 { what, value })
-}
-
-/// What `wd up` was given to point at the workspace.
-enum Target {
-    Url(RepoUrl),
-    Name(Name),
-}
-
-fn target(arg: &str) -> Result<Target, Error> {
-    let url_reason = match RepoUrl::parse(arg) {
-        Ok(url) => return Ok(Target::Url(url)),
-        Err(reason) => reason,
-    };
-    match Name::parse(arg) {
-        Ok(name) => Ok(Target::Name(name)),
-        Err(name_reason) => Err(Error::NeitherUrlNorName {
-            arg: arg.to_owned(),
-            url_reason,
-            name_reason,
-        }),
-    }
 }
