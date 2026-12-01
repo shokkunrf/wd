@@ -239,6 +239,8 @@ pub enum Error {
     },
     /// devcontainer cannot be run.
     DevcontainerSpawn {
+        /// What it was to run, such as `devcontainer up`.
+        command: &'static str,
         reason: String,
     },
     /// `devcontainer up` ended without success.
@@ -251,6 +253,17 @@ pub enum Error {
         stderr_cut: bool,
         /// The fields of its result, which it wrote to its standard output as one line of JSON.
         result: Vec<Untrusted>,
+    },
+    /// `wd internal up` in the container ended without success.
+    InternalUp {
+        name: String,
+        status: String,
+        /// The last lines that `devcontainer exec` wrote to its standard error, which hold what `wd internal up` wrote.
+        stderr: Vec<Untrusted>,
+        /// Whether more lines came before those.
+        stderr_cut: bool,
+        /// The start of what it wrote to its standard output.
+        stdout: Vec<Untrusted>,
     },
     /// docker cannot be run to list the containers of a project.
     DockerSpawn {
@@ -861,9 +874,9 @@ impl fmt::Display for Error {
                     escape(name)
                 )
             }
-            Error::DevcontainerSpawn { reason } => write!(
+            Error::DevcontainerSpawn { command, reason } => write!(
                 f,
-                "cannot run devcontainer up: {reason}; check the installation of the devcontainer CLI"
+                "cannot run {command}: {reason}; check the installation of the devcontainer CLI"
             ),
             Error::DevcontainerUp {
                 name,
@@ -891,6 +904,35 @@ impl fmt::Display for Error {
                 }
                 if !result.is_empty() {
                     write!(f, "\nits result:\n{}", block(result))?;
+                }
+                Ok(())
+            }
+            Error::InternalUp {
+                name,
+                status,
+                stderr,
+                stderr_cut,
+                stdout,
+            } => {
+                let shows = if stderr.is_empty() && stdout.is_empty() {
+                    ""
+                } else {
+                    " that its output below shows"
+                };
+                write!(
+                    f,
+                    "wd internal up failed with {status} in the container of the workspace {}, so the repos in it are not set up; the container keeps running, so fix the cause{shows} and run wd up {} again",
+                    quote(name),
+                    escape(name)
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits standard error:\n{}", block(stderr))?;
+                    if *stderr_cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                if !stdout.is_empty() {
+                    write!(f, "\nits standard output:\n{}", block(stdout))?;
                 }
                 Ok(())
             }

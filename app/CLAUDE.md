@@ -78,6 +78,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
 - `src/commands/up/containers.rs` — 手順7と10。自分のrootのコンテナを選び、別の場所のものがあれば止める。通ったコンテナが、生成物のハッシュと名義に合うかを判定する
 - `src/commands/up/start.rs` — 手順11。`devcontainer up`を、ホストが書いた`.devcontainer/`を作業ディレクトリにして、明示のパスで実行する。実行前にホストの1行を出し、成功では何も見せない。失敗のときだけ、標準エラーの最後の20行と、標準出力のJSONの`outcome`、`message`、`description`を引用ブロックで見せる
+- `src/commands/up/internal_up.rs` — 手順12。`exec`で、コンテナの`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を、`up`と同じ`--workspace-folder`と`--config`で実行する。実行前にホストの1行を出す。コンテナが書いたものは、成功でも失敗でも引用ブロックで見せ、失敗では終了1で止まる
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すkitとエージェントのfeatureの参照と、controlがそれを挙げていないかの判定
 - `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
@@ -95,7 +96,7 @@ CIで検査しないものは、レビューで見る。
 - `src/containers.rs` — compose projectのコンテナを、`com.docker.compose.project.working_dir`が自分のrootの`.devcontainer/`と一致するものと、別の場所のものに分ける。自分のrootのコンテナのラベルを記録として検査し、壊れたものがあれば止める。`up`と、呼び名で指すコマンドが使う
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
 - `src/process.rs` — 外部コマンドの実行のラッパー。wdを別の実行ファイルに置き換える`replace_with`もここに置く。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。`capture`（devcontainerとdockerとloginctlの呼び出し）も、作業ディレクトリを`/`にして`PATH`を同じように絞る。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
-- `src/exec.rs` — `devcontainer`に渡す`--workspace-folder`と`--config`のパス
+- `src/exec.rs` — `devcontainer`に渡す`--workspace-folder`と`--config`のパスと、`devcontainer exec`の実行。コマンドは引数のまま渡し、シェルの文字列にしない。`/usr/local/wd/wd`の絶対パスもここにある
 - `src/executable.rs` — `PATH`から実行ファイルを、順に全部挙げる。絶対パスでないエントリと、指定したディレクトリ（`gh`のshimの`/usr/local/wd`）にあるものは、別のパスやsymlinkで指していても挙げない。実行できるかは、所有者ならownerのビット、他人ならgroupかotherのビットで決める。groupはunsafeなしでは分からないので近似で、実際に実行できなければ呼び手が次を試す
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き

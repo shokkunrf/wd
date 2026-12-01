@@ -30,6 +30,7 @@ pub(super) fn run(name: &Name, place: &Place) -> Result<(), Error> {
     let cwd = place.cwd();
     let logged = process::devcontainer(&name.project(), &args, cwd).map_err(|err| {
         Error::DevcontainerSpawn {
+            command: "devcontainer up",
             reason: err.to_string(),
         }
     })?;
