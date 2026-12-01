@@ -49,6 +49,10 @@ Releaseを公開すると`.github/workflows/release.yml`が走り、muslで静�
 
 wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして出す。pre-releaseでないReleaseは`latest`になり、shellのwdの`wd update`と、`ghcr.io/shokkunrf/devcontainer-features/wd`のfeatureの既定は、`latest`のReleaseからwdをインストールするためである。`install.sh`をReleaseにアップロードするのは、これらが`releases/latest/download/install.sh`と`releases/download/<タグ>/install.sh`から取得するためである。
 
+Releaseは`feature/assemble.sh`でkitのfeatureも組み立て、devcontainer CLIで`ghcr.io/shokkunrf/wd/wd:<バージョン>`として公開する。公開はReleaseへのアップロードの前に行い、公開の直後に`release.yml`が、`ghcr.io/v2/shokkunrf/wd/wd/manifests/<バージョン>`が資格情報なしで200を返すことを確かめる。返さなければ、Releaseへのアップロードの前に止まる。featureのバージョンはReleaseのタグから決まるので、pre-releaseのタグ（`v0.5.0-rc.1`）はそのままfeatureのタグ（`0.5.0-rc.1`）になる。
+
+最初の公開のあと、人が一度だけ、ghcr.ioのパッケージ`shokkunrf/wd/wd`を、パッケージの設定でpublicにし、このリポにリンクする。新しいパッケージはprivateで、publicにしないと`devcontainer up`がfeatureを取れず、上の確認で止まるためである。publicにすると取り消せない。確認で止まったときは、publicにしてからworkflowを再実行する。CLIは既にあるバージョンの公開を飛ばすので、再実行は安全である。CLIは公開のたびに、featureの一覧のmetadataを別のパッケージ`ghcr.io/shokkunrf/wd`にも書くので、このリポがそちらにも書き込めることを、パッケージの設定の「Manage Actions access」で確かめる。
+
 ## コマンド
 
 ```sh

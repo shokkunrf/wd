@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
     env:
       TAG: ${{ github.event.release.tag_name }}
       TARGET: x86_64-unknown-linux-musl
@@ -84,6 +85,37 @@ jobs:
           sha256sum "$name.tar.gz" >SHA256SUMS
           sed "s/^VERSION=\"\"\$/VERSION=\"$VERSION\"/" "$GITHUB_WORKSPACE/install.sh" >install.sh
           grep -qx "VERSION=\"$VERSION\"" install.sh
+      - name: Assemble the kit feature
+        run: |
+          if [ "$("target/$TARGET/release/wd" --version)" != "$VERSION" ]; then
+            echo "::error::the binary does not print the version $VERSION"
+            exit 1
+          fi
+          ../feature/assemble.sh "target/$TARGET/release/wd" "$RUNNER_TEMP/dist/wd-$VERSION-$TARGET" "$VERSION" "$RUNNER_TEMP/feature"
+          jq -e --arg version "$VERSION" '.id == "wd" and .version == $version' "$RUNNER_TEMP/feature/wd/devcontainer-feature.json"
+      - name: Install the devcontainer CLI
+        env:
+          DEVCONTAINER_CLI_VERSION: 0.90.0
+        run: |
+          npm install --prefix "$RUNNER_TEMP/devcontainer-cli" --no-audit --no-fund "@devcontainers/cli@$DEVCONTAINER_CLI_VERSION"
+          echo "$RUNNER_TEMP/devcontainer-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Publish the kit feature to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: devcontainer features publish --registry ghcr.io --namespace shokkunrf/wd "$RUNNER_TEMP/feature"
+      - name: Check that the kit feature can be pulled without credentials
+        run: |
+          fail() {
+            echo "::error::$*"
+            exit 1
+          }
+          if ! token="$(curl -fsS "https://ghcr.io/token?scope=repository:shokkunrf/wd/wd:pull" | jq -er .token)"; then
+            fail "cannot get an anonymous token from ghcr.io"
+          fi
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json" "https://ghcr.io/v2/shokkunrf/wd/wd/manifests/$VERSION")" || fail "cannot reach ghcr.io"
+          if [ "$code" != 200 ]; then
+            fail "ghcr.io/shokkunrf/wd/wd:$VERSION cannot be pulled without credentials (HTTP $code): make the package public as the release section of CLAUDE.md says, and run this workflow again"
+          fi
       - name: Upload the files to the release
         env:
           GH_TOKEN: ${{ github.token }}
