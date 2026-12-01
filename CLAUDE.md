@@ -59,6 +59,7 @@ gh extension install github/gh-actions-lock --pin v0.4.0                        
 gh actions-lock                                                                                                                                                      # `actions.lock`の作り直し
 shellcheck install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh scripts/update-vendored-skills.sh                   # shellのlint。CIと同じ
 shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh scripts/update-vendored-skills.sh  # shellの整形の検査。CIと同じ
+scripts/update-vendored-skills.sh                                                                                                                                    # 同梱した本家のスキル原文とライセンスを、上流のmainの先頭から取り直す
 ```
 
 CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じバージョン（0.10.0と3.8.0）にする。shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile`も、同じくDebian trixieのaptでインストールする。
@@ -68,8 +69,10 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 - `app/` — 実行ファイルのcrate
 - `service/` — shellの発行サービス。wd#24で置き換えるまで使う
 - `install.sh` — Releaseのインストーラ。引数が無ければホストに`wd`だけを入れ、`--container`ならコンテナの`/usr/local/wd/`に、実行ファイルと`gh`と`hooks/pre-push`のshimとライセンスの表示を、入れ替えで置く。shimは判定を持たず`/usr/local/wd/wd internal <動詞>`に`exec`で渡すだけで、`install.sh`が書く。Releaseにアップロードするときにバージョンを埋め込む
+- `skills/` — `internal open`がinstanceの`.claude/skills/`にコピーするスキル。`skills/grill/upstream-*`は本家mattpocock/skillsの原文とライセンスで、`scripts/update-vendored-skills.sh`が書く
 - `scripts/package-release.sh` — `wd-linux-x86_64.tar.gz`と`SHA256SUMS`とバージョンを埋め込んだ`install.sh`を作るスクリプト。リリースのworkflowとCIが同じものを使う
 - `scripts/test-install.sh` — CIがコンテナの中で走らせる、`install.sh`のホストとコンテナのインストールの試験。偽のcurlとwgetで、`package-release.sh`が作ったファイルを取らせる
+- `scripts/update-vendored-skills.sh` — `skills/grill/upstream-*`を本家のmainの先頭のcommitから取り直すスクリプト
 - `README.md`、`docs/` — shellのwdの説明。wd#30で書き直す
 - `.devcontainer/` — 開発コンテナ。Rustのtoolchainは`rust` featureで、musl-tools、shellcheck、shfmt、cargo-denyはDockerfileでインストールする
 - `.github/workflows/` — CIとリリースと、使うactionのcommitを固定する`actions.lock`
