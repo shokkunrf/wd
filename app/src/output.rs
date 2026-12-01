@@ -100,6 +100,19 @@ fn sanitize(text: &str) -> String {
     out
 }
 
+/// `word` as one word of a POSIX shell.
+pub fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// What follows a block of the last lines of an output that had more.
 pub const TAIL_CUT: &str = "(the lines before these are omitted)";
 
@@ -176,5 +189,14 @@ mod tests {
         assert_eq!(block.lines().count(), 21);
         assert!(block.ends_with("> 19\n(the rest is omitted)\n"));
         assert_eq!(quote_block(&many[..20]).lines().count(), 20);
+    }
+
+    #[test]
+    fn a_word_is_quoted_for_the_shell_only_when_it_needs_it() {
+        assert_eq!(shell_word("/a/b-c_d.json"), "/a/b-c_d.json");
+        assert_eq!(shell_word("/my root/x"), "'/my root/x'");
+        assert_eq!(shell_word("/it's"), "'/it'\\''s'");
+        assert_eq!(shell_word("/a$b"), "'/a$b'");
+        assert_eq!(shell_word(""), "''");
     }
 }

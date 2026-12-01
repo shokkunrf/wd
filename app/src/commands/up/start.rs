@@ -1,19 +1,13 @@
 //! Step 11: `devcontainer up` creates the container, starts a stopped one, and leaves a running one as it is.
 
 use std::ffi::OsStr;
-use std::path::Path;
 
 use super::jsonc;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::name::Name;
 use crate::output::{self, Untrusted};
 use crate::process;
-
-/// Where the devcontainer CLI is pointed to, which are the same two paths as the ones that wd shows for `devcontainer exec`.
-pub(super) struct Place<'a> {
-    pub folder: &'a Path,
-    pub config: &'a Path,
-}
 
 /// The keys of the result of `devcontainer up` that are shown, in this order.
 const RESULT_KEYS: [&str; 3] = ["outcome", "message", "description"];
@@ -33,7 +27,7 @@ pub(super) fn run(name: &Name, place: &Place) -> Result<(), Error> {
         OsStr::new("--mount-workspace-git-root"),
         OsStr::new("false"),
     ];
-    let cwd = place.config.parent().unwrap_or(place.folder);
+    let cwd = place.cwd();
     let logged = process::devcontainer(&name.project(), &args, cwd).map_err(|err| {
         Error::DevcontainerSpawn {
             command: "devcontainer up",

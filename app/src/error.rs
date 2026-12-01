@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::control::devcontainer::{self, Problem};
 use crate::fs::{DirError, ReadError, WriteError};
-use crate::output::{TAIL_CUT, Untrusted, escape, quote, quote_block};
+use crate::output::{TAIL_CUT, Untrusted, escape, quote, quote_block, shell_word};
 use crate::root;
 use crate::yaml;
 
@@ -701,19 +701,6 @@ impl Recreate {
             )?;
         }
         Ok(())
-    }
-}
-
-/// `word` as one word of a POSIX shell.
-fn shell_word(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
-    if plain {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }
 
@@ -2008,14 +1995,5 @@ mod tests {
         for err in [renamed, no_yaml] {
             assert!(err.to_string().contains(&steps), "{err}");
         }
-    }
-
-    #[test]
-    fn a_word_is_quoted_for_the_shell_only_when_it_needs_it() {
-        assert_eq!(shell_word("/a/b-c_d.json"), "/a/b-c_d.json");
-        assert_eq!(shell_word("/my root/x"), "'/my root/x'");
-        assert_eq!(shell_word("/it's"), "'/it'\\''s'");
-        assert_eq!(shell_word("/a$b"), "'/a$b'");
-        assert_eq!(shell_word(""), "''");
     }
 }

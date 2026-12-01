@@ -8,7 +8,6 @@ mod internal_up;
 mod jsonc;
 mod materialize;
 mod precheck;
-mod scan;
 mod sha256;
 mod start;
 
@@ -16,10 +15,12 @@ use std::ffi::OsString;
 
 use crate::control::ControlCopy;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
 use crate::root::{self, Root};
+use crate::scan;
 use crate::token;
 use crate::workspace::{self, Workspace};
 
@@ -177,13 +178,12 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     let own = containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
+    let place = Place::of(root, &call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
-    let folder = workdir.parent().unwrap_or(&workspace_dir).to_owned();
-    let config = workdir.join("devcontainer.json");
     let resolved = generate::Resolved {
         call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
@@ -202,14 +202,10 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             hash: &generated.hash,
             changed_from: changed_from.as_ref(),
             identity: &identity,
-            folder: folder.to_string_lossy().into_owned(),
-            config: config.to_string_lossy().into_owned(),
+            folder: place.folder.to_string_lossy().into_owned(),
+            config: place.config.to_string_lossy().into_owned(),
         },
     )?;
-    let place = start::Place {
-        folder: &folder,
-        config: &config,
-    };
     start::run(&call_name, &place)?;
     internal_up::run(
         &call_name,

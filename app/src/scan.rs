@@ -14,13 +14,13 @@ const MAX_COMPOSE_BYTES: u64 = 1 << 20;
 
 /// A workspace directory with a record that passed.
 #[derive(Debug, Clone)]
-pub(super) struct Found {
+pub struct Found {
     pub name: Name,
     pub record: Record,
 }
 
 /// Reads the record of every directory of `workspaces/`, or names every entry that has none or is not named as a workspace.
-pub(super) fn run(root: &Root) -> Result<Vec<Found>, Error> {
+pub fn run(root: &Root) -> Result<Vec<Found>, Error> {
     let workspaces = root.workspaces();
     let entries = match fs::list_dir(&workspaces) {
         Ok(entries) => entries,
@@ -53,7 +53,7 @@ pub(super) fn run(root: &Root) -> Result<Vec<Found>, Error> {
 }
 
 /// The record of the workspace `name` alone, which `wd up <name>` reads without looking at other workspaces.
-pub(super) fn one(root: &Root, name: &Name) -> Result<Found, Error> {
+pub fn one(root: &Root, name: &Name) -> Result<Found, Error> {
     let not_brought_up = || Error::NotMaterialized {
         name: name.as_str().to_owned(),
     };

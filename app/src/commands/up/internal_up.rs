@@ -2,15 +2,11 @@
 
 use std::ffi::OsStr;
 
-use super::start::Place;
 use crate::error::Error;
+use crate::exec::{self, CONTAINER_WD, Place};
 use crate::name::Name;
 use crate::output::{self, TAIL_CUT, Untrusted};
-use crate::process;
 use crate::repo_url::RepoUrl;
-
-/// Where the container has the executable of wd, which the host calls by this path and not through PATH.
-const CONTAINER_WD: &str = "/usr/local/wd/wd";
 
 /// The data that `wd internal up` gets, which the container checks again.
 pub(super) struct Call<'a> {
@@ -28,13 +24,7 @@ pub(super) fn run(workspace: &Name, place: &Place, call: &Call) -> Result<(), Er
         "running wd internal up in the container of {}; this can take minutes",
         workspace.as_str()
     ));
-    let args = [
-        OsStr::new("exec"),
-        OsStr::new("--workspace-folder"),
-        place.folder.as_os_str(),
-        OsStr::new("--config"),
-        place.config.as_os_str(),
-        OsStr::new("--"),
+    let command = [
         OsStr::new(CONTAINER_WD),
         OsStr::new("internal"),
         OsStr::new("up"),
@@ -43,13 +33,7 @@ pub(super) fn run(workspace: &Name, place: &Place, call: &Call) -> Result<(), Er
         OsStr::new(call.control.as_str()),
         OsStr::new(call.control_url.as_str()),
     ];
-    let cwd = place.config.parent().unwrap_or(place.folder);
-    let logged = process::devcontainer(&workspace.project(), &args, cwd).map_err(|err| {
-        Error::DevcontainerSpawn {
-            command: "devcontainer exec",
-            reason: err.to_string(),
-        }
-    })?;
+    let logged = exec::run(workspace, place, &command)?;
     let stdout: Vec<Untrusted> = String::from_utf8_lossy(&logged.stdout)
         .lines()
         .map(|line| Untrusted::new(line.to_owned()))
