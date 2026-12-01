@@ -627,6 +627,13 @@ pub enum Error {
         reason: String,
         stderr: Vec<Untrusted>,
     },
+    /// `wd down` found a container that is not stopped and was made from other generated files than the current ones.
+    DownChanged {
+        name: String,
+        containers: Vec<Untrusted>,
+        /// The command line that enters a container, when one of them is in the state `running`, which a paused or restarting one is not.
+        enter: Option<String>,
+    },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
         name: String,
@@ -2064,6 +2071,33 @@ impl fmt::Display for Error {
                     write!(f, "\nits message:\n{}", block(stderr))?;
                 }
                 Ok(())
+            }
+            Error::DownChanged {
+                name,
+                containers,
+                enter,
+            } => {
+                writeln!(
+                    f,
+                    "the containers of the workspace {} that are not stopped were made from other generated files than the current ones\nwd cannot tell whether the repos that the new files drop hold work that is not saved, since it does not ask the container",
+                    quote(name)
+                )?;
+                match enter {
+                    Some(enter) => writeln!(
+                        f,
+                        "check inside a container that the work is saved, with: {enter}"
+                    )?,
+                    None => writeln!(
+                        f,
+                        "the containers are paused or restarting, so they cannot be entered; make one run with docker and check inside it that the work is saved"
+                    )?,
+                }
+                write!(
+                    f,
+                    "then run wd down {} --force, since running it again stops the same way\nthe containers:\n{}",
+                    escape(name),
+                    block(containers)
+                )
             }
             Error::ControlCopyMissing { name, control } => write!(
                 f,
