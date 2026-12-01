@@ -28,6 +28,17 @@ pub fn target(arg: &str) -> Result<Target, Error> {
     }
 }
 
+/// The name of a workspace for a command that takes no URL, which stops at a URL.
+pub fn name_only(command: &'static str, arg: &str) -> Result<Name, Error> {
+    match target(arg)? {
+        Target::Name(name) => Ok(name),
+        Target::Url(_) => Err(Error::UrlForName {
+            command,
+            arg: arg.to_owned(),
+        }),
+    }
+}
+
 pub fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
     value
         .into_string()

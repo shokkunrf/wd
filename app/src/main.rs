@@ -64,6 +64,7 @@ fn run(args: Vec<OsString>) -> Result<(), Error> {
             let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
                 Some("init") => ("init", commands::init::RUNS, commands::init::run),
                 Some("internal") => return internal(&mut parser),
+                Some("open") => ("open", commands::open::RUNS, commands::open::run),
                 Some("up") => ("up", commands::up::RUNS, commands::up::run),
                 Some("validate") => (
                     "validate",
