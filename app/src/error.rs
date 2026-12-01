@@ -128,6 +128,24 @@ pub enum Error {
         expected: String,
         found: String,
     },
+    /// A local branch of an instance has commits that the default branch of origin does not have.
+    BranchKept {
+        repo: String,
+        branch: String,
+        /// The default branch as `origin/<branch>`.
+        base: String,
+    },
+    /// The path for the worktree of a repo in an instance is taken by something that wd cannot take over.
+    WorktreeInTheWay {
+        repo: String,
+        path: PathBuf,
+        reason: String,
+    },
+    /// The branch that `default_ref` names is not in origin.
+    BaseMissing {
+        repo: String,
+        branch: String,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         sha: String,
@@ -727,6 +745,27 @@ impl fmt::Display for Error {
                 fit("  ", found),
                 fit("  ", &quote(expected)),
                 escape(repo)
+            ),
+            Error::BranchKept { repo, branch, base } => write!(
+                f,
+                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\nmerge it there, or rename or remove it in repos/{}.git, and run wd up again",
+                quote(&clip(branch, CLIP)),
+                quote(repo),
+                quote(&clip(base, CLIP)),
+                escape(repo)
+            ),
+            Error::WorktreeInTheWay { repo, path, reason } => write!(
+                f,
+                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run wd up again",
+                quote(repo),
+                quote_path(path),
+                escape(repo)
+            ),
+            Error::BaseMissing { repo, branch } => write!(
+                f,
+                "origin of the repo {} has no branch {}, which default_ref of the repo names\nfix default_ref in workspace.yaml or push the branch",
+                quote(repo),
+                quote(&clip(branch, CLIP))
             ),
             Error::CommitMissing { sha } => write!(
                 f,
@@ -1593,6 +1632,13 @@ mod tests {
         }
     }
 
+    fn long_path() -> PathBuf {
+        PathBuf::from(format!(
+            "/workspaces/{0}/instances/{0}/repos/{0}",
+            "w".repeat(20)
+        ))
+    }
+
     #[test]
     fn the_error_of_a_bare_with_another_origin_than_workspace_yaml_fits_in_lines_that_the_host_shows_whole()
      {
@@ -1601,6 +1647,31 @@ mod tests {
             expected: long_identifier(),
             found: quote(&long_identifier()),
         });
+    }
+
+    #[test]
+    fn the_errors_of_a_branch_and_a_worktree_of_internal_up_fit_in_lines_that_the_host_shows_whole()
+    {
+        let base = format!("origin/{}", "b".repeat(100));
+        let errors = [
+            Error::WorktreeInTheWay {
+                repo: long_name(),
+                path: long_path(),
+                reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+            },
+            Error::BaseMissing {
+                repo: long_name(),
+                branch: "b".repeat(100),
+            },
+            Error::BranchKept {
+                repo: long_name(),
+                branch: format!("wt/{}", long_name()),
+                base,
+            },
+        ];
+        for err in &errors {
+            assert_shows_whole(err);
+        }
     }
 
     #[test]

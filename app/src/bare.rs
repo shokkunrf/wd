@@ -1,6 +1,7 @@
 //! A shared bare repo `repos/<repo>.git` of the workspace in the container, which git runs on with the credentials of the container.
 
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -25,6 +26,26 @@ pub enum Origin {
     Same,
     /// The identifier of the bare, or what it has when that is no URL of an accepted form, and a worktree uses the bare, so that its origin is left as it is.
     Differs(String),
+}
+
+/// A worktree that a bare has.
+#[derive(Debug)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub head: Option<CommitId>,
+    /// The full name of the branch, which a detached worktree does not have.
+    pub branch: Option<String>,
+    /// Its directory is gone, so that `worktree prune` forgets it.
+    pub prunable: bool,
+}
+
+/// Whether two paths lead to the same place, the spelling and the symlinks aside.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (fs::realpath(a), fs::realpath(b)),
+            (Ok(real_a), Ok(real_b)) if real_a == real_b
+        )
 }
 
 pub struct Bare {
@@ -133,20 +154,7 @@ impl Bare {
 
     /// Whether git lists a worktree of the bare apart from the bare itself.
     fn has_worktrees(&self) -> Result<bool, Error> {
-        let out = self.git(&[
-            OsStr::new("worktree"),
-            OsStr::new("list"),
-            OsStr::new("--porcelain"),
-            OsStr::new("-z"),
-        ])?;
-        self.succeeded("worktree list", &out)?;
-        // The first entry is the bare.
-        let listed = out
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|field| field.starts_with(b"worktree "))
-            .count();
-        Ok(listed > 1)
+        Ok(!self.worktrees()?.is_empty())
     }
 
     /// Fetches origin and points `origin/HEAD` at its default branch. A failure to find that branch is no failure, since origin may have none yet.
@@ -235,6 +243,127 @@ impl Bare {
         ])?;
         self.succeeded("cat-file", &out)?;
         Ok(out.stdout)
+    }
+
+    /// The commit that `rev` names, or None when it names nothing.
+    pub fn resolve(&self, rev: &str) -> Result<Option<CommitId>, Error> {
+        let spec = format!("{rev}^{{commit}}");
+        let out = self.git(&[
+            OsStr::new("rev-parse"),
+            OsStr::new("--verify"),
+            OsStr::new("--quiet"),
+            OsStr::new(&spec),
+        ])?;
+        match out.status.code() {
+            Some(0) => CommitId::parse(String::from_utf8_lossy(&out.stdout).trim())
+                .map(Some)
+                .map_err(|_| self.failed("rev-parse", &out)),
+            Some(1) => Ok(None),
+            _ => Err(self.failed("rev-parse", &out)),
+        }
+    }
+
+    /// Makes the worktree at `path` on the local branch `branch` at `base`, which has no upstream. A branch that is there already is moved to `base` when `base` has all of its commits, and kept with an error when it has commits that `base` does not.
+    pub fn add_worktree(&self, path: &Path, branch: &str, base: &str) -> Result<(), Error> {
+        let local = format!("refs/heads/{branch}");
+        let out = self.git(&[
+            OsStr::new("show-ref"),
+            OsStr::new("--verify"),
+            OsStr::new("--quiet"),
+            OsStr::new(&local),
+        ])?;
+        let flag = match out.status.code() {
+            Some(1) => "-b",
+            Some(0) => {
+                if !self.is_ancestor(&local, base)? {
+                    return Err(Error::BranchKept {
+                        repo: self.repo.as_str().to_owned(),
+                        branch: branch.to_owned(),
+                        base: base
+                            .strip_prefix("refs/remotes/")
+                            .unwrap_or(base)
+                            .to_owned(),
+                    });
+                }
+                "-B"
+            }
+            _ => return Err(self.failed("show-ref", &out)),
+        };
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("add"),
+            OsStr::new("--no-track"),
+            OsStr::new(flag),
+            OsStr::new(branch),
+            path.as_os_str(),
+            OsStr::new(base),
+        ])?;
+        self.succeeded("worktree add", &out)
+    }
+
+    /// Whether every commit of `ancestor` is in `descendant`, which are both revs.
+    pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, Error> {
+        let out = self.git(&[
+            OsStr::new("merge-base"),
+            OsStr::new("--is-ancestor"),
+            OsStr::new(ancestor),
+            OsStr::new(descendant),
+        ])?;
+        match out.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(self.failed("merge-base", &out)),
+        }
+    }
+
+    /// The worktree of the bare at `path`, which is found by where the path leads to.
+    pub fn worktree_at(&self, path: &Path) -> Result<Option<Worktree>, Error> {
+        Ok(self
+            .worktrees()?
+            .into_iter()
+            .find(|worktree| same_path(&worktree.path, path)))
+    }
+
+    /// The worktrees that git lists for the bare, apart from the bare itself.
+    pub fn worktrees(&self) -> Result<Vec<Worktree>, Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("list"),
+            OsStr::new("--porcelain"),
+            OsStr::new("-z"),
+        ])?;
+        self.succeeded("worktree list", &out)?;
+        let mut listed: Vec<Worktree> = Vec::new();
+        for field in out.stdout.split(|byte| *byte == 0) {
+            if let Some(path) = field.strip_prefix(b"worktree ") {
+                listed.push(Worktree {
+                    path: PathBuf::from(OsStr::from_bytes(path)),
+                    head: None,
+                    branch: None,
+                    prunable: false,
+                });
+            } else if let Some(last) = listed.last_mut() {
+                if let Some(head) = field.strip_prefix(b"HEAD ") {
+                    last.head = CommitId::parse(&String::from_utf8_lossy(head)).ok();
+                } else if let Some(branch) = field.strip_prefix(b"branch ") {
+                    last.branch = Some(String::from_utf8_lossy(branch).into_owned());
+                } else if field == b"prunable" || field.starts_with(b"prunable ") {
+                    last.prunable = true;
+                }
+            }
+        }
+        // The first entry is the bare.
+        Ok(listed.into_iter().skip(1).collect())
+    }
+
+    /// Forgets the one worktree of the bare at `path`, whose directory is gone, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
+    pub fn forget_worktree(&self, path: &Path) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            path.as_os_str(),
+        ])?;
+        self.succeeded("worktree remove", &out)
     }
 
     fn making(&self) -> PathBuf {
