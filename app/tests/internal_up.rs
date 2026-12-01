@@ -1347,6 +1347,117 @@ fn a_deleted_worktree_with_a_commit_that_origin_lacks_stops_for_the_branch_and_n
     assert!(!worktree.exists());
 }
 
+/// Makes a stale entry in the bare of app at the path of the worktree of `work`: the worktree is made with `args` before the path and the base, a commit is made in it when `commit` is set, and its directory is deleted. Returns the commit that the entry has.
+#[allow(clippy::unwrap_used)]
+fn make_a_stale_entry(
+    container: &Container,
+    worktree: &Path,
+    args: &[&str],
+    commit: bool,
+) -> String {
+    let shown = worktree.to_str().unwrap();
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.inspect(
+        "app",
+        &[&["worktree", "add", "-q"], args, &[shown, &base]].concat(),
+    );
+    if commit {
+        fs::write(worktree.join("app.txt"), "mine").unwrap();
+        container.setup_git(worktree, &["commit", "-q", "-am", "mine"]);
+    }
+    let head = container.setup_git(worktree, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(worktree).unwrap();
+    head.trim().to_owned()
+}
+
+#[test]
+fn only_the_stale_entry_at_the_path_of_the_worktree_is_forgotten_and_another_one_stays() {
+    let container = Container::new("wt_stale_other");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    make_the_bare_of_app_with_the_path_taken(&container, &sha, &worktree);
+    make_a_stale_entry(&container, &worktree, &["-b", "wt/work"], false);
+    // A scratch worktree somewhere else, detached at a commit that only it has, whose directory is gone.
+    let scratch = container.path("scratch/tmp");
+    let only_here = make_a_stale_entry(&container, &scratch, &["--detach"], true);
+    let admin = container.bare("app").join("worktrees");
+    let entries = fs::read_dir(&admin).unwrap().count();
+    assert_eq!(entries, 2);
+    assert_passes(&container.up(&sha));
+    assert!(worktree.join("app.txt").is_file());
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {base}\n")
+    );
+    let listed = container.inspect("app", &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(scratch.to_str().unwrap()), "{listed}");
+    assert!(listed.contains("prunable"), "{listed}");
+    assert_eq!(fs::read_dir(&admin).unwrap().count(), 2);
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "--verify", &only_here]),
+        only_here
+    );
+    assert_passes(&container.up(&sha));
+    assert_eq!(fs::read_dir(&admin).unwrap().count(), 2);
+}
+
+#[test]
+fn a_stale_detached_entry_at_the_path_with_a_commit_that_origin_lacks_stops_and_stays() {
+    let container = Container::new("wt_stale_detached");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    make_the_bare_of_app_with_the_path_taken(&container, &sha, &worktree);
+    let only_here = make_a_stale_entry(&container, &worktree, &["--detach"], true);
+    let text = assert_stops(
+        &container.up(&sha),
+        &[
+            worktree.to_str().unwrap(),
+            &format!("\"{only_here}\""),
+            "origin/main does not have",
+        ],
+    );
+    assert!(text.contains("repos/app.git"), "{text}");
+    assert!(!worktree.exists());
+    assert_eq!(container.read_lock("work"), before);
+    let listed = container.inspect("app", &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(worktree.to_str().unwrap()), "{listed}");
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "--verify", &only_here]),
+        only_here
+    );
+}
+
+#[test]
+fn a_stale_detached_entry_at_the_path_at_a_commit_that_origin_has_is_forgotten() {
+    let container = Container::new("wt_stale_origin");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    make_the_bare_of_app_with_the_path_taken(&container, &sha, &worktree);
+    make_a_stale_entry(&container, &worktree, &["--detach"], false);
+    assert_passes(&container.up(&sha));
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    assert!(worktree.join("app.txt").is_file());
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {base}\n")
+    );
+    let listed = container.inspect("app", &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains("prunable"), "{listed}");
+}
+
 #[test]
 fn a_locked_worktree_whose_directory_is_gone_is_in_the_way_until_it_is_unlocked() {
     let container = Container::new("wt_locked_gone");
@@ -1859,6 +1970,66 @@ fn work_that_appears_in_the_bare_right_before_it_goes_stops_and_keeps_the_lock_e
     assert!(!bare.exists());
     assert!(!container.read_lock("one").contains("app"));
     assert!(!container.read_lock("two").contains("app"));
+}
+
+#[test]
+fn a_worktree_that_appears_after_the_prune_stops_the_removal_naming_it_and_keeps_the_lock_entries()
+{
+    let container = Container::new("rm_after_prune");
+    let next = without_app(&container, &["one", "two"]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let bare = container.bare("app");
+    let appeared = container.path("scratch/appeared");
+    // A worktree is made once, after `worktree prune`, which is the last git call before the final check.
+    let done = container.path("run/injected");
+    container.wrap_git(&format!(
+        "case \"$*\" in *\"repos/app.git worktree prune\"*) [ -e {done} ] || {{ : > {done}; {git} --git-dir {bare} worktree add -q --detach {appeared} {tip}; }} ;; esac",
+        done = done.display(),
+        git = real_git().display(),
+        bare = bare.display(),
+        appeared = appeared.display()
+    ));
+    let text = assert_stops(
+        &container.up(&next),
+        &[
+            &format!("has the worktree {}", quote(&appeared)),
+            "the bares of them are not removed, although the worktrees of the instances that had no change are removed already",
+        ],
+    );
+    assert!(!text.contains("has changes"), "{text}");
+    assert!(bare.is_dir() && appeared.is_dir());
+    for name in ["one", "two"] {
+        assert!(!container.worktree(name, "app").exists());
+        assert!(container.read_lock(name).contains(&format!("app: {tip}")));
+    }
+    // The worktree is removed by hand, and the next run goes on.
+    container.inspect("app", &["worktree", "remove", appeared.to_str().unwrap()]);
+    assert_passes(&container.up(&next));
+    assert!(!bare.exists());
+    assert!(!container.read_lock("one").contains("app"));
+}
+
+#[test]
+fn a_worktree_that_git_cannot_remove_stops_with_what_git_says_and_keeps_the_lock_entries() {
+    let container = Container::new("rm_git_fails");
+    let next = without_app(&container, &["one", "two"]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let bare = container.bare("app");
+    container.wrap_git(
+        "case \"$*\" in *\"repos/app.git worktree remove\"*instances/two/*) echo 'fatal: cannot remove' >&2; status=128 ;; esac",
+    );
+    let text = assert_stops(
+        &container.up(&next),
+        &["git worktree remove failed in", "fatal: cannot remove"],
+    );
+    assert!(!text.contains("has changes"), "{text}");
+    assert!(bare.is_dir());
+    for name in ["one", "two"] {
+        assert!(container.read_lock(name).contains(&format!("app: {tip}")));
+    }
+    container.wrap_git(":");
+    assert_passes(&container.up(&next));
+    assert!(!bare.exists());
 }
 
 #[test]

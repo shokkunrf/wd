@@ -375,6 +375,16 @@ impl Bare {
         Ok(true)
     }
 
+    /// Forgets the one worktree of the bare at `path`, whose directory is gone, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
+    pub fn forget_worktree(&self, path: &Path) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            path.as_os_str(),
+        ])?;
+        self.succeeded("worktree remove", &out)
+    }
+
     /// Forgets the worktrees of the bare whose directories are gone.
     pub fn prune_worktrees(&self) -> Result<(), Error> {
         let out = self.git(&[OsStr::new("worktree"), OsStr::new("prune")])?;

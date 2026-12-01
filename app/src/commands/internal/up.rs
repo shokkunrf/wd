@@ -230,10 +230,20 @@ fn add_worktrees(
                 path: path.clone(),
                 reason,
             };
-            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again.
+            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again. Only that entry is forgotten, since the other stale entries of the bare are not the business of wd. A branch keeps the commits of the entry, and a detached one keeps them only when origin has them.
             let mut listed = bare.worktree_at(&path)?;
-            if listed.as_ref().is_some_and(|worktree| worktree.prunable) {
-                bare.prune_worktrees()?;
+            if let Some(stale) = listed.as_ref().filter(|worktree| worktree.prunable) {
+                if stale.branch.is_none()
+                    && let Some(head) = &stale.head
+                    && !bare.is_ancestor(head.as_str(), &base)?
+                {
+                    return Err(in_the_way(format!(
+                        "the stale entry of a worktree there is detached at the commit {}, which origin/{} does not have, and forgetting the entry would leave the commit without a ref",
+                        quote(head.as_str()),
+                        repo.default_branch()
+                    )));
+                }
+                bare.forget_worktree(&stale.path)?;
                 listed = None;
             }
             let sha = match listed {
