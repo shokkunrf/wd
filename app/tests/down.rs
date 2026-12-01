@@ -593,3 +593,94 @@ fn the_hash_of_another_generation_does_not_matter_to_a_stopped_container() {
     host.passes(&["demo"]);
     assert_eq!(host.calls_of("rm").len(), 1);
 }
+
+#[test]
+fn a_running_container_of_other_generated_files_stops_down_before_anything_is_removed() {
+    let host = Host::new("hash-differs");
+    host.workspace("demo");
+    host.containers(&[
+        host.row("0a1b", "running", "demo", HASH),
+        host.row("2c3d", "running", "demo", OTHER_HASH),
+    ]);
+    let out = host.down(&["demo"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    let workspace = host.root().join("workspaces/demo");
+    assert!(
+        text.starts_with(
+            "wd: dirty and unpushed work in a container that is not stopped is unknown"
+        ),
+        "{text}"
+    );
+    let error: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("wd: error: "))
+        .collect();
+    assert_eq!(
+        error[0],
+        format!(
+            "the containers of the workspace \"demo\" that are not stopped were made from other generated files than the current ones, and without asking the container wd cannot tell whether the repos that the new files drop hold work that is not saved; check in the container that the work is saved, with: devcontainer exec --workspace-folder {} --config {} -- sh, then run wd down demo again, or with --force to remove them without that check; the containers:",
+            workspace.display(),
+            workspace.join(".devcontainer/devcontainer.json").display()
+        )
+    );
+    assert_eq!(error[1..], ["> 2c3d"]);
+    assert_eq!(host.calls().len(), 1);
+}
+
+#[test]
+fn a_paused_or_restarting_container_of_other_generated_files_stops_down_like_a_running_one() {
+    for state in ["paused", "restarting"] {
+        let host = Host::new(&format!("hash-differs-{state}"));
+        host.workspace("demo");
+        host.containers(&[host.row("2c3d", state, "demo", OTHER_HASH)]);
+        let text = host.stops(&["demo"]);
+        assert!(
+            text.contains("were made from other generated files than the current ones"),
+            "{state}: {text}"
+        );
+        assert!(text.contains("wd: error: > 2c3d\n"), "{state}: {text}");
+        assert!(host.removals().is_empty(), "{state}");
+    }
+}
+
+#[test]
+fn force_removes_a_running_container_of_other_generated_files_but_still_says_work_is_unknown() {
+    let host = Host::new("hash-differs-force");
+    host.workspace("demo");
+    host.containers(&[host.row("2c3d", "running", "demo", OTHER_HASH)]);
+    let text = host.passes(&["demo", "--force"]);
+    assert!(text.contains("is unknown"), "{text}");
+    assert_eq!(
+        host.calls().iter().skip(1).collect::<Vec<_>>(),
+        ["stop 2c3d", "rm -v 2c3d"]
+    );
+}
+
+#[test]
+fn a_stopped_container_of_other_generated_files_is_removed_without_a_word() {
+    let host = Host::new("hash-differs-stopped");
+    host.workspace("demo");
+    host.containers(&[host.row("2c3d", "exited", "demo", OTHER_HASH)]);
+    let text = host.passes(&["demo"]);
+    assert_eq!(text, "wd: removed the container 2c3d\n");
+}
+
+#[test]
+fn without_a_record_the_hash_is_not_compared() {
+    let host = Host::new("hash-no-record");
+    fs::create_dir_all(host.root().join("workspaces/demo")).unwrap();
+    host.containers(&[host.row("2c3d", "running", "demo", OTHER_HASH)]);
+    let text = host.passes(&["demo"]);
+    assert!(text.contains("is unknown"), "{text}");
+    assert_eq!(host.calls_of("rm").len(), 1);
+}
+
+#[test]
+fn running_containers_of_the_current_generated_files_are_removed() {
+    let host = Host::new("hash-same");
+    host.workspace("demo");
+    host.containers(&[host.row("0a1b", "running", "demo", HASH)]);
+    host.passes(&["demo"]);
+    assert_eq!(host.calls_of("rm").len(), 1);
+}

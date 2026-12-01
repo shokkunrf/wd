@@ -3,12 +3,13 @@
 mod remove;
 
 use crate::args::{self, utf8};
-use crate::containers;
+use crate::containers::{self, Own};
 use crate::docker::Container;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
-use crate::output::{self, quote};
+use crate::output::{self, Untrusted, quote};
 use crate::record::Record;
 use crate::root::{self, Root};
 use crate::scan;
@@ -22,13 +23,19 @@ struct Args {
     force: bool,
 }
 
+/// A container that down stops and removes, with its record when its labels form one.
+struct Target {
+    container: Container,
+    record: Option<Record>,
+}
+
 /// `parser` has consumed the command name.
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
     let root = root::resolve()?;
     let name = &args.name;
     // Only the record is read, since workspace.yaml and the control copy are not down's to look at.
-    read_record(&root, name)?;
+    let record = read_record(&root, name)?;
     let targets = targets(&root, name, args.force)?;
     if targets.is_empty() {
         output::notice(&format!(
@@ -37,12 +44,16 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         ));
         return Ok(());
     }
-    if targets.iter().any(|container| !container.is_stopped()) {
+    if targets.iter().any(|target| !target.container.is_stopped()) {
         output::notice(
             "dirty and unpushed work in a container that is not stopped is unknown, since wd does not ask the container for it yet",
         );
     }
-    remove::run(&targets)
+    if !args.force {
+        changed_while_running(&root, name, record.as_ref(), &targets)?;
+    }
+    let containers: Vec<Container> = targets.into_iter().map(|target| target.container).collect();
+    remove::run(&containers)
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
@@ -85,7 +96,7 @@ fn read_record(root: &Root, name: &Name) -> Result<Option<Record>, Error> {
 }
 
 /// The containers of the project of this root, stopped ones included. The ones of another place are named and left alone. A container whose labels are not a record stops down unless `force` is given.
-fn targets(root: &Root, name: &Name, force: bool) -> Result<Vec<Container>, Error> {
+fn targets(root: &Root, name: &Name, force: bool) -> Result<Vec<Target>, Error> {
     let (own, other) = containers::split(root, name)?;
     if !other.is_empty() {
         let lines: Vec<String> = other
@@ -120,11 +131,54 @@ fn targets(root: &Root, name: &Name, force: bool) -> Result<Vec<Container>, Erro
                 output::quote_block(&ids).trim_end()
             ));
         }
-        targets.extend(read.into_iter().map(|own| own.container));
-        targets.extend(broken.into_iter().map(|(container, _)| container));
+        targets.extend(read.into_iter().map(Target::from));
+        targets.extend(broken.into_iter().map(|(container, _)| Target {
+            container,
+            record: None,
+        }));
     } else {
         let read = containers::checked(name, own)?;
-        targets.extend(read.into_iter().map(|own| own.container));
+        targets.extend(read.into_iter().map(Target::from));
     }
     Ok(targets)
+}
+
+impl From<Own> for Target {
+    fn from(own: Own) -> Target {
+        Target {
+            container: own.container,
+            record: Some(own.record),
+        }
+    }
+}
+
+/// Stops when a container that is not stopped was made from other generated files than the ones now, since the repos that the new files drop are told apart only by asking the container. Without a record there is nothing to compare with.
+fn changed_while_running(
+    root: &Root,
+    name: &Name,
+    record: Option<&Record>,
+    targets: &[Target],
+) -> Result<(), Error> {
+    let Some(record) = record else {
+        return Ok(());
+    };
+    let changed: Vec<Untrusted> = targets
+        .iter()
+        .filter(|target| !target.container.is_stopped())
+        .filter(|target| {
+            target
+                .record
+                .as_ref()
+                .is_some_and(|made| made.hash != record.hash)
+        })
+        .map(|target| target.container.id.clone())
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(Error::DownChanged {
+        name: name.as_str().to_owned(),
+        containers: changed,
+        enter: Place::of(root, name).command_line(&["sh"]),
+    })
 }

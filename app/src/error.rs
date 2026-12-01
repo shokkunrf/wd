@@ -611,6 +611,13 @@ pub enum Error {
         reason: String,
         stderr: Vec<Untrusted>,
     },
+    /// `wd down` found a container that is not stopped and was made from other generated files than the current ones.
+    DownChanged {
+        name: String,
+        containers: Vec<Untrusted>,
+        /// The command line that enters the container.
+        enter: String,
+    },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
         name: String,
@@ -1976,6 +1983,17 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
+            Error::DownChanged {
+                name,
+                containers,
+                enter,
+            } => write!(
+                f,
+                "the containers of the workspace {} that are not stopped were made from other generated files than the current ones, and without asking the container wd cannot tell whether the repos that the new files drop hold work that is not saved; check in the container that the work is saved, with: {enter}, then run wd down {} again, or with --force to remove them without that check; the containers:\n{}",
+                quote(name),
+                escape(name),
+                block(containers)
+            ),
             Error::ControlCopyMissing { name, control } => write!(
                 f,
                 "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",
