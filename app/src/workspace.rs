@@ -91,6 +91,7 @@ pub struct Workspace {
 pub struct Repo {
     name: Name,
     url: RepoUrl,
+    default_branch: String,
 }
 
 impl Repo {
@@ -100,6 +101,11 @@ impl Repo {
 
     pub fn url(&self) -> &RepoUrl {
         &self.url
+    }
+
+    /// The branch of `default_ref`, which the worktrees of the instances start from.
+    pub fn default_branch(&self) -> &str {
+        &self.default_branch
     }
 }
 
@@ -214,19 +220,20 @@ pub fn check(root: &Node) -> Result<Workspace, Failure> {
         let (scope, entries) = (element.scope.as_str(), element.entries);
         let repo_name = checked(entries, scope, "name", &mut formats, Name::parse);
         let url = checked(entries, scope, "url", &mut formats, RepoUrl::parse);
-        if let (Some(name), Some(url)) = (&repo_name, &url) {
-            repos.push(Repo {
-                name: name.clone(),
-                url: url.clone(),
-            });
-        }
-        checked(
+        let default_branch = checked(
             entries,
             scope,
             "default_ref",
             &mut formats,
             check_default_ref,
         );
+        if let (Some(name), Some(url), Some(default_branch)) = (&repo_name, &url, default_branch) {
+            repos.push(Repo {
+                name: name.clone(),
+                url: url.clone(),
+                default_branch,
+            });
+        }
         if let (Some(url), Some(node)) = (url, find(entries, "url")) {
             urls.push((scope, text(entries, "name"), node.pos(), url));
         }
@@ -357,8 +364,8 @@ impl Agent {
     }
 }
 
-/// Checks `branch:<branch name>`.
-fn check_default_ref(text: &str) -> Result<(), String> {
+/// Checks `branch:<branch name>` and gives the branch name.
+fn check_default_ref(text: &str) -> Result<String, String> {
     let Some(branch) = text.strip_prefix(BRANCH_PREFIX) else {
         return Err(format!(
             "{} must be \"branch:<branch name>\"; \"tag:\", \"pr:\" and \"sha:\" are not accepted",
@@ -366,7 +373,7 @@ fn check_default_ref(text: &str) -> Result<(), String> {
         ));
     };
     match branch_problem(branch) {
-        None => Ok(()),
+        None => Ok(branch.to_owned()),
         Some(why) => Err(format!("{} is not a branch name; {why}", quote(branch))),
     }
 }
@@ -449,6 +456,17 @@ repos:
             Err(Failure::Yaml(err)) => err.to_string(),
             other => panic!("expected a YAML error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn each_repo_keeps_the_branch_of_its_default_ref() {
+        let workspace = run(&VALID.replace(
+            "shokkunrf/wd.git\n    default_ref: branch:develop",
+            "shokkunrf/wd.git\n    default_ref: branch:feat/x",
+        ))
+        .unwrap();
+        let branches: Vec<&str> = workspace.repos().iter().map(Repo::default_branch).collect();
+        assert_eq!(branches, ["develop", "feat/x"]);
     }
 
     #[test]

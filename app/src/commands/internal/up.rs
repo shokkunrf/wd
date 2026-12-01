@@ -9,9 +9,10 @@ use crate::error::Error;
 use crate::executable;
 use crate::fs;
 use crate::git_version;
+use crate::instance::{self, Instance};
 use crate::location::{self, Runs};
 use crate::name::Name;
-use crate::output::{CLIP, clip, quote};
+use crate::output::{self, CLIP, clip, quote};
 use crate::process;
 use crate::repo_url::RepoUrl;
 use crate::token;
@@ -53,7 +54,15 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let root = location::container_root(&workspace);
     let control = control_bare(&root, &args)?;
     let declared = read_workspace(&control, &args)?;
+    let mut listing = instance::list(&root)?;
+    for skipped in &listing.skipped {
+        output::notice(&format!(
+            "the entry {} of instances/ is left alone: {}",
+            skipped.name, skipped.reason
+        ));
+    }
     set_up_bares(&root, &declared, &control)?;
+    add_worktrees(&root, &declared, &mut listing.instances)?;
     Ok(())
 }
 
@@ -74,6 +83,98 @@ fn control_bare(root: &Path, args: &Args) -> Result<Bare, Error> {
         });
     }
     Ok(bare)
+}
+
+/// Whether something is at `path` that git would not make a worktree in, which is anything but an empty directory.
+fn taken(path: &Path) -> Result<bool, Error> {
+    let present = fs::entry_exists(path).map_err(|err| Error::Filesystem {
+        action: "check",
+        path: path.to_owned(),
+        reason: err.to_string(),
+    })?;
+    Ok(present && !matches!(fs::list_dir(path), Ok(entries) if entries.is_empty()))
+}
+
+/// Step 10: each instance has a worktree of each repo that its instance.lock does not know, from `origin/<branch>` of `default_ref`, and the lock then has the commit. The lock is written after each worktree. A stop between the two leaves a worktree that the next run records in the lock when it is on the branch of the instance at a commit that origin has, and a directory that is gone since then leaves a stale entry, which is forgotten before the worktree is made again.
+fn add_worktrees(
+    root: &Path,
+    declared: &Workspace,
+    instances: &mut [Instance],
+) -> Result<(), Error> {
+    for instance in instances {
+        for repo in declared.repos() {
+            if instance.lock.has_sha(repo.name()) {
+                continue;
+            }
+            let bare = Bare::new(root, repo.name());
+            let base = format!("refs/remotes/origin/{}", repo.default_branch());
+            let sha = bare.resolve(&base)?.ok_or_else(|| Error::BaseMissing {
+                repo: repo.name().as_str().to_owned(),
+                branch: repo.default_branch().to_owned(),
+            })?;
+            let branch = format!("wt/{}", instance.name().as_str());
+            let path = instance.worktree(root, repo.name());
+            let in_the_way = |reason: String| Error::WorktreeInTheWay {
+                repo: repo.name().as_str().to_owned(),
+                path: path.clone(),
+                reason,
+            };
+            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again. Only that entry is forgotten, since the other stale entries of the bare are not the business of wd. A branch keeps the commits of the entry, and a detached one keeps them only when origin has them.
+            let mut listed = bare.worktree_at(&path)?;
+            if let Some(stale) = listed.as_ref().filter(|worktree| worktree.prunable) {
+                if stale.branch.is_none()
+                    && let Some(head) = &stale.head
+                    && !bare.is_ancestor(head.as_str(), &base)?
+                {
+                    return Err(in_the_way(format!(
+                        "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit",
+                        quote(head.as_str()),
+                        quote(&clip(&format!("origin/{}", repo.default_branch()), CLIP))
+                    )));
+                }
+                bare.forget_worktree(&stale.path)?;
+                listed = None;
+            }
+            let sha = match listed {
+                Some(worktree) => {
+                    if fs::check_dir(&path).is_err() {
+                        return Err(in_the_way(
+                            "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+                        ));
+                    }
+                    let expected = format!("refs/heads/{branch}");
+                    let head = match worktree.head {
+                        Some(head) if worktree.branch.as_deref() == Some(expected.as_str()) => head,
+                        _ => {
+                            return Err(in_the_way(format!(
+                                "a worktree that is not on the branch {} is there",
+                                quote(&branch)
+                            )));
+                        }
+                    };
+                    if !bare.is_ancestor(head.as_str(), &base)? {
+                        return Err(in_the_way(format!(
+                            "the worktree there has commits that {} does not have",
+                            quote(&clip(&format!("origin/{}", repo.default_branch()), CLIP))
+                        )));
+                    }
+                    head
+                }
+                None => {
+                    if taken(&path)? {
+                        return Err(in_the_way(
+                            "something that is not a worktree of the repo is there".to_owned(),
+                        ));
+                    }
+                    bare.add_worktree(&path, &branch, &base)?;
+                    sha
+                }
+            };
+            instance.lock.add_sha(repo.name().clone(), sha);
+            instance.save(root)?;
+        }
+    }
+    Ok(())
 }
 
 /// Step 9: each repo of workspace.yaml has its bare with the origin that workspace.yaml gives, fetched, and with the hooks. The bare of the control has been made and fetched by steps 4 and 5, so only its hooks remain.

@@ -10,6 +10,7 @@ mod exec;
 mod executable;
 mod fs;
 mod git_version;
+mod instance;
 mod ledger;
 mod location;
 mod name;
