@@ -127,7 +127,7 @@ fn parse(line: &str) -> Option<Container> {
 }
 
 /// Undoes Go's `url.QueryEscape`: `+` is a space and `%XX` is a byte.
-fn unquote(text: &str) -> Option<String> {
+pub fn unquote(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
     while let Some(byte) = rest.next() {

@@ -15,6 +15,7 @@ dir=@DIR@
 PATH=/usr/bin:/bin
 {
   echo "call: $*"
+  echo "cwd: $(pwd)"
   env | grep -E '^GIT_' | sort | sed 's/^/env: /'
 } >>"$dir/docker.log"
 case "$1" in
@@ -106,6 +107,41 @@ impl Host {
             &self.workdir(name).to_string_lossy(),
             ["github.com/me/control", name, "me", "control", hash],
         )
+    }
+
+    /// The network `wd-demo_default` as docker lists and inspects it: its ID, which begins with the digits `id`, the labels `wd.workdir`, `wd.control` and `wd.name`, and the names of the containers connected to it. The `n`-th network is the `n`-th answer.
+    fn network(&self, n: usize, id: &str, labels: [&str; 3], connected: &[&str]) {
+        let id = full_id(id);
+        let dir = self.dir.join("answers");
+        let mut listed = fs::read_to_string(dir.join("network-ls.stdout")).unwrap_or_default();
+        listed.push_str(&format!("{id} wd-demo_default\n"));
+        fs::write(dir.join("network-ls.stdout"), listed).unwrap();
+        let mut fields: Vec<String> = vec![id, urlquery("wd-demo_default")];
+        fields.extend(labels.iter().map(|label| urlquery(label)));
+        fields.extend(connected.iter().map(|name| urlquery(name)));
+        let inspected = format!("{}\n", fields.join(" "));
+        fs::write(dir.join(format!("network-inspect.stdout.{n}")), &inspected).unwrap();
+        if n == 1 {
+            fs::write(dir.join("network-inspect.stdout"), &inspected).unwrap();
+        }
+    }
+
+    /// What `docker network inspect` prints for the `n`-th network instead of what `network` wrote.
+    fn inspected(&self, n: usize, line: &str) {
+        let dir = self.dir.join("answers");
+        fs::write(dir.join(format!("network-inspect.stdout.{n}")), line).unwrap();
+        fs::write(dir.join("network-inspect.stdout"), line).unwrap();
+    }
+
+    /// The network of this root's workspace `demo`, with the labels that `workspace` wrote.
+    fn own_network(&self, id: &str, connected: &[&str]) {
+        let workdir = self.workdir("demo").to_string_lossy().into_owned();
+        self.network(
+            1,
+            id,
+            [&workdir, "github.com/me/control", "demo"],
+            connected,
+        );
     }
 
     /// What a call of docker writes and which status it ends with; `key` is `ps`, `stop`, `rm` and the like.
@@ -255,6 +291,13 @@ fn short(text: &str) -> String {
     out
 }
 
+/// The first line that is an error, which is the sentence of the error after the lines that down wrote before it.
+fn error_line(text: &str) -> &str {
+    text.lines()
+        .find(|line| line.starts_with("wd: error: "))
+        .unwrap_or_default()
+}
+
 /// The first line of `text`, which is the sentence of an error.
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
@@ -321,10 +364,7 @@ fn without_a_record_down_says_so_and_goes_on_by_the_labels_of_this_root() {
         "{text}"
     );
     assert!(text.ends_with("wd: removed the container 0a1b\n"), "{text}");
-    assert_eq!(
-        host.calls().iter().skip(1).collect::<Vec<_>>(),
-        ["stop 0a1b", "rm -v 0a1b"]
-    );
+    assert_eq!(host.removals(), ["stop 0a1b", "rm -v 0a1b"]);
     assert!(host.workdir("demo").parent().unwrap().exists());
 }
 
@@ -335,7 +375,8 @@ fn a_workspace_without_a_container_says_so_and_ends_with_zero() {
     let text = host.passes(&["demo"]);
     assert_eq!(text, "wd: no container of the workspace \"demo\"\n");
     let calls = host.calls();
-    assert_eq!(calls.len(), 1);
+    assert_eq!(calls.len(), 2);
+    assert!(calls[1].starts_with("network ls "), "{}", calls[1]);
     assert!(
         calls[0].starts_with(
             "ps -a --no-trunc --filter label=com.docker.compose.project=wd-demo --format "
@@ -355,7 +396,7 @@ fn containers_are_stopped_and_removed_by_id_with_their_volumes_and_never_through
     ]);
     let text = host.passes(&["demo"]);
     assert_eq!(
-        host.calls().iter().skip(1).collect::<Vec<_>>(),
+        host.removals(),
         ["stop 0a1b", "rm -v 0a1b", "stop 2c3d", "rm -v 2c3d"]
     );
     assert!(text.contains("wd: removed the container 0a1b\n"), "{text}");
@@ -436,10 +477,7 @@ fn containers_of_another_place_are_named_and_neither_stopped_nor_removed() {
         text.contains("wd: > eeee (no working directory label)\n"),
         "{text}"
     );
-    assert_eq!(
-        host.calls().iter().skip(1).collect::<Vec<_>>(),
-        ["stop 0a1b", "rm -v 0a1b"]
-    );
+    assert_eq!(host.removals(), ["stop 0a1b", "rm -v 0a1b"]);
 }
 
 #[test]
@@ -457,7 +495,7 @@ fn only_containers_of_another_place_leave_nothing_to_remove() {
         text.ends_with("wd: no container of the workspace \"demo\"\n"),
         "{text}"
     );
-    assert_eq!(host.calls().len(), 1);
+    assert!(host.removals().is_empty());
 }
 
 #[test]
@@ -484,7 +522,7 @@ fn a_broken_record_on_a_container_stops_down_unless_force_removes_it_anyway() {
     let text = host.passes(&["demo", "--force"]);
     assert!(text.contains("the record on these containers is broken, and --force removes them anyway:\nwd: > 0a1b\n"), "{text}");
     assert_eq!(
-        host.calls().iter().skip(2).collect::<Vec<_>>(),
+        host.removals(),
         ["stop 2c3d", "rm -v 2c3d", "stop 0a1b", "rm -v 0a1b"]
     );
 }
@@ -636,6 +674,42 @@ fn a_running_container_of_other_generated_files_stops_down_before_anything_is_re
 }
 
 #[test]
+fn docker_runs_in_the_root_directory_and_never_from_an_empty_or_relative_path_entry() {
+    let host = Host::new("docker-path");
+    host.workspace("demo");
+    host.containers(&[host.row("0a1b", "running", "demo", HASH)]);
+    host.own_network("9f8e", &[]);
+    let planted = host.dir.join("planted");
+    fs::create_dir_all(&planted).unwrap();
+    let marker = host.dir.join("planted-ran");
+    write_executable(
+        &planted.join("docker"),
+        &format!("#!/bin/sh\necho ran >>{}\nexit 1\n", marker.display()),
+    );
+    // The entries name directories from the working directory of wd, which is the host's directory, and from `/`.
+    let from_root = planted.strip_prefix("/").unwrap();
+    let path = format!(
+        ":planted:{}:.::{}",
+        from_root.display(),
+        host.dir.join("fakebin").display()
+    );
+    let out = host
+        .command(&["demo", "--force"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!marker.exists());
+    let log = fs::read_to_string(host.dir.join("docker.log")).unwrap();
+    let dirs: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("cwd: "))
+        .collect();
+    assert!(dirs.len() > 3, "{log}");
+    assert!(dirs.iter().all(|dir| *dir == "/"), "{dirs:?}");
+}
+
+#[test]
 fn a_paused_or_restarting_container_of_other_generated_files_stops_down_like_a_running_one() {
     for state in ["paused", "restarting"] {
         let host = Host::new(&format!("hash-differs-{state}"));
@@ -681,10 +755,7 @@ fn force_removes_a_running_container_of_other_generated_files_but_still_says_wor
     host.containers(&[host.row("2c3d", "running", "demo", OTHER_HASH)]);
     let text = host.passes(&["demo", "--force"]);
     assert!(text.contains("is unknown"), "{text}");
-    assert_eq!(
-        host.calls().iter().skip(1).collect::<Vec<_>>(),
-        ["stop 2c3d", "rm -v 2c3d"]
-    );
+    assert_eq!(host.removals(), ["stop 2c3d", "rm -v 2c3d"]);
 }
 
 #[test]
@@ -713,4 +784,342 @@ fn running_containers_of_the_current_generated_files_are_removed() {
     host.containers(&[host.row("0a1b", "running", "demo", HASH)]);
     host.passes(&["demo"]);
     assert_eq!(host.calls_of("rm").len(), 1);
+}
+
+const INSPECT_FORMAT: &str = "{{.Id}} {{urlquery .Name}} {{urlquery (index .Labels \"wd.workdir\")}} {{urlquery (index .Labels \"wd.control\")}} {{urlquery (index .Labels \"wd.name\")}}{{range .Containers}} {{urlquery .Name}}{{end}}";
+
+const ELSEWHERE: &str = "/elsewhere/workspaces/demo/.devcontainer";
+
+#[test]
+fn a_workspace_without_a_network_leaves_nothing_to_do_for_it() {
+    let host = Host::new("net-absent");
+    host.workspace("demo");
+    let text = host.passes(&["demo"]);
+    assert_eq!(text, "wd: no container of the workspace \"demo\"\n");
+    assert_eq!(host.calls_of("network").len(), 1);
+}
+
+#[test]
+fn the_network_of_this_root_is_removed_by_id_after_the_containers() {
+    let host = Host::new("net-removed");
+    host.workspace("demo");
+    host.containers(&[host.row("0a1b", "exited", "demo", HASH)]);
+    host.own_network("abc123def456", &[]);
+    let text = host.passes(&["demo"]);
+    assert!(
+        text.ends_with("wd: removed the network abc123def456\n"),
+        "{text}"
+    );
+    let calls = host.calls();
+    assert_eq!(
+        calls[1..],
+        [
+            "stop 0a1b".to_owned(),
+            "rm -v 0a1b".to_owned(),
+            "network ls --no-trunc --filter name=^wd-demo_default$ --format {{.ID}} {{urlquery .Name}}"
+                .to_owned(),
+            format!("network inspect --format {INSPECT_FORMAT} abc123def456"),
+            "network rm abc123def456".to_owned(),
+        ]
+    );
+    assert!(host.calls_of("compose").is_empty());
+}
+
+#[test]
+fn the_network_is_removed_when_there_was_no_container() {
+    let host = Host::new("net-no-container");
+    host.workspace("demo");
+    host.own_network("abc123def456", &[]);
+    let text = host.passes(&["demo"]);
+    assert!(
+        text.starts_with("wd: no container of the workspace \"demo\"\n"),
+        "{text}"
+    );
+    assert_eq!(host.calls_of("network rm"), ["network rm abc123def456"]);
+}
+
+#[test]
+fn a_network_of_another_workdir_is_named_and_kept_while_down_goes_on_and_ends_with_zero() {
+    let host = Host::new("net-other-workdir");
+    host.workspace("demo");
+    host.containers(&[host.row("0a1b", "exited", "demo", HASH)]);
+    host.network(
+        1,
+        "abc123def456",
+        [ELSEWHERE, "github.com/me/control", "demo"],
+        &["wd-demo-dev-1"],
+    );
+    for args in [vec!["demo"], vec!["demo", "--force"]] {
+        let text = host.passes(&args);
+        assert!(
+            text.contains(&format!(
+                "wd: a network of a workspace in another place stays as it is; its ID and wd.workdir:\nwd: > abc123def456 {ELSEWHERE}\n"
+            )),
+            "{text}"
+        );
+    }
+    assert!(host.calls_of("network rm").is_empty());
+    assert!(host.removals().contains(&"rm -v 0a1b".to_owned()));
+}
+
+#[test]
+fn a_network_of_another_place_leaves_a_root_without_containers_with_nothing_to_remove() {
+    let host = Host::new("net-other-root");
+    host.workspace("demo");
+    host.network(
+        1,
+        "abc123def456",
+        [ELSEWHERE, "github.com/me/control", "demo"],
+        &["wd-demo-dev-1"],
+    );
+    let text = host.passes(&["demo"]);
+    assert_eq!(
+        text,
+        format!(
+            "wd: no container of the workspace \"demo\"\nwd: a network of a workspace in another place stays as it is; its ID and wd.workdir:\nwd: > abc123def456 {ELSEWHERE}\n"
+        )
+    );
+    assert!(host.removals().is_empty() && host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn a_network_without_a_workdir_label_is_another_places_and_is_kept() {
+    let host = Host::new("net-no-workdir");
+    host.workspace("demo");
+    host.network(1, "abc123def456", ["", "", ""], &[]);
+    let text = host.passes(&["demo"]);
+    assert!(
+        text.contains("wd: > abc123def456 (no wd.workdir label)\n"),
+        "{text}"
+    );
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn with_a_record_a_network_of_this_root_whose_control_or_name_differs_stops_down_with_both_values()
+{
+    let host = Host::new("net-record-labels");
+    host.workspace("demo");
+    host.containers(&[host.row("0a1b", "exited", "demo", HASH)]);
+    let workdir = host.workdir("demo").to_string_lossy().into_owned();
+    for (labels, expected) in [
+        (
+            [&workdir, "github.com/me/other", "demo"],
+            "abc123def456 wd.control: the network has \"github.com/me/other\", the record has \"github.com/me/control\"",
+        ),
+        (
+            [&workdir, "github.com/me/control", "other"],
+            "abc123def456 wd.name: the network has \"other\", the record has \"demo\"",
+        ),
+    ] {
+        host.network(1, "abc123def456", labels, &[]);
+        for args in [vec!["demo"], vec!["demo", "--force"]] {
+            let text = host.stops(&args);
+            assert_eq!(
+                error_line(&text),
+                "wd: error: the network \"wd-demo_default\" differs from the record, so down stops and leaves it; make sure that no container is connected to it, remove it by hand with docker network rm, and run wd up demo again; the labels that differ:",
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("wd: error: > {expected}\n")),
+                "{text}"
+            );
+        }
+        fs::remove_file(host.dir.join("answers/network-ls.stdout")).unwrap();
+    }
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn a_network_that_differs_from_the_record_stops_down_before_one_that_is_in_use() {
+    let host = Host::new("net-differs-before-in-use");
+    host.workspace("demo");
+    let workdir = host.workdir("demo").to_string_lossy().into_owned();
+    host.network(
+        1,
+        "abc123def456",
+        [&workdir, "github.com/me/control", "other"],
+        &["wd-demo-dev-1"],
+    );
+    let text = host.stops(&["demo"]);
+    assert!(
+        error_line(&text).contains("differs from the record"),
+        "{text}"
+    );
+    assert!(!text.contains("wd-demo-dev-1"), "{text}");
+}
+
+#[test]
+fn without_a_record_only_the_workdir_of_the_network_is_compared() {
+    let host = Host::new("net-no-record");
+    fs::create_dir_all(host.root().join("workspaces/demo")).unwrap();
+    let workdir = host.workdir("demo").to_string_lossy().into_owned();
+    host.network(
+        1,
+        "abc123def456",
+        [&workdir, "github.com/me/other", "anything"],
+        &[],
+    );
+    host.passes(&["demo"]);
+    assert_eq!(host.calls_of("network rm").len(), 1);
+}
+
+#[test]
+fn a_network_with_connected_containers_stops_down_naming_them_even_with_force() {
+    let host = Host::new("net-in-use");
+    host.workspace("demo");
+    host.own_network("abc123def456", &["wd-demo-dev-1", "other thing"]);
+    for args in [vec!["demo"], vec!["demo", "--force"]] {
+        let text = host.stops(&args);
+        assert!(
+            error_line(&text).starts_with("wd: error: containers are connected to the network \"wd-demo_default\", so it stays"),
+            "{text}"
+        );
+        assert!(text.contains("wd: error: > wd-demo-dev-1\n"), "{text}");
+        assert!(text.contains("wd: error: > other thing\n"), "{text}");
+    }
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn a_listed_network_with_another_name_is_ignored() {
+    let host = Host::new("net-other-name");
+    host.workspace("demo");
+    host.answers(
+        "network-ls",
+        "",
+        &format!(
+            "{} wd-demo_default2\n{} xwd-demo_default\n",
+            full_id("abc123def456"),
+            full_id("def456abc123")
+        ),
+        0,
+    );
+    host.passes(&["demo"]);
+    assert!(host.calls_of("network inspect").is_empty());
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn several_networks_are_all_judged_before_one_is_removed() {
+    let host = Host::new("net-several");
+    host.workspace("demo");
+    host.own_network("abc123def456", &[]);
+    let workdir = host.workdir("demo").to_string_lossy().into_owned();
+    host.network(
+        2,
+        "def456abc123",
+        [&workdir, "github.com/me/control", "other"],
+        &[],
+    );
+    let text = host.stops(&["demo"]);
+    assert!(text.contains("wd: error: > def456abc123 wd.name"), "{text}");
+    assert!(!text.contains("> abc123def456"), "{text}");
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn of_several_networks_only_those_of_this_root_are_removed() {
+    let host = Host::new("net-several-places");
+    host.workspace("demo");
+    host.own_network("abc123def456", &[]);
+    host.network(
+        2,
+        "def456abc123",
+        [ELSEWHERE, "github.com/me/control", "demo"],
+        &[],
+    );
+    let text = host.passes(&["demo"]);
+    assert!(text.contains("wd: > def456abc123 "), "{text}");
+    assert_eq!(host.calls_of("network rm"), ["network rm abc123def456"]);
+}
+
+#[test]
+fn a_network_id_that_is_not_a_full_lowercase_hexadecimal_id_is_never_given_to_docker() {
+    for (test, bad) in [
+        ("option", "--all".to_owned()),
+        ("short", "abc123def456".to_owned()),
+        ("upper", full_id("abc123def456").to_uppercase()),
+    ] {
+        let host = Host::new(&format!("net-bad-id-{test}"));
+        host.workspace("demo");
+        host.answers("network-ls", "", &format!("{bad} wd-demo_default\n"), 0);
+        let text = host.stops(&["demo"]);
+        assert!(
+            error_line(&text).contains("docker network ls printed lines that wd cannot read"),
+            "{test}: {text}"
+        );
+        assert!(host.calls_of("network inspect").is_empty(), "{test}");
+    }
+}
+
+#[test]
+fn an_inspect_of_another_id_or_name_than_the_listed_one_stops_down_before_a_removal() {
+    let id = full_id("abc123def456");
+    let other = full_id("def456abc123");
+    for (test, line) in [
+        ("id", format!("{other} wd-demo_default x x x\n")),
+        ("name", format!("{id} wd-other_default x x x\n")),
+    ] {
+        let host = Host::new(&format!("net-inspect-mismatch-{test}"));
+        host.workspace("demo");
+        host.own_network("abc123def456", &[]);
+        host.inspected(1, &line);
+        let text = host.stops(&["demo"]);
+        assert!(
+            error_line(&text).contains("docker network inspect printed lines that wd cannot read"),
+            "{test}: {text}"
+        );
+        assert!(
+            text.contains("was inspected for the listed network"),
+            "{test}: {text}"
+        );
+        assert!(host.calls_of("network rm").is_empty(), "{test}");
+    }
+}
+
+#[test]
+fn an_inspect_that_wd_cannot_read_stops_down() {
+    let host = Host::new("net-unreadable");
+    host.workspace("demo");
+    host.own_network("abc123def456", &[]);
+    host.inspected(1, &format!("{} only+two fields\n", full_id("abc123def456")));
+    let text = host.stops(&["demo"]);
+    assert!(error_line(&text).contains("cannot read"), "{text}");
+    assert!(host.calls_of("network rm").is_empty());
+}
+
+#[test]
+fn a_failing_network_call_stops_down_and_says_what_to_do() {
+    for (key, call) in [
+        ("network-ls", "network ls"),
+        ("network-inspect", "network inspect"),
+        ("network-rm", "network rm"),
+    ] {
+        let host = Host::new(&format!("net-fails-{key}"));
+        host.workspace("demo");
+        host.own_network("abc123def456", &[]);
+        host.answers(
+            key,
+            "denied\n",
+            &fs::read_to_string(host.dir.join(format!("answers/{key}.stdout"))).unwrap_or_default(),
+            1,
+        );
+        if key == "network-inspect" {
+            fs::remove_file(host.dir.join("answers/network-inspect.stdout.1")).unwrap();
+        }
+        let text = host.stops(&["demo"]);
+        let text: String = text
+            .lines()
+            .filter(|line| line.starts_with("wd: error: "))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_eq!(
+            text,
+            format!(
+                "wd: error: docker {call} failed: docker ended with exit status: 1; what wd down removed before stays removed, so fix the cause and run wd down again\nwd: error: its message:\nwd: error: > denied\n"
+            ),
+            "{key}"
+        );
+    }
 }
