@@ -659,11 +659,12 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_and_everything_
             "those commits are not in \"origin/main\"",
             "\"wt/work\"",
             "\"app\"",
-            "push it to origin, where it becomes the base",
+            "push the branch to origin, where it becomes the base",
             "lost for good",
             "run wd open again",
         ],
     );
+    assert!(!text.contains("pull request"), "{text}");
     assert_eq!(text.lines().count(), 4, "{text}");
     assert!(!container.instance_dir("work").exists());
     for (repo, _) in REPOS {

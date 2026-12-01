@@ -378,6 +378,7 @@ impl Bare {
                     repo: self.repo.as_str().to_owned(),
                     branch: branch.to_owned(),
                     base: base_name.to_owned(),
+                    push_makes_base: false,
                     retry: self.retry,
                 });
             }
