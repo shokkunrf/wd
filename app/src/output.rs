@@ -214,6 +214,13 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_cut_to_its_most_characters_with_a_mark_only_when_it_was_longer() {
+        assert_eq!(clip("abc", 3), "abc");
+        assert_eq!(clip("abcd", 3), "abc...");
+        assert_eq!(clip("\u{e9}\u{e9}\u{e9}\u{e9}", 2), "\u{e9}\u{e9}...");
+    }
+
+    #[test]
     fn escape_keeps_one_line() {
         assert_eq!(escape("a\nb\r\tc\"d\\"), "a\\nb\\r\\tc\\\"d\\\\");
         assert_eq!(escape("日本語"), "日本語");
