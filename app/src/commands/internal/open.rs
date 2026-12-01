@@ -334,7 +334,7 @@ fn write_files(
         .collect();
     let values = [
         ("instance", args.name.as_str().to_owned()),
-        ("purpose", args.purpose.as_str().to_owned()),
+        (kit::PURPOSE_KEY, args.purpose.as_str().to_owned()),
         ("workspace", declared.name().as_str().to_owned()),
         ("control", declared.control().as_str().to_owned()),
         ("repos", repos.join("\n")),
