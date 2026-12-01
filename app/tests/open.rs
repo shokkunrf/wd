@@ -198,7 +198,8 @@ impl Host {
             .env_clear()
             .env("HOME", self.dir.join("home"))
             .env("PATH", self.fakebin())
-            .env("WD_ROOT", self.root());
+            .env("WD_ROOT", self.root())
+            .env("WD_TEST_POLL_MS", "5");
         command
     }
 
@@ -214,11 +215,84 @@ impl Host {
         stderr(&out)
     }
 
-    /// The workspace `demo` with a running container, a login and an instance that `wd internal open` makes.
+    /// The workspace `demo` with a running container, a login, no session yet, and a session whose screen shows a URL once it starts.
     fn ready(&self) {
         self.workspace("demo");
         self.running("demo");
+        self.answers("tmux-has-session", "", "", 1);
+        self.screens(&[CONNECTED]);
     }
+
+    /// The screens that the successive `tmux capture-pane` calls print; the last one is printed for every call after them.
+    fn screens(&self, screens: &[&str]) {
+        let dir = self.dir.join("answers");
+        fs::create_dir_all(&dir).unwrap();
+        for (index, screen) in screens.iter().enumerate() {
+            fs::write(
+                dir.join(format!("tmux-capture-pane.stdout.{}", index + 1)),
+                screen,
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.join("tmux-capture-pane.stdout"),
+            screens.last().unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// The status that the `n`-th call of `key` ends with, with what it writes to its standard error.
+    fn answer_nth(&self, key: &str, n: usize, stderr: &str, status: i32) {
+        let dir = self.dir.join("answers");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{key}.stderr.{n}")), stderr).unwrap();
+        fs::write(dir.join(format!("{key}.status.{n}")), status.to_string()).unwrap();
+    }
+
+    /// The commands of the calls that start with `word`, such as `tmux send-keys`.
+    fn commands_of(&self, word: &str) -> Vec<String> {
+        self.commands()
+            .into_iter()
+            .filter(|command| command.starts_with(word))
+            .collect()
+    }
+
+    /// What wd writes to its standard error for a session of the instance `work`, as the command that attaches to it.
+    fn attach_line(&self) -> String {
+        let workspace = self.root().join("workspaces/demo");
+        format!(
+            "devcontainer exec --workspace-folder {} --config {} -- tmux attach -t '=wd-work'",
+            workspace.display(),
+            workspace.join(".devcontainer/devcontainer.json").display()
+        )
+    }
+}
+
+const CONNECTED: &str =
+    "Remote Control\nremote-control is active\nhttps://claude.ai/code/session_01Ab-c\n";
+const INSTANCE_DIR: &str = "/workspaces/demo/instances/work";
+const REAL_CHOICES: &str = " ❯ No, exit\n   Yes, I trust this folder\n";
+const CURSOR_ON_TRUST: &str = "   No, exit\n ❯ Yes, I trust this folder\n";
+
+/// The trust dialog of Claude Code 2.1.333 for `path`, with `choices` in place of the two choice lines of the capture, whose cursor is on the exit.
+fn trust_screen(path: &str, choices: &str) -> String {
+    let fixture = include_str!("fixtures/trust-screen.txt");
+    assert!(fixture.contains(REAL_CHOICES));
+    fixture
+        .replace("<PATH>", path)
+        .replace(REAL_CHOICES, choices)
+}
+
+fn trust_on_exit() -> String {
+    trust_screen(INSTANCE_DIR, REAL_CHOICES)
+}
+
+fn trust_on_trust() -> String {
+    trust_screen(INSTANCE_DIR, CURSOR_ON_TRUST)
+}
+
+fn boxed(screen: &str) -> String {
+    screen.lines().map(|line| format!("│ {line} │\n")).collect()
 }
 
 /// What docker prints for a label through urlquery.
@@ -582,7 +656,7 @@ fn every_call_into_the_container_names_the_workspace_by_its_paths_and_pins_the_p
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let workspace = host.root().join("workspaces/demo");
     let calls = host.exec_calls();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 5);
     for call in &calls {
         let lines: Vec<&str> = call.lines().collect();
         assert_eq!(
@@ -613,7 +687,10 @@ fn every_call_into_the_container_names_the_workspace_by_its_paths_and_pins_the_p
         host.commands(),
         [
             "claude auth status",
-            "/usr/local/wd/wd internal open work work"
+            "/usr/local/wd/wd internal open work work",
+            "tmux has-session -t =wd-work",
+            "tmux new-session -d -x 250 -y 50 -s wd-work -c /workspaces/demo/instances/work claude --continue --remote-control --name demo/work",
+            "tmux capture-pane -p -J -t =wd-work:",
         ]
     );
 }
@@ -660,4 +737,535 @@ fn only_the_last_twenty_lines_of_what_internal_open_wrote_are_shown() {
         text.contains("(the lines before these are omitted)"),
         "{text}"
     );
+}
+
+#[test]
+fn a_started_session_prints_only_its_url_and_the_attach_line_goes_to_standard_error() {
+    let host = Host::new("session-url");
+    host.ready();
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout.clone()).unwrap(),
+        "https://claude.ai/code/session_01Ab-c\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
+    assert!(host.commands_of("tmux send-keys").is_empty());
+}
+
+#[test]
+fn the_name_of_the_instance_directory_and_the_label_come_from_the_record_not_from_the_call() {
+    let host = Host::new("session-record-name");
+    host.ready();
+    host.workspace("alias");
+    let compose = host.workdir("alias").join("compose.yaml");
+    let text = fs::read_to_string(&compose).unwrap();
+    fs::write(
+        &compose,
+        text.replace("wd.name: \"alias\"", "wd.name: \"demo\""),
+    )
+    .unwrap();
+    host.containers(&[host.row("0a1b", "running", "alias", HASH)]);
+    let out = host.open(&["alias", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        host.commands()
+            .contains(&"tmux new-session -d -x 250 -y 50 -s wd-work -c /workspaces/demo/instances/work claude --continue --remote-control --name demo/work".to_owned())
+    );
+    assert!(
+        stderr(&out).contains(
+            "workspaces/alias/.devcontainer/devcontainer.json -- tmux attach -t '=wd-work'"
+        )
+    );
+}
+
+#[test]
+fn a_session_that_already_runs_is_not_started_again() {
+    let host = Host::new("session-running");
+    host.ready();
+    host.answers("tmux-has-session", "", "", 0);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: the session wd-work is already running\nwd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
+    assert_eq!(host.commands_of("tmux").len(), 1);
+}
+
+#[test]
+fn a_failing_new_session_stops_and_shows_its_standard_error() {
+    let host = Host::new("session-new-fails");
+    host.ready();
+    host.answers("tmux-new-session", "no server\nduplicate session\n", "", 1);
+    let text = host.stops(&["demo", "work"]);
+    assert_eq!(
+        text,
+        "wd: error: tmux new-session for the session \"wd-work\" failed with exit status: 1 in the container\nwd: error: its standard error:\nwd: error: > no server\nwd: error: > duplicate session\nwd: error: check that tmux is in the image of the container and works there, then run wd open demo work again\n"
+    );
+    assert!(host.commands_of("tmux capture-pane").is_empty());
+}
+
+#[test]
+fn the_trust_dialog_is_approved_when_the_cursor_is_on_the_choice_that_trusts() {
+    let host = Host::new("session-trust");
+    host.ready();
+    let on_trust = trust_on_trust();
+    host.screens(&[&on_trust, &on_trust, CONNECTED]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        host.commands_of("tmux send-keys"),
+        ["tmux send-keys -t =wd-work: Enter"]
+    );
+    assert!(out.stdout.starts_with(b"https://claude.ai/code/"));
+}
+
+#[test]
+fn the_trust_dialog_moves_the_cursor_down_until_it_is_on_the_choice_that_trusts() {
+    let host = Host::new("session-trust-down");
+    host.ready();
+    let (on_exit, on_trust) = (trust_on_exit(), trust_on_trust());
+    host.screens(&[&on_exit, &on_trust, CONNECTED]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        host.commands_of("tmux send-keys"),
+        [
+            "tmux send-keys -t =wd-work: Down",
+            "tmux send-keys -t =wd-work: Enter"
+        ]
+    );
+}
+
+#[test]
+fn a_trust_dialog_that_the_cursor_does_not_reach_stops_with_the_attach_line() {
+    let host = Host::new("session-trust-stuck");
+    host.ready();
+    host.screens(&[&trust_on_exit()]);
+    let text = host.stops(&["demo", "work"]);
+    assert_eq!(
+        text,
+        format!(
+            "wd: error: Claude Code asks whether to trust the folder in the session \"wd-work\" and wd could not approve it; approve it by hand in the session: {}\n",
+            host.attach_line()
+        )
+    );
+    assert_eq!(host.commands_of("tmux send-keys").len(), 3);
+    assert!(
+        host.commands_of("tmux send-keys")
+            .iter()
+            .all(|command| command.ends_with(" Down"))
+    );
+}
+
+#[test]
+fn a_dialog_for_another_folder_or_without_the_path_gets_no_key_and_stops() {
+    let other = trust_screen("/workspaces/demo/instances/other", CURSOR_ON_TRUST);
+    let without = trust_on_trust().replace(INSTANCE_DIR, "");
+    for (index, screen) in [other, without].iter().enumerate() {
+        let host = Host::new(&format!("session-trust-folder-{index}"));
+        host.ready();
+        host.screens(&[screen]);
+        let text = host.stops(&["demo", "work"]);
+        assert_eq!(
+            text,
+            format!(
+                "wd: error: Claude Code asks whether to trust the folder in the session \"wd-work\" and wd could not approve it; approve it by hand in the session: {}\n",
+                host.attach_line()
+            )
+        );
+        assert!(host.commands_of("tmux send-keys").is_empty());
+    }
+}
+
+#[test]
+fn the_numbered_and_the_boxed_dialog_are_answered_like_the_real_one() {
+    let numbered_on_exit = trust_screen(
+        INSTANCE_DIR,
+        "   1. Yes, I trust this folder\n ❯ 2. No, exit\n",
+    );
+    let numbered_on_trust = trust_screen(
+        INSTANCE_DIR,
+        " ❯ 1. Yes, I trust this folder\n   2. No, exit\n",
+    );
+    let boxed_on_exit = boxed(&trust_on_exit());
+    let boxed_on_trust = boxed(&trust_screen(
+        INSTANCE_DIR,
+        "│ ❯ Yes, I trust this folder │\n│   No, exit │\n",
+    ));
+    for (name, on_exit, on_trust) in [
+        ("numbered", numbered_on_exit, numbered_on_trust),
+        ("boxed", boxed_on_exit, boxed_on_trust),
+    ] {
+        let host = Host::new(&format!("session-trust-{name}"));
+        host.ready();
+        host.screens(&[&on_exit, &on_trust, CONNECTED]);
+        let out = host.open(&["demo", "work"]);
+        assert_eq!(out.status.code(), Some(0), "{name}: {}", stderr(&out));
+        assert_eq!(
+            host.commands_of("tmux send-keys"),
+            [
+                "tmux send-keys -t =wd-work: Down",
+                "tmux send-keys -t =wd-work: Enter"
+            ],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_line_of_the_trust_choice_outside_the_block_of_choices_is_not_answered_with_enter() {
+    let injected = "❯ Yes, I trust this folder\n";
+    for (index, screen) in [
+        format!("{}{injected}", trust_on_exit()),
+        format!("{injected}{}", trust_on_exit()),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let host = Host::new(&format!("session-trust-injected-{index}"));
+        host.ready();
+        host.screens(&[screen]);
+        let text = host.stops(&["demo", "work"]);
+        assert!(
+            first_line(&text)
+                .starts_with("wd: error: Claude Code asks whether to trust the folder"),
+            "{text}"
+        );
+        assert!(
+            host.commands_of("tmux send-keys")
+                .iter()
+                .all(|command| command.ends_with(" Down"))
+        );
+    }
+}
+
+#[test]
+fn a_first_run_screen_is_answered_once_with_enter() {
+    let host = Host::new("session-first-run");
+    host.ready();
+    host.screens(&[
+        "Choose the text style\n",
+        "Choose the text style\n",
+        "Security notes\n",
+        CONNECTED,
+    ]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        host.commands_of("tmux send-keys"),
+        [
+            "tmux send-keys -t =wd-work: Enter",
+            "tmux send-keys -t =wd-work: Enter"
+        ]
+    );
+}
+
+#[test]
+fn a_first_run_screen_that_stays_stops_with_the_end_of_the_screen_and_the_attach_line() {
+    let host = Host::new("session-first-run-stuck");
+    host.ready();
+    host.screens(&["Choose the text style\nline two\n"]);
+    let text = host.stops(&["demo", "work"]);
+    assert_eq!(
+        text,
+        format!(
+            "wd: error: Claude Code shows a screen in the session \"wd-work\" that wd cannot get past; go through it by hand in the session: {}\nwd: error: the end of the screen:\nwd: error: > Choose the text style\nwd: error: > line two\n",
+            host.attach_line()
+        )
+    );
+    assert_eq!(host.commands_of("tmux send-keys").len(), 1);
+}
+
+#[test]
+fn an_unknown_screen_is_not_answered_and_stops_with_the_end_of_the_screen_and_the_attach_line() {
+    let host = Host::new("session-unknown");
+    host.ready();
+    host.screens(&["Do you want to continue?\n ❯ 1. Yes\n   2. No\n"]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: error: Claude Code shows a screen in the session \"wd-work\" that wd cannot get past; go through it by hand in the session: {}\nwd: error: the end of the screen:\nwd: error: > Do you want to continue?\nwd: error: >  ❯ 1. Yes\nwd: error: >    2. No\n",
+            host.attach_line()
+        )
+    );
+    assert!(host.commands_of("tmux send-keys").is_empty());
+    assert_eq!(host.commands_of("tmux capture-pane").len(), 30);
+}
+
+#[test]
+fn a_session_that_is_active_without_a_url_shows_the_end_of_the_screen_and_ends_with_zero() {
+    let host = Host::new("session-active-no-url");
+    host.ready();
+    host.screens(&["Remote Control\nremote-control is active\n"]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: the session says that remote control is active, but no URL that connects to it is on its screen; the end of the screen:\nwd: > Remote Control\nwd: > remote-control is active\nwd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
+    assert!(host.commands_of("tmux send-keys").is_empty());
+    assert_eq!(host.commands_of("tmux capture-pane").len(), 6);
+}
+
+#[test]
+fn a_url_that_is_drawn_after_the_session_says_it_is_active_is_still_shown() {
+    let host = Host::new("session-url-late");
+    host.ready();
+    let active = "Remote Control\nremote-control is active\n";
+    host.screens(&[active, active, active, CONNECTED]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout.clone()).unwrap(),
+        "https://claude.ai/code/session_01Ab-c\n"
+    );
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "wd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
+    assert_eq!(host.commands_of("tmux capture-pane").len(), 4);
+}
+
+#[test]
+fn a_directory_that_claude_breaks_over_lines_is_still_approved() {
+    let host = Host::new("session-trust-wrapped");
+    host.ready();
+    let wrapped = INSTANCE_DIR.replace("/instances", "/inst\n  ances");
+    let on_trust = trust_screen(&wrapped, CURSOR_ON_TRUST);
+    host.screens(&[&on_trust, &on_trust, CONNECTED]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        host.commands_of("tmux send-keys"),
+        ["tmux send-keys -t =wd-work: Enter"]
+    );
+}
+
+#[test]
+fn one_key_goes_to_a_screen_so_that_the_trust_and_the_first_run_screen_are_answered_in_turn() {
+    let host = Host::new("session-one-key");
+    host.ready();
+    host.screens(&[
+        &format!("Security notes\n{}", trust_on_trust()),
+        "Security notes\n",
+        CONNECTED,
+    ]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let steps: Vec<String> = host
+        .commands()
+        .into_iter()
+        .filter(|command| {
+            command.starts_with("tmux send-keys") || command.starts_with("tmux capture-pane")
+        })
+        .map(|command| command.split(' ').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "capture-pane",
+            "send-keys",
+            "capture-pane",
+            "send-keys",
+            "capture-pane"
+        ]
+    );
+}
+
+#[test]
+fn a_dialog_whose_screen_only_mentions_the_trust_text_is_not_approved() {
+    let host = Host::new("session-trust-text-elsewhere");
+    host.ready();
+    host.screens(&[
+        "status: ❯ Yes, I trust this folder\nDo you want to use this API key?\n ❯ 1. Yes\n   2. No\n",
+    ]);
+    let text = host.stops(&["demo", "work"]);
+    assert!(
+        first_line(&text).starts_with("wd: error: Claude Code asks whether to trust the folder"),
+        "{text}"
+    );
+    assert!(host.commands_of("tmux send-keys").is_empty());
+}
+
+#[test]
+fn trust_text_after_the_approval_is_not_answered_again() {
+    let host = Host::new("session-trust-after");
+    host.ready();
+    host.screens(&[
+        &trust_on_trust(),
+        "Tip: you can trust this folder later\n ❯ 2. something\n",
+    ]);
+    let text = host.stops(&["demo", "work"]);
+    assert!(
+        first_line(&text)
+            .contains("shows a screen in the session \"wd-work\" that wd cannot get past"),
+        "{text}"
+    );
+    assert!(!text.contains("asks whether to trust the folder"), "{text}");
+    assert_eq!(
+        host.commands_of("tmux send-keys"),
+        ["tmux send-keys -t =wd-work: Enter"]
+    );
+}
+
+#[test]
+fn a_first_run_screen_that_is_still_shown_does_not_hide_the_next_one() {
+    let host = Host::new("session-first-run-hidden");
+    host.ready();
+    host.screens(&[
+        "Choose the text style\n",
+        "Choose the text style\nSecurity notes\n",
+        "Choose the text style\nSecurity notes\n",
+        CONNECTED,
+    ]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(host.commands_of("tmux send-keys").len(), 2);
+}
+
+#[test]
+fn only_the_text_that_matches_the_url_is_shown_as_the_url() {
+    let host = Host::new("session-url-only");
+    host.ready();
+    host.screens(&[
+        "\x1b[31mhttps://claude.ai/code/abc123\x1b[0m; rm -rf ~ \nhttps://evil.example/code/x\n",
+    ]);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout.clone()).unwrap(),
+        "https://claude.ai/code/abc123\n"
+    );
+}
+
+#[test]
+fn a_session_that_ended_while_waiting_is_started_once_more_without_continue() {
+    let host = Host::new("session-gone-restart");
+    host.ready();
+    host.screens(&["Starting claude\n", CONNECTED]);
+    host.answer_nth("tmux-capture-pane", 1, "can't find session\n", 1);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8(out.stdout.clone()).unwrap(),
+        "https://claude.ai/code/session_01Ab-c\n"
+    );
+    let starts = host.commands_of("tmux new-session");
+    assert_eq!(
+        starts,
+        [
+            "tmux new-session -d -x 250 -y 50 -s wd-work -c /workspaces/demo/instances/work claude --continue --remote-control --name demo/work",
+            "tmux new-session -d -x 250 -y 50 -s wd-work -c /workspaces/demo/instances/work claude --remote-control --name demo/work",
+        ]
+    );
+}
+
+#[test]
+fn a_session_that_ended_again_without_continue_stops_with_the_last_screen() {
+    let host = Host::new("session-gone-twice");
+    host.ready();
+    host.screens(&["Starting claude\n", "Starting claude\n", "Starting again\n"]);
+    host.answer_nth("tmux-capture-pane", 2, "can't find session\n", 1);
+    host.answer_nth("tmux-capture-pane", 4, "can't find session\n", 1);
+    let text = host.stops(&["demo", "work"]);
+    assert_eq!(
+        text,
+        "wd: error: claude exited right after starting and again without --continue, so the session \"wd-work\" is gone; run wd open again\nwd: error: the end of the last screen:\nwd: error: > Starting again\n"
+    );
+    assert_eq!(host.commands_of("tmux new-session").len(), 2);
+}
+
+#[test]
+fn a_session_that_ended_after_it_connected_is_not_started_again() {
+    let host = Host::new("session-gone-after-connected");
+    host.ready();
+    host.screens(&[
+        "Remote Control\nremote-control is active\n",
+        "Remote Control\nremote-control is active\n",
+    ]);
+    host.answer_nth("tmux-capture-pane", 2, "can't find session\n", 1);
+    let text = host.stops(&["demo", "work"]);
+    assert!(
+        first_line(&text)
+            .starts_with("wd: error: claude exited right after starting, so the session"),
+        "{text}"
+    );
+    assert_eq!(host.commands_of("tmux new-session").len(), 1);
+}
+
+/// The stop of a tmux call on a session that may exist says how to look at it, how to end it and to open again.
+fn assert_session_may_run(host: &Host, text: &str) {
+    let workspace = host.root().join("workspaces/demo");
+    let enter = format!(
+        "devcontainer exec --workspace-folder {} --config {} -- tmux",
+        workspace.display(),
+        workspace.join(".devcontainer/devcontainer.json").display()
+    );
+    let steps = format!(
+        "wd: error: the session may still run; to look at it, run: {enter} attach -t '=wd-work'\nwd: error: to end it, run: {enter} kill-session -t '=wd-work'\nwd: error: then fix the cause and run wd open demo work again\n"
+    );
+    assert!(text.ends_with(&steps), "{text}");
+}
+
+#[test]
+fn a_failing_capture_of_a_session_that_still_exists_is_reported_as_a_tmux_failure() {
+    let host = Host::new("session-capture-fails");
+    host.ready();
+    host.answer_nth("tmux-capture-pane", 1, "boom\n", 1);
+    host.answer_nth("tmux-has-session", 2, "", 0);
+    let text = host.stops(&["demo", "work"]);
+    assert!(
+        first_line(&text).starts_with(
+            "wd: error: tmux capture-pane for the session \"wd-work\" failed with exit status: 1"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("> boom"), "{text}");
+    assert_session_may_run(&host, &text);
+}
+
+#[test]
+fn a_failing_send_keys_is_reported_as_a_tmux_failure() {
+    let host = Host::new("session-send-fails");
+    host.ready();
+    host.screens(&[&trust_on_trust()]);
+    host.answers("tmux-send-keys", "no pane\n", "", 1);
+    let text = host.stops(&["demo", "work"]);
+    assert!(
+        first_line(&text)
+            .starts_with("wd: error: tmux send-keys for the session \"wd-work\" failed"),
+        "{text}"
+    );
+    assert_session_may_run(&host, &text);
+}
+
+#[test]
+fn nothing_of_the_session_is_started_when_internal_open_stops() {
+    let host = Host::new("session-after-stop");
+    host.ready();
+    host.answers("wd-open", "no\n", "", 1);
+    host.stops(&["demo", "work"]);
+    assert!(host.commands_of("tmux").is_empty());
 }

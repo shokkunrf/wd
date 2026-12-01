@@ -26,6 +26,15 @@ pub struct Recreate {
     pub config: String,
 }
 
+/// What a stop of a tmux command in the container says to do next.
+#[derive(Debug)]
+pub struct TmuxNext {
+    pub workspace: String,
+    pub instance: String,
+    /// The command lines that attach to the session and that end it, when the session may still run.
+    pub running: Option<(String, String)>,
+}
+
 /// A worktree that `wd internal open` made and could not remove again.
 #[derive(Debug)]
 pub struct LeftWorktree {
@@ -557,6 +566,36 @@ pub enum Error {
         /// Whether more lines came before those.
         stderr_cut: bool,
         stdout: Vec<Untrusted>,
+    },
+    /// A tmux command in the container ended without success.
+    TmuxFailed {
+        what: &'static str,
+        session: String,
+        status: String,
+        stderr: Vec<Untrusted>,
+        stderr_cut: bool,
+        next: Box<TmuxNext>,
+    },
+    /// The session ended while the host waited for Claude Code to start.
+    ClaudeExited {
+        session: String,
+        /// The end of the last screen that was seen.
+        tail: Vec<Untrusted>,
+        cut: bool,
+        /// Whether Claude Code also ended when it was started again without `--continue`.
+        without_continue: bool,
+    },
+    /// Claude Code asks whether to trust the folder, and the host could not answer.
+    TrustNotApproved {
+        session: String,
+        attach: String,
+    },
+    /// A screen that the host does not answer or cannot get past, so that the session is not connected when the polls run out.
+    FirstRunStuck {
+        session: String,
+        tail: Vec<Untrusted>,
+        cut: bool,
+        attach: String,
     },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
@@ -1884,6 +1923,87 @@ impl fmt::Display for Error {
                 )?;
                 write_output(f, stderr, *stderr_cut, stdout)
             }
+            Error::TmuxFailed {
+                what,
+                session,
+                status,
+                stderr,
+                stderr_cut,
+                next,
+            } => {
+                write!(
+                    f,
+                    "tmux {what} for the session {} failed with {status} in the container",
+                    quote(session)
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits standard error:\n{}", block(stderr))?;
+                    if *stderr_cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                let again = format!(
+                    "wd open {} {} again",
+                    escape(&next.workspace),
+                    escape(&next.instance)
+                );
+                match &next.running {
+                    Some((attach, kill)) => write!(
+                        f,
+                        "\nthe session may still run; to look at it, run: {attach}\nto end it, run: {kill}\nthen fix the cause and run {again}"
+                    ),
+                    None => write!(
+                        f,
+                        "\ncheck that tmux is in the image of the container and works there, then run {again}"
+                    ),
+                }
+            }
+            Error::ClaudeExited {
+                session,
+                tail,
+                cut,
+                without_continue,
+            } => {
+                let again = if *without_continue {
+                    " and again without --continue"
+                } else {
+                    ""
+                };
+                write!(
+                    f,
+                    "claude exited right after starting{again}, so the session {} is gone; run wd open again",
+                    quote(session)
+                )?;
+                if !tail.is_empty() {
+                    write!(f, "\nthe end of the last screen:\n{}", block(tail))?;
+                    if *cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                Ok(())
+            }
+            Error::TrustNotApproved { session, attach } => write!(
+                f,
+                "Claude Code asks whether to trust the folder in the session {} and wd could not approve it; approve it by hand in the session: {attach}",
+                quote(session)
+            ),
+            Error::FirstRunStuck {
+                session,
+                tail,
+                cut,
+                attach,
+            } => {
+                write!(
+                    f,
+                    "Claude Code shows a screen in the session {} that wd cannot get past; go through it by hand in the session: {attach}",
+                    quote(session)
+                )?;
+                write!(f, "\nthe end of the screen:\n{}", block(tail))?;
+                if *cut {
+                    write!(f, "\n{TAIL_CUT}")?;
+                }
+                Ok(())
+            }
             Error::ControlCopyMissing { name, control } => write!(
                 f,
                 "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",
@@ -2103,6 +2223,22 @@ mod tests {
                 "{text}"
             );
             assert_eq!(text.lines().count(), 2, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_stop_for_a_claude_that_exited_says_when_it_also_exited_without_continue() {
+        for (without_continue, said) in [(false, ""), (true, " and again without --continue")] {
+            let text = assert_lines_shown(&Error::ClaudeExited {
+                session: format!("wd-{}", "n".repeat(30)),
+                tail: Vec::new(),
+                cut: false,
+                without_continue,
+            });
+            assert!(
+                text.starts_with(&format!("claude exited right after starting{said}, so ")),
+                "{text}"
+            );
         }
     }
 
