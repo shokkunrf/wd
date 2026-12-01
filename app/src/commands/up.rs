@@ -21,8 +21,7 @@ use crate::name::Name;
 use crate::repo_url::RepoUrl;
 use crate::root::{self, Root};
 use crate::token;
-use crate::workspace::{self, Failure, Workspace};
-use crate::yaml;
+use crate::workspace::{self, Workspace};
 
 pub const RUNS: Runs = Runs::Host;
 
@@ -237,18 +236,7 @@ fn unused_name(name: &Name, all: &[scan::Found]) -> Result<(), Error> {
 
 /// Checks workspace.yaml of the control as validate does.
 fn read_workspace(url: &RepoUrl, bytes: &[u8]) -> Result<Workspace, Error> {
-    let failure = match yaml::parse(bytes) {
-        Ok(root) => match workspace::check(&root) {
-            Ok(workspace) => return Ok(workspace),
-            Err(failure) => failure,
-        },
-        Err(error) => Failure::Yaml(error),
-    };
-    let problems = match failure {
-        Failure::Yaml(error) => vec![error],
-        Failure::Problems(problems) => problems,
-    };
-    Err(Error::ControlWorkspace {
+    workspace::read(bytes).map_err(|problems| Error::ControlWorkspace {
         url: url.as_str().to_owned(),
         problems,
     })

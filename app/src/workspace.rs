@@ -127,6 +127,18 @@ impl Workspace {
     }
 }
 
+/// Parses and checks the bytes of a workspace.yaml, with the problems in the order that they are reported.
+pub fn read(bytes: &[u8]) -> Result<Workspace, Vec<Error>> {
+    match crate::yaml::parse(bytes) {
+        Ok(root) => match check(&root) {
+            Ok(workspace) => Ok(workspace),
+            Err(Failure::Yaml(error)) => Err(vec![error]),
+            Err(Failure::Problems(problems)) => Err(problems),
+        },
+        Err(error) => Err(vec![error]),
+    }
+}
+
 /// Checks a parsed workspace.yaml.
 pub fn check(root: &Node) -> Result<Workspace, Failure> {
     let top = root.as_map("the document")?;
