@@ -169,7 +169,29 @@ impl Bare {
             OsStr::new("origin"),
             OsStr::new("-a"),
         ])?;
+        let head = self.git(&[
+            OsStr::new("rev-parse"),
+            OsStr::new("--verify"),
+            OsStr::new("--quiet"),
+            OsStr::new("refs/remotes/origin/HEAD^{commit}"),
+        ])?;
+        if !head.status.success() {
+            output::notice(&format!(
+                "origin of the repo {} has no default branch, so origin/HEAD is not set and the pre-push hook refuses every push in it; push a branch to origin and run wd up again",
+                quote(self.repo.as_str())
+            ));
+        }
         Ok(())
+    }
+
+    /// Points the hooks of the repo and of every worktree of it to `dir`, which holds the one hook that the container has.
+    pub fn set_hooks_path(&self, dir: &str) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("config"),
+            OsStr::new("core.hooksPath"),
+            OsStr::new(dir),
+        ])?;
+        self.succeeded("config", &out)
     }
 
     pub fn has_commit(&self, sha: &CommitId) -> Result<bool, Error> {

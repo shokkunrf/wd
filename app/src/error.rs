@@ -122,6 +122,12 @@ pub enum Error {
         expected: String,
         found: String,
     },
+    /// The bare of a repo that is not the control gives another identifier than workspace.yaml.
+    RepoOriginDiffers {
+        repo: String,
+        expected: String,
+        found: String,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         sha: String,
@@ -705,6 +711,18 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the bare of the control repo {} has another origin than the URL that the host gave\nthe bare has the origin:\n{}\nthe URL that the host gave has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
+                quote(repo),
+                fit("  ", found),
+                fit("  ", &quote(expected)),
+                escape(repo)
+            ),
+            Error::RepoOriginDiffers {
+                repo,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the bare of the repo {} has another origin than workspace.yaml gives the repo\nthe bare has the origin:\n{}\nthe url of the repo in workspace.yaml has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
                 quote(repo),
                 fit("  ", found),
                 fit("  ", &quote(expected)),
@@ -1573,6 +1591,16 @@ mod tests {
         for err in &errors {
             assert_shows_whole(err);
         }
+    }
+
+    #[test]
+    fn the_error_of_a_bare_with_another_origin_than_workspace_yaml_fits_in_lines_that_the_host_shows_whole()
+     {
+        assert_shows_whole(&Error::RepoOriginDiffers {
+            repo: long_name(),
+            expected: long_identifier(),
+            found: quote(&long_identifier()),
+        });
     }
 
     #[test]

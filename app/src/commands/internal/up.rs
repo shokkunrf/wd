@@ -21,6 +21,8 @@ pub const RUNS: Runs = Runs::Container;
 
 /// The directory of the `gh` shim, which the real gh is looked for without.
 const SHIMS: &str = "/usr/local/wd";
+/// Where the container has the pre-push hook, which every bare uses as its hooks directory.
+const HOOKS: &str = "/usr/local/wd/hooks";
 const TOOLS: [&str; 3] = ["git", "gh", "tmux"];
 /// The oldest git that has `git worktree list --porcelain -z`, as (major, minor).
 const MIN_GIT: (u32, u32) = (2, 36);
@@ -50,7 +52,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     check_socket()?;
     let root = location::container_root(&workspace);
     let control = control_bare(&root, &args)?;
-    read_workspace(&control, &args)?;
+    let declared = read_workspace(&control, &args)?;
+    set_up_bares(&root, &declared, &control)?;
     Ok(())
 }
 
@@ -71,6 +74,27 @@ fn control_bare(root: &Path, args: &Args) -> Result<Bare, Error> {
         });
     }
     Ok(bare)
+}
+
+/// Step 9: each repo of workspace.yaml has its bare with the origin that workspace.yaml gives, fetched, and with the hooks. The bare of the control has been made and fetched by steps 4 and 5, so only its hooks remain.
+fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(), Error> {
+    for repo in declared.repos() {
+        if repo.name() == declared.control() {
+            control.set_hooks_path(HOOKS)?;
+            continue;
+        }
+        let bare = Bare::new(root, repo.name());
+        if let Origin::Differs(found) = bare.ensure(repo.url())? {
+            return Err(Error::RepoOriginDiffers {
+                repo: repo.name().as_str().to_owned(),
+                expected: repo.url().identifier().to_owned(),
+                found,
+            });
+        }
+        bare.fetch(repo.url())?;
+        bare.set_hooks_path(HOOKS)?;
+    }
+    Ok(())
 }
 
 /// Step 7: workspace.yaml of the commit passes validate and is the workspace that the arguments name.
