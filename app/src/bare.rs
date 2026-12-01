@@ -374,13 +374,17 @@ impl Bare {
                 OsStr::new(base),
             ])?,
             Some(tip) => {
+                let full = format!("refs/heads/{branch}");
                 let moved = self.git(&[
                     OsStr::new("update-ref"),
-                    OsStr::new(&format!("refs/heads/{branch}")),
+                    OsStr::new(&full),
                     OsStr::new(base),
                     OsStr::new(tip.as_str()),
                 ])?;
                 if !moved.status.success() {
+                    if self.resolve(&full)?.as_ref() == Some(tip) {
+                        return Err(self.failed("update-ref", &moved));
+                    }
                     return Err(Error::BranchMoved {
                         repo: self.repo.as_str().to_owned(),
                         branch: branch.to_owned(),
