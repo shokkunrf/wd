@@ -37,8 +37,23 @@ impl Lock {
         self.sha.iter().any(|(name, _)| name == repo)
     }
 
+    pub fn sha(&self, repo: &Name) -> Option<&CommitId> {
+        self.sha
+            .iter()
+            .find(|(name, _)| name == repo)
+            .map(|(_, sha)| sha)
+    }
+
     pub fn add_sha(&mut self, repo: Name, sha: CommitId) {
         self.sha.push((repo, sha));
+    }
+
+    /// Takes `repo` out of `sha` and `refs`, and tells whether it was in either.
+    pub fn remove(&mut self, repo: &Name) -> bool {
+        let before = self.sha.len() + self.refs.len();
+        self.sha.retain(|(name, _)| name != repo);
+        self.refs.retain(|(name, _)| name != repo);
+        self.sha.len() + self.refs.len() != before
     }
 
     /// The text of the file, in the format that `set` writes. `sha` always has an entry, since every instance has a worktree of each repo.
@@ -292,7 +307,8 @@ mod tests {
         );
         let lock = lock(&text).unwrap();
         assert_eq!(lock.render(), text);
-        assert!(lock.has_sha(&Name::parse("wd").unwrap()));
+        let wd = Name::parse("wd").unwrap();
+        assert_eq!(lock.sha(&wd).map(CommitId::as_str), Some(SHA));
     }
 
     #[test]
@@ -303,18 +319,21 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_repo_appends_it_to_sha_and_keeps_refs() {
+    fn adding_and_removing_repos_changes_sha_and_refs() {
         let mut lock = lock(&format!(
-            "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nrefs:\n  wd: pr:1\nsha:\n  wd: {SHA}\n"
+            "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nrefs:\n  wd: pr:1\nsha:\n  wd: {SHA}\n  app: {SHA}\n"
         ))
         .unwrap();
+        let wd = Name::parse("wd").unwrap();
         let tool = Name::parse("tool").unwrap();
-        assert!(!lock.has_sha(&tool));
+        assert!(lock.remove(&wd));
+        assert!(!lock.remove(&wd));
+        assert!(!lock.has_sha(&wd) && lock.has_sha(&Name::parse("app").unwrap()));
         lock.add_sha(tool, CommitId::parse(SHA).unwrap());
         assert_eq!(
             lock.render(),
             format!(
-                "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nrefs:\n  wd: pr:1\nsha:\n  wd: {SHA}\n  tool: {SHA}\n"
+                "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nsha:\n  app: {SHA}\n  tool: {SHA}\n"
             )
         );
     }

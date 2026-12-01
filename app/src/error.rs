@@ -146,6 +146,17 @@ pub enum Error {
         repo: String,
         branch: String,
     },
+    /// The repos that workspace.yaml no longer has hold work that is not saved.
+    UnsavedWork {
+        /// A repo and an instance whose worktree has a change.
+        dirty: Vec<(String, String)>,
+        /// The repos whose bare has a commit that is nowhere else.
+        unpushed: Vec<String>,
+        /// A repo and a worktree of its bare that wd does not remove, which holds the bare.
+        worktrees: Vec<(String, PathBuf)>,
+        /// This run has taken worktrees of these repos out of the instances before it stopped.
+        worktrees_removed: bool,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         sha: String,
@@ -767,6 +778,53 @@ impl fmt::Display for Error {
                 quote(repo),
                 quote(&clip(branch, CLIP))
             ),
+            Error::UnsavedWork {
+                dirty,
+                unpushed,
+                worktrees,
+                worktrees_removed,
+            } => {
+                let outcome = if *worktrees_removed {
+                    "the bares of them are not removed, although the worktrees of the instances that had no change are removed already"
+                } else {
+                    "they are not removed"
+                };
+                write!(
+                    f,
+                    "there is work that is not saved, or a worktree that wd does not remove, in repos that workspace.yaml does not have any more\n{outcome}\nsave the work or push it, remove the worktrees, and run wd up again"
+                )?;
+                let lines = dirty
+                    .iter()
+                    .map(|(repo, instance)| {
+                        format!(
+                            "the worktree of the repo {} in the instance {} has changes",
+                            quote(repo),
+                            quote(instance)
+                        )
+                    })
+                    .chain(unpushed.iter().map(|repo| {
+                        format!(
+                            "the repo {} has commits that origin does not have",
+                            quote(repo)
+                        )
+                    }))
+                    .chain(worktrees.iter().map(|(repo, path)| {
+                        format!(
+                            "the repo {} has the worktree {}",
+                            quote(repo),
+                            quote_path(path)
+                        )
+                    }));
+                let room = DETAIL_LINES - 2;
+                for line in lines.clone().take(room) {
+                    write!(f, "\n{line}")?;
+                }
+                let hidden = lines.count().saturating_sub(room);
+                if hidden > 0 {
+                    write!(f, "\n{}", more_lines(hidden))?;
+                }
+                Ok(())
+            }
             Error::CommitMissing { sha } => write!(
                 f,
                 "origin and the control copy on the host differ\nthe commit {} is not in the bare of the control after the fetch\nrun wd up on the host again",
@@ -1671,6 +1729,34 @@ mod tests {
         ];
         for err in &errors {
             assert_shows_whole(err);
+        }
+    }
+
+    #[test]
+    fn the_error_of_work_that_is_not_saved_fits_in_lines_that_the_host_shows_whole() {
+        for worktrees_removed in [false, true] {
+            let err = Error::UnsavedWork {
+                dirty: (0..9)
+                    .map(|n| (long_name(), format!("{n}{}", long_name())))
+                    .collect(),
+                unpushed: vec![long_name(), long_name()],
+                worktrees: (0..9).map(|_| (long_name(), long_path())).collect(),
+                worktrees_removed,
+            };
+            assert_shows_whole(&err);
+            let text = err.to_string();
+            assert!(
+                text.lines()
+                    .nth(2)
+                    .is_some_and(|line| line.contains("run wd up again")),
+                "{text}"
+            );
+            assert!(
+                text.lines()
+                    .last()
+                    .is_some_and(|line| line.starts_with("and ")),
+                "{text}"
+            );
         }
     }
 
