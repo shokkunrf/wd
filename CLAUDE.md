@@ -52,11 +52,12 @@ wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして�
 ## コマンド
 
 ```sh
-prettier --write "**/*.md"                                                      # Markdownの整形
-gh extension install github/gh-actions-lock --pin v0.4.0                        # gh-actions-lockのインストール
-gh actions-lock                                                                 # `actions.lock`の作り直し
-shellcheck install.sh service/install service/wd-token-issuer                   # shellのlint。CIと同じ
-shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer  # shellの整形の検査。CIと同じ
+prettier --write "**/*.md"                                                                                        # Markdownの整形。本家の原文は`.prettierignore`で外す
+gh extension install github/gh-actions-lock --pin v0.4.0                                                          # gh-actions-lockのインストール
+gh actions-lock                                                                                                   # `actions.lock`の作り直し
+shellcheck install.sh service/install service/wd-token-issuer scripts/update-vendored-skills.sh                   # shellのlint。CIと同じ
+shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer scripts/update-vendored-skills.sh  # shellの整形の検査。CIと同じ
+scripts/update-vendored-skills.sh                                                                                 # 同梱した本家のスキル原文とライセンスを、上流のmainの先頭から取り直す
 ```
 
 CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じバージョン（0.10.0と3.8.0）にする。shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile`も、同じくDebian trixieのaptでインストールする。
@@ -66,6 +67,8 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 - `app/` — 実行ファイルのcrate
 - `service/` — shellの発行サービス。wd#24で置き換えるまで使う
 - `install.sh` — Releaseのtar.gzからwdをインストールするスクリプト。Releaseにアップロードするときにバージョンを埋め込む
+- `skills/` — featureが`/usr/local/wd/skills/`に置き、`internal open`がinstanceの`.claude/skills/`にコピーするスキル。`skills/grill/upstream-*`は本家mattpocock/skillsの原文とライセンスで、`scripts/update-vendored-skills.sh`が書く
+- `scripts/update-vendored-skills.sh` — `skills/grill/upstream-*`を本家のmainの先頭のcommitから取り直すスクリプト
 - `README.md`、`docs/` — shellのwdの説明。wd#30で書き直す
 - `.devcontainer/` — 開発コンテナ。Rustのtoolchainは`rust` featureで、musl-tools、shellcheck、shfmt、cargo-denyはDockerfileでインストールする
 - `.github/workflows/` — CIとリリースと、使うactionのcommitを固定する`actions.lock`
