@@ -520,6 +520,8 @@ pub enum Error {
     },
     /// docker listed containers in a form that wd cannot read.
     DockerOutput {
+        /// The docker command that printed the lines, such as `ps`.
+        command: &'static str,
         lines: Vec<Untrusted>,
     },
     /// Containers of the compose project of the workspace belong to a workspace in another place.
@@ -617,6 +619,13 @@ pub enum Error {
         tail: Vec<Untrusted>,
         cut: bool,
         attach: String,
+    },
+    /// `docker stop` or `docker rm` of a container did not succeed.
+    DockerRemove {
+        command: &'static str,
+        id: Untrusted,
+        reason: String,
+        stderr: Vec<Untrusted>,
     },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
@@ -1829,9 +1838,9 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
-            Error::DockerOutput { lines } => write!(
+            Error::DockerOutput { command, lines } => write!(
                 f,
-                "docker ps printed lines that wd cannot read; its output:\n{}",
+                "docker {command} printed lines that wd cannot read; its output:\n{}",
                 block(lines)
             ),
             Error::OtherPlace {
@@ -2037,6 +2046,22 @@ impl fmt::Display for Error {
                 write!(f, "\nthe end of the screen:\n{}", block(tail))?;
                 if *cut {
                     write!(f, "\n{TAIL_CUT}")?;
+                }
+                Ok(())
+            }
+            Error::DockerRemove {
+                command,
+                id,
+                reason,
+                stderr,
+            } => {
+                write!(
+                    f,
+                    "docker {command} of the container {} failed: {reason}; the containers before it are removed, so fix the cause and run wd down again",
+                    id.sanitized()
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits message:\n{}", block(stderr))?;
                 }
                 Ok(())
             }

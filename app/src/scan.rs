@@ -28,6 +28,10 @@ impl Found {
     pub fn record(&self) -> &Record {
         &self.record
     }
+
+    pub fn into_record(self) -> Record {
+        self.record
+    }
 }
 
 /// Reads the record of every directory of `workspaces/`, or names every entry that has none or is not named as a workspace.

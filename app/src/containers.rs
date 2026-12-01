@@ -20,6 +20,10 @@ impl Own {
     pub fn record(&self) -> &Record {
         &self.record
     }
+
+    pub fn into_parts(self) -> (Container, Record) {
+        (self.container, self.record)
+    }
 }
 
 /// The containers of the project `wd-<name>`, stopped ones included, split into the ones whose working directory is `.devcontainer/` of this root's workspace and the others, which belong to a workspace of the same name in another place.
@@ -30,21 +34,30 @@ pub fn split(root: &Root, name: &Name) -> Result<(Vec<Container>, Vec<Container>
         .partition(|container| container.working_dir.is(&expected)))
 }
 
-/// Checks the labels of each container as a record, as every read of a record does, and stops at the ones that fail.
-pub fn checked(name: &Name, containers: Vec<Container>) -> Result<Vec<Own>, Error> {
+/// Reads the labels of each container as a record, as every read of a record does. A container whose labels fail is returned with the first label that fails.
+pub fn read_records(containers: Vec<Container>) -> (Vec<Own>, Vec<(Container, &'static str)>) {
     let mut checked = Vec::new();
     let mut broken = Vec::new();
     for container in containers {
         match container.record() {
             Ok(record) => checked.push(Own { container, record }),
-            Err(invalid) => broken.push((container.id, invalid.label)),
+            Err(invalid) => broken.push((container, invalid.label)),
         }
     }
+    (checked, broken)
+}
+
+/// Like `read_records`, and stops at the containers that fail.
+pub fn checked(name: &Name, containers: Vec<Container>) -> Result<Vec<Own>, Error> {
+    let (checked, broken) = read_records(containers);
     if broken.is_empty() {
         return Ok(checked);
     }
     Err(Error::ContainerRecordBroken {
         name: name.as_str().to_owned(),
-        containers: broken,
+        containers: broken
+            .into_iter()
+            .map(|(container, label)| (container.id, label))
+            .collect(),
     })
 }
