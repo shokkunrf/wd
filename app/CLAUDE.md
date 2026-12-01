@@ -107,6 +107,7 @@ CIで検査しないものは、レビューで見る。
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと、5つの値の検査
 - `src/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける。`up`と、呼び名で指すコマンドが使う
+- `src/args.rs` — 引数の読み取りのうち、workspaceを指すコマンドが共有するもの。引数がURLか呼び名かの判定と、UTF-8の検査
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う
