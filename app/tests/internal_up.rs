@@ -2489,3 +2489,99 @@ fn a_directory_of_a_dropped_name_that_is_not_a_repo_stops_with_what_git_says() {
         &["git rev-list failed with", "repos/stray.git"],
     );
 }
+
+fn applied(container: &Container) -> PathBuf {
+    container.root().join(".wd/workspace.yaml")
+}
+
+#[test]
+fn the_workspace_yaml_of_the_commit_is_copied_byte_for_byte_into_wd_with_the_other_files_left() {
+    let container = Container::new("copy");
+    let text = format!(
+        "{}# a comment that is kept\n",
+        workspace_yaml(&[("control", "develop")])
+    );
+    let sha = container.origin("control", "develop", &[("workspace.yaml", &text)]);
+    fs::create_dir_all(container.root().join(".wd/claude")).unwrap();
+    fs::write(container.root().join(".wd/port.lock"), "").unwrap();
+    assert_passes(&container.up(&sha));
+    assert_eq!(fs::read_to_string(applied(&container)).unwrap(), text);
+    assert_eq!(
+        fs::metadata(applied(&container))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o644
+    );
+    assert!(container.root().join(".wd/port.lock").is_file());
+    assert!(container.root().join(".wd/claude").is_dir());
+    assert_eq!(
+        fs::read_dir(container.root().join(".wd")).unwrap().count(),
+        3
+    );
+}
+
+#[test]
+fn the_copy_is_replaced_by_the_next_run_with_the_commit_that_the_host_passed() {
+    let container = Container::new("copy_again");
+    let old = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&old));
+    assert!(
+        !fs::read_to_string(applied(&container))
+            .unwrap()
+            .contains("app")
+    );
+    container.origin("app", "main", &[("a", "a")]);
+    let next = container.control(&[("control", "develop"), ("app", "main")]);
+    // A later commit of the control is not what the host passed.
+    container.advance("control", "develop", "workspace.yaml", "name: demo\n");
+    assert_passes(&container.up(&next));
+    assert_eq!(
+        fs::read_to_string(applied(&container)).unwrap(),
+        workspace_yaml(&[("control", "develop"), ("app", "main")])
+    );
+}
+
+#[test]
+fn the_copy_is_left_as_it_was_when_an_earlier_step_stops() {
+    let container = Container::new("copy_stops");
+    let old = with_app(&container);
+    assert_passes(&container.up(&old));
+    container.instance("one", &[("control", "develop"), ("app", "main")]);
+    let before = fs::read_to_string(applied(&container)).unwrap();
+    let next = container.control(&[("control", "develop")]);
+    fs::write(container.worktree("one", "app").join("app.txt"), "changed").unwrap();
+    assert_stops(&container.up(&next), &["has changes"]);
+    assert_eq!(fs::read_to_string(applied(&container)).unwrap(), before);
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    assert_stops(&container.up(sha), &["is not in the bare of the control"]);
+    assert_eq!(fs::read_to_string(applied(&container)).unwrap(), before);
+}
+
+#[test]
+fn a_wd_directory_that_is_a_symlink_or_a_file_is_not_written_through() {
+    let container = Container::new("copy_symlink");
+    let sha = container.control(&[("control", "develop")]);
+    let elsewhere = container.path("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, container.root().join(".wd")).unwrap();
+    assert_stops(&container.up(&sha), &["symlink"]);
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    fs::remove_file(container.root().join(".wd")).unwrap();
+    fs::write(container.root().join(".wd"), "").unwrap();
+    assert_stops(&container.up(&sha), &["not a directory"]);
+}
+
+#[test]
+fn a_copy_that_is_a_symlink_is_replaced_and_not_written_through() {
+    let container = Container::new("copy_link");
+    let sha = container.control(&[("control", "develop")]);
+    let target = container.path("target.yaml");
+    fs::write(&target, "mine").unwrap();
+    fs::create_dir_all(container.root().join(".wd")).unwrap();
+    std::os::unix::fs::symlink(&target, applied(&container)).unwrap();
+    assert_passes(&container.up(&sha));
+    assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+    assert!(fs::symlink_metadata(applied(&container)).unwrap().is_file());
+}
