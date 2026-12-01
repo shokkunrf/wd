@@ -11,9 +11,8 @@ const TEMPLATES: &str = "templates";
 const TEMPLATE_CLAUDE_MD: &str = "templates/CLAUDE.md";
 const TEMPLATE_CLAUDE_DIR: &str = "templates/.claude";
 const SKILLS: &str = "skills";
-/// The placeholder of the purpose, which only CLAUDE.md may have, since the purpose can come from a title that anyone writes.
-const PURPOSE_PLACEHOLDER: &[u8] = b"{{purpose}}";
-const PURPOSE_KEY: &str = "purpose";
+/// The name of the purpose among the values of the templates. Its placeholder, `{{purpose}}`, only CLAUDE.md may have, since the purpose can come from a title that anyone writes.
+pub const PURPOSE_KEY: &str = "purpose";
 /// The most that a file of the kit may be.
 const MAX_FILE: u64 = 1 << 20;
 const EXECUTABLE_FILE_MODE: u32 = 0o755;
@@ -44,11 +43,12 @@ impl Kit {
             path: claude_md_path,
         })?;
         let claude_dir = read_tree(&kit.join(TEMPLATE_CLAUDE_DIR))?;
+        let placeholder = format!("{{{{{PURPOSE_KEY}}}}}").into_bytes();
         for entry in claude_dir.iter().flatten() {
             if let Some(content) = &entry.content
                 && content
-                    .windows(PURPOSE_PLACEHOLDER.len())
-                    .any(|window| window == PURPOSE_PLACEHOLDER)
+                    .windows(placeholder.len())
+                    .any(|window| window == placeholder.as_slice())
             {
                 return Err(Error::KitPurposePlaceholder {
                     path: kit.join(TEMPLATE_CLAUDE_DIR).join(&entry.path),
