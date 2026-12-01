@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::name::Name;
+use crate::output::shell_word;
 use crate::process::{self, Logged};
 use crate::root::Root;
 
@@ -33,6 +34,20 @@ impl Place {
     /// The directory that wd wrote the generated files to, in which the CLI runs.
     pub fn cwd(&self) -> &Path {
         self.config.parent().unwrap_or(&self.folder)
+    }
+
+    /// The command line that a person types to run `command` in the container.
+    pub fn command_line(&self, command: &[&str]) -> String {
+        let mut line = format!(
+            "devcontainer exec --workspace-folder {} --config {} --",
+            shell_word(&self.folder.to_string_lossy()),
+            shell_word(&self.config.to_string_lossy())
+        );
+        for word in command {
+            line.push(' ');
+            line.push_str(&shell_word(word));
+        }
+        line
     }
 }
 

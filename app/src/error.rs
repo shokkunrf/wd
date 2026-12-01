@@ -500,6 +500,64 @@ pub enum Error {
         /// Whether the workspace is new, so that `--name` can give it another name.
         new: bool,
     },
+    /// A command that takes the name of a workspace was given a URL.
+    UrlForName {
+        command: &'static str,
+        arg: String,
+    },
+    /// A command that takes the name of a workspace was given none.
+    MissingName {
+        command: &'static str,
+        usage: &'static str,
+    },
+    /// `wd open` has no instance name or reference.
+    OpenNoInstance,
+    /// `wd open` was given a `<repo>#<N>` reference.
+    OpenReference {
+        arg: String,
+    },
+    /// `wd open` was given several names.
+    OpenManyNames {
+        names: Vec<String>,
+    },
+    BadInstanceName {
+        reason: String,
+    },
+    /// The project of the workspace has no running container of this root.
+    NoRunningContainer {
+        name: String,
+    },
+    /// `claude auth status` in the container ended without success, and nothing in its output says that the command could not run.
+    NotLoggedIn {
+        name: String,
+        status: String,
+        /// The command line that logs in.
+        login: String,
+        /// The last lines that `devcontainer exec` wrote to its standard error.
+        stderr: Vec<Untrusted>,
+        /// Whether more lines came before those.
+        stderr_cut: bool,
+        stdout: Vec<Untrusted>,
+    },
+    /// `claude auth status` could not run in the container, so whether Claude is logged in is unknown.
+    ClaudeCheckFailed {
+        name: String,
+        status: String,
+        stderr: Vec<Untrusted>,
+        stderr_cut: bool,
+        stdout: Vec<Untrusted>,
+    },
+    /// `wd internal open` in the container ended without success.
+    InternalOpen {
+        workspace: String,
+        instance: String,
+        status: String,
+        /// The last lines that `devcontainer exec` wrote to its standard error, which hold what `wd internal open` wrote.
+        stderr: Vec<Untrusted>,
+        /// Whether more lines came before those.
+        stderr_cut: bool,
+        stdout: Vec<Untrusted>,
+    },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
         name: String,
@@ -706,6 +764,25 @@ impl Recreate {
         }
         Ok(())
     }
+}
+
+/// What a command in the container wrote, as the quote blocks of its standard error and its standard output, each only when it wrote something.
+fn write_output(
+    f: &mut fmt::Formatter<'_>,
+    stderr: &[Untrusted],
+    stderr_cut: bool,
+    stdout: &[Untrusted],
+) -> fmt::Result {
+    if !stderr.is_empty() {
+        write!(f, "\nits standard error:\n{}", block(stderr))?;
+        if stderr_cut {
+            write!(f, "\n{TAIL_CUT}")?;
+        }
+    }
+    if !stdout.is_empty() {
+        write!(f, "\nits standard output:\n{}", block(stdout))?;
+    }
+    Ok(())
 }
 
 /// Lines that came from docker as a quote block, which ends with a newline.
@@ -1720,6 +1797,92 @@ impl fmt::Display for Error {
                         escape(name)
                     )
                 }
+            }
+            Error::UrlForName { command, arg } => write!(
+                f,
+                "wd {command} points to a workspace by its name, and {} is a URL; give the name that the workspace was brought up as",
+                quote(arg)
+            ),
+            Error::MissingName { command, usage } => {
+                write!(f, "wd {command} needs the name of a workspace: {usage}")
+            }
+            Error::OpenNoInstance => write!(
+                f,
+                "wd open needs the name of an instance or a reference: wd open <name> <instance>"
+            ),
+            Error::OpenReference { arg } => write!(
+                f,
+                "{} is a reference to an issue or a pull request, which wd open does not support yet; give the name of the instance instead: wd open <name> <instance>",
+                quote(arg)
+            ),
+            Error::OpenManyNames { names } => {
+                let names: Vec<String> = names.iter().map(|name| quote(name)).collect();
+                write!(
+                    f,
+                    "wd open takes one instance name, but it was given {}; give one: wd open <name> <instance>",
+                    names.join(", ")
+                )
+            }
+            Error::BadInstanceName { reason } => {
+                write!(f, "the instance name is invalid: {reason}")
+            }
+            Error::NoRunningContainer { name } => write!(
+                f,
+                "the workspace {} has no running container of this root; run wd up {} first, which wd open does not do for you",
+                quote(name),
+                escape(name)
+            ),
+            Error::NotLoggedIn {
+                name,
+                status,
+                login,
+                stderr,
+                stderr_cut,
+                stdout,
+            } => {
+                write!(
+                    f,
+                    "Claude is not logged in in the container of the workspace {}: claude auth status ended with {status}; log in by hand with: {login}",
+                    quote(name)
+                )?;
+                write_output(f, stderr, *stderr_cut, stdout)
+            }
+            Error::ClaudeCheckFailed {
+                name,
+                status,
+                stderr,
+                stderr_cut,
+                stdout,
+            } => {
+                write!(
+                    f,
+                    "claude auth status could not run in the container of the workspace {} and ended with {status}, so it is unknown whether Claude is logged in; fix the cause that its output shows and run wd open again",
+                    quote(name)
+                )?;
+                write_output(f, stderr, *stderr_cut, stdout)
+            }
+            Error::InternalOpen {
+                workspace,
+                instance,
+                status,
+                stderr,
+                stderr_cut,
+                stdout,
+            } => {
+                let shows = if stderr.is_empty() && stdout.is_empty() {
+                    ""
+                } else {
+                    " that its output below shows"
+                };
+                write!(
+                    f,
+                    "wd internal open failed with {status} in the container of the workspace {}, so the instance {} is not opened; fix the cause{shows} and run wd open {} {} again",
+                    quote(workspace),
+                    quote(instance),
+                    escape(workspace),
+                    escape(instance)
+                )?;
+                write_output(f, stderr, *stderr_cut, stdout)
             }
             Error::ControlCopyMissing { name, control } => write!(
                 f,
