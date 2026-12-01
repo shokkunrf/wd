@@ -99,6 +99,27 @@ fn wd_env(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Writes an executable file through a child process, since a file that this process holds open for writing can be inherited by a child that another thread forks, and running it then fails with "Text file busy".
+#[allow(clippy::unwrap_used)]
+fn write_executable(path: &Path, content: &str) {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let mut child = Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&temp)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(content.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    fs::rename(&temp, path).unwrap();
+}
+
 #[allow(clippy::unwrap_used)]
 fn stderr_of(out: &Output) -> String {
     String::from_utf8(out.stderr.clone()).unwrap()
@@ -170,6 +191,18 @@ fn host_commands_stop_in_the_container_and_commands_for_anywhere_do_not() {
     );
 }
 
+/// A directory with a `pre-push` that hands over to the wd under test as the hook that the container installs does.
+#[allow(clippy::unwrap_used)]
+fn hooks_dir(scratch: &Scratch, wd: &str) -> PathBuf {
+    let dir = scratch.path("hooks");
+    fs::create_dir_all(&dir).unwrap();
+    write_executable(
+        &dir.join("pre-push"),
+        &format!("#!/bin/sh\nexec {wd} internal pre-push \"$@\"\n"),
+    );
+    dir
+}
+
 /// A remote, and a shared bare repo of it with a worktree, set up as `internal up` does and with the hook of wd.
 struct Pushing {
     scratch: Scratch,
@@ -202,15 +235,7 @@ impl Pushing {
         );
         scratch.git_ok(&bare, &["fetch", "-q", "--prune", "origin"]);
         scratch.git_ok(&bare, &["remote", "set-head", "origin", "-a"]);
-        let hooks = scratch.path("hooks");
-        fs::create_dir_all(&hooks).unwrap();
-        let hook = hooks.join("pre-push");
-        fs::write(
-            &hook,
-            format!("#!/bin/sh\nexec '{WD}' internal pre-push \"$@\"\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let hooks = hooks_dir(&scratch, WD);
         scratch.git_ok(
             &bare,
             &["config", "core.hooksPath", hooks.to_str().unwrap()],
@@ -820,8 +845,7 @@ fn fake_gh_dir(scratch: &Scratch, script: &str) -> PathBuf {
     let dir = scratch.path("realbin");
     fs::create_dir_all(&dir).unwrap();
     let gh = dir.join("gh");
-    fs::write(&gh, script).unwrap();
-    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&gh, script);
     dir
 }
 
@@ -1000,8 +1024,7 @@ fn denied_gh_dir(scratch: &Scratch, name: &str) -> PathBuf {
     )
     .unwrap();
     let gh = dir.join("gh");
-    fs::write(&gh, format!("#!{}\n", interpreter.display())).unwrap();
-    fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_executable(&gh, &format!("#!{}\n", interpreter.display()));
     dir
 }
 
