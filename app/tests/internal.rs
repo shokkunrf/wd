@@ -170,6 +170,21 @@ fn host_commands_stop_in_the_container_and_commands_for_anywhere_do_not() {
     );
 }
 
+/// A copy of the shell file `name` of the kit in the scratch directory, that runs the wd under test where the kit runs `/usr/local/wd/wd`.
+#[allow(clippy::unwrap_used)]
+fn shipped(scratch: &Scratch, name: &str, wd: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../kit")
+        .join(name);
+    let text = fs::read_to_string(source).unwrap();
+    assert!(text.contains("/usr/local/wd/wd"), "{name}");
+    let copy = scratch.path("shipped").join(name);
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    fs::write(&copy, text.replace("/usr/local/wd/wd", wd)).unwrap();
+    fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    copy
+}
+
 /// A remote, and a shared bare repo of it with a worktree, set up as `internal up` does and with the hook of wd.
 struct Pushing {
     scratch: Scratch,
@@ -202,15 +217,10 @@ impl Pushing {
         );
         scratch.git_ok(&bare, &["fetch", "-q", "--prune", "origin"]);
         scratch.git_ok(&bare, &["remote", "set-head", "origin", "-a"]);
-        let hooks = scratch.path("hooks");
-        fs::create_dir_all(&hooks).unwrap();
-        let hook = hooks.join("pre-push");
-        fs::write(
-            &hook,
-            format!("#!/bin/sh\nexec '{WD}' internal pre-push \"$@\"\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let hooks = shipped(&scratch, "hooks/pre-push", WD)
+            .parent()
+            .unwrap()
+            .to_owned();
         scratch.git_ok(
             &bare,
             &["config", "core.hooksPath", hooks.to_str().unwrap()],
@@ -252,6 +262,55 @@ impl Pushing {
             .git(&self.origin, &["rev-parse", "-q", "--verify", name])
             .status
             .success()
+    }
+}
+
+/// A `wd` that shows what it got, for the shell files of the kit to hand over to.
+#[allow(clippy::unwrap_used)]
+fn fake_wd(scratch: &Scratch) -> PathBuf {
+    let path = scratch.path("fake-wd");
+    let script = "#!/bin/sh
+printf 'args:'
+for arg in \"$@\"; do printf ' [%s]' \"$arg\"; done
+printf '\\nenv:%s\\nstdin:' \"$WD_PROBE\"
+cat
+exit \"${WD_EXIT:-0}\"
+";
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn each_shell_file_of_the_kit_hands_arguments_input_environment_and_exit_code_to_wd() {
+    let scratch = Scratch::new("kit");
+    let fake = fake_wd(&scratch);
+    for (name, verb) in [
+        ("git-credential-wd", "credential"),
+        ("gh", "gh"),
+        ("hooks/pre-push", "pre-push"),
+    ] {
+        let script = shipped(&scratch, name, fake.to_str().unwrap());
+        for code in ["0", "1", "9"] {
+            let mut child = Command::new(&script)
+                .args(["get", "", "a b", "--help", "$HOME"])
+                .env("WD_PROBE", "probe")
+                .env("WD_EXIT", code)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(b"in\n").unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), code.parse().ok(), "{name}");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!(
+                    "args: [internal] [{verb}] [get] [] [a b] [--help] [$HOME]\nenv:probe\nstdin:in\n"
+                ),
+                "{name}"
+            );
+        }
     }
 }
 
@@ -740,16 +799,10 @@ fn a_failing_issuer_stops_get_without_showing_a_token() {
 }
 
 #[cfg(debug_assertions)]
-/// `git credential fill` for `input` with the shell wrapper form of the helper, without any network.
+/// `git credential fill` for `input` with the shell file of the kit as the helper, without any network.
 #[allow(clippy::unwrap_used)]
 fn git_fill(scratch: &Scratch, env: &[(&str, &str)], input: &str) -> Output {
-    let helper = scratch.path("git-credential-wd");
-    fs::write(
-        &helper,
-        format!("#!/bin/sh\nexec '{WD}' internal credential \"$@\"\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let helper = shipped(scratch, "git-credential-wd", WD);
     let mut command = scratch.git_command(&scratch.dir);
     command
         .args(["credential", "fill"])
