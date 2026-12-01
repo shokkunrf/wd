@@ -8,6 +8,7 @@ use crate::name::Name;
 
 const WORKSPACE_VAR: &str = "WD_WORKSPACE";
 const WORKSPACES: &str = "/workspaces";
+const KIT: &str = "/usr/local/wd";
 
 #[derive(Debug, Clone, Copy)]
 pub enum Runs {
@@ -43,6 +44,21 @@ fn workspaces_override() -> Option<PathBuf> {
 
 #[cfg(not(debug_assertions))]
 fn workspaces_override() -> Option<PathBuf> {
+    None
+}
+
+/// `/usr/local/wd`, where the feature puts the files that wd uses in the container. Only a build with debug assertions lets WD_TEST_KIT name another directory.
+pub fn kit_dir() -> PathBuf {
+    kit_override().unwrap_or_else(|| PathBuf::from(KIT))
+}
+
+#[cfg(debug_assertions)]
+fn kit_override() -> Option<PathBuf> {
+    std::env::var_os("WD_TEST_KIT").map(PathBuf::from)
+}
+
+#[cfg(not(debug_assertions))]
+fn kit_override() -> Option<PathBuf> {
     None
 }
 

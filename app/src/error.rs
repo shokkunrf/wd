@@ -227,6 +227,29 @@ pub enum Error {
         instance: String,
         problems: Vec<Error>,
     },
+    /// The kit has no `templates/CLAUDE.md`.
+    TemplatesMissing {
+        path: PathBuf,
+    },
+    /// An entry of the templates or the skills is neither a regular file nor a directory.
+    KitEntry {
+        path: PathBuf,
+        what: &'static str,
+    },
+    /// A file of the templates or the skills is over the limit.
+    KitFileTooLarge {
+        path: PathBuf,
+        size: u64,
+        limit: u64,
+    },
+    /// The templates have `.claude/skills`, which the skills fill.
+    KitConflict {
+        path: PathBuf,
+    },
+    /// A file of `templates/.claude/` has the placeholder of the purpose.
+    KitPurposePlaceholder {
+        path: PathBuf,
+    },
     /// The system clock gives no time that instance.lock can hold.
     ClockUnusable,
     /// `wd internal open` stopped and could not take everything it made back.
@@ -1053,6 +1076,31 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
+            Error::TemplatesMissing { path } => write!(
+                f,
+                "the feature's templates are missing, since {} does not exist; install the wd feature in the image again",
+                quote_path(path)
+            ),
+            Error::KitEntry { path, what } => write!(
+                f,
+                "{} is {what}, but wd copies only regular files and directories from the kit; fix the files of the wd feature in the image",
+                quote_path(path)
+            ),
+            Error::KitFileTooLarge { path, size, limit } => write!(
+                f,
+                "{} is {size} bytes, over the limit of {limit} bytes of a file of the kit; fix the files of the wd feature in the image",
+                quote_path(path)
+            ),
+            Error::KitConflict { path } => write!(
+                f,
+                "{} is in the templates, but .claude/skills is made from the skills of the kit; fix the files of the wd feature in the image",
+                quote_path(path)
+            ),
+            Error::KitPurposePlaceholder { path } => write!(
+                f,
+                "{} has the placeholder {{{{purpose}}}}, but the purpose is written only to CLAUDE.md, since the purpose can come from a title that anyone writes and the files of .claude/ are settings and scripts; fix the files of the wd feature in the image",
+                quote_path(path)
+            ),
             Error::ClockUnusable => write!(
                 f,
                 "the clock of the container gives no time between 1970 and 9999 for instance.lock; set the clock"

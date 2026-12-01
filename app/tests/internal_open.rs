@@ -345,6 +345,10 @@ fn ready(test: &str) -> Container {
     container.origin("tool", "develop", &[("tool.txt", "t")]);
     let sha = container.control(&[("control", "develop"), ("app", "main"), ("tool", "develop")]);
     assert_passes(&container.up(&sha));
+    container.kit(&[(
+        "templates/CLAUDE.md",
+        "# {{instance}}\n\n{{purpose}}\n\n{{repos}}\n",
+    )]);
     container
 }
 
@@ -371,6 +375,36 @@ impl Container {
         self.setup_git(&self.worktree(instance, repo), &["rev-parse", rev])
             .trim()
             .to_owned()
+    }
+
+    /// Makes the kit directory hold `files`, as the names of `origin` do: a name that ends with #x is written executable, one that ends with #l is a symlink to the content, and one that ends with a slash is an empty directory.
+    fn kit(&self, files: &[(&str, &str)]) {
+        let kit = self.path("kit");
+        if kit.exists() {
+            fs::remove_dir_all(&kit).unwrap();
+        }
+        fs::create_dir_all(&kit).unwrap();
+        for (name, content) in files {
+            if let Some(dir) = name.strip_suffix('/') {
+                fs::create_dir_all(kit.join(dir)).unwrap();
+                continue;
+            }
+            let (name, kind) = match (name.strip_suffix("#x"), name.strip_suffix("#l")) {
+                (Some(name), _) => (name, 'x'),
+                (_, Some(name)) => (name, 'l'),
+                _ => (*name, 'f'),
+            };
+            let path = kit.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            match kind {
+                'l' => std::os::unix::fs::symlink(content, &path).unwrap(),
+                'x' => {
+                    fs::write(&path, content).unwrap();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                _ => fs::write(&path, content).unwrap(),
+            }
+        }
     }
 
     /// Makes git of the container fail with `message` when its arguments contain `pattern`, and run the real git otherwise.
@@ -498,7 +532,14 @@ fn an_instance_gets_a_worktree_of_every_repo_on_its_branch_at_origin_and_its_fil
     let dir = container.instance_dir("work");
     assert_eq!(
         names(&dir),
-        ["NOTES.md", "artifacts", "instance.lock", "repos"]
+        [
+            ".claude",
+            "CLAUDE.md",
+            "NOTES.md",
+            "artifacts",
+            "instance.lock",
+            "repos"
+        ]
     );
     assert_eq!(fs::read(dir.join("NOTES.md")).unwrap(), b"");
     assert_eq!(names(&dir.join("artifacts")), Vec::<String>::new());
@@ -1270,4 +1311,342 @@ fn up_reads_the_lock_that_open_wrote_and_adds_the_worktree_of_a_new_repo_without
     let out = container.open(&["work", "p"]);
     assert_passes(&out);
     assert!(stderr(&out).contains("open already"));
+}
+
+/// The line that the template gets for a repo of the instance `work`.
+fn repo_line(container: &Container, repo: &str, branch: &str) -> String {
+    let base = container.inspect(repo, &["rev-parse", &format!("origin/{branch}")]);
+    format!(
+        "- `repos/{repo}/` — `wt/work`（基点 `origin/{branch}` の `{}`）",
+        &base[..12]
+    )
+}
+
+#[test]
+fn claude_md_and_the_claude_directory_come_from_the_templates_and_the_skills_are_copied_as_they_are()
+ {
+    let container = ready("kit");
+    container.kit(&[
+        (
+            "templates/CLAUDE.md",
+            "# {{instance}} of {{workspace}}\ncontrol {{control}}\n{{purpose}}\n{{repos}}\n{{unknown}} {{ instance }}\n",
+        ),
+        ("templates/.claude/settings.json", "{\"name\": \"{{instance}}\"}\n"),
+        ("templates/.claude/commands/go.md", "go {{workspace}}"),
+        ("templates/.claude/hooks/run#x", "#!/bin/sh\necho {{instance}}\n"),
+        ("templates/.claude/empty/", ""),
+        ("skills/demo/SKILL.md", "skill {{instance}}\n"),
+        ("skills/demo/bin/tool#x", "#!/bin/sh\n"),
+        ("skills/other/", ""),
+    ]);
+    assert_passes(&container.open(&["work", "fix {{repos}} & {{instance}}"]));
+    let dir = container.instance_dir("work");
+    let expected = format!(
+        "# work of demo\ncontrol control\nfix {{{{repos}}}} & {{{{instance}}}}\n{}\n{}\n{}\n{{{{unknown}}}} {{{{ instance }}}}\n",
+        repo_line(&container, "control", "develop"),
+        repo_line(&container, "app", "main"),
+        repo_line(&container, "tool", "develop"),
+    );
+    assert_eq!(fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), expected);
+    let claude = dir.join(".claude");
+    assert_eq!(
+        fs::read_to_string(claude.join("settings.json")).unwrap(),
+        "{\"name\": \"work\"}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(claude.join("commands/go.md")).unwrap(),
+        "go demo"
+    );
+    assert_eq!(
+        fs::read_to_string(claude.join("hooks/run")).unwrap(),
+        "#!/bin/sh\necho work\n"
+    );
+    assert_eq!(
+        fs::read_to_string(claude.join("skills/demo/SKILL.md")).unwrap(),
+        "skill {{instance}}\n"
+    );
+    assert!(claude.join("empty").is_dir());
+    assert!(claude.join("skills/other").is_dir());
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(dir.join("CLAUDE.md")), 0o644);
+    assert_eq!(mode(claude.clone()), 0o755);
+    assert_eq!(mode(claude.join("settings.json")), 0o644);
+    assert_eq!(mode(claude.join("hooks/run")), 0o755);
+    assert_eq!(mode(claude.join("hooks")), 0o755);
+    assert_eq!(mode(claude.join("skills")), 0o755);
+    assert_eq!(mode(claude.join("skills/demo/SKILL.md")), 0o644);
+    assert_eq!(mode(claude.join("skills/demo/bin/tool")), 0o755);
+    // The purpose is in CLAUDE.md and nowhere else of the instance.
+    assert!(!container.read_lock("work").contains("fix"));
+    assert_eq!(fs::read(dir.join("NOTES.md")).unwrap(), b"");
+}
+
+#[test]
+fn the_claude_directory_and_its_skills_directory_are_made_whatever_the_kit_has() {
+    let container = ready("kit_parts");
+    container.kit(&[("templates/CLAUDE.md", "x"), ("skills/demo/SKILL.md", "s")]);
+    assert_passes(&container.open(&["one", "p"]));
+    let claude = container.instance_dir("one").join(".claude");
+    assert_eq!(names(&claude), ["skills"]);
+    assert!(claude.join("skills/demo/SKILL.md").is_file());
+    container.kit(&[
+        ("templates/CLAUDE.md", "x"),
+        ("templates/.claude/a.md", "a"),
+    ]);
+    assert_passes(&container.open(&["two", "p"]));
+    let claude = container.instance_dir("two").join(".claude");
+    assert_eq!(names(&claude), ["a.md", "skills"]);
+    assert!(names(&claude.join("skills")).is_empty());
+    container.kit(&[("templates/CLAUDE.md", "x")]);
+    assert_passes(&container.open(&["three", "p"]));
+    let dir = container.instance_dir("three");
+    assert_eq!(
+        names(&dir),
+        [
+            ".claude",
+            "CLAUDE.md",
+            "NOTES.md",
+            "artifacts",
+            "instance.lock",
+            "repos"
+        ]
+    );
+    assert_eq!(names(&dir.join(".claude")), ["skills"]);
+    assert!(names(&dir.join(".claude/skills")).is_empty());
+    for dir in [dir.join(".claude"), dir.join(".claude/skills")] {
+        assert_eq!(
+            fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+}
+
+#[test]
+fn the_purpose_placeholder_in_a_file_of_the_claude_templates_stops_naming_the_file() {
+    let container = ready("purpose_in_claude");
+    container.log_git();
+    for file in [
+        "templates/.claude/settings.json",
+        "templates/.claude/hooks/deep/run#x",
+    ] {
+        container.kit(&[
+            ("templates/CLAUDE.md", "{{purpose}}"),
+            (file, "{\"description\": \"{{purpose}}\"}"),
+        ]);
+        let text = assert_stops(
+            &container.open(&["work", "x\", \"permissions\": {}, \"y\": \""]),
+            &[
+                file.trim_end_matches("#x"),
+                "has the placeholder {{purpose}}",
+                "only to CLAUDE.md",
+            ],
+        );
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(!container.root().join("instances").exists());
+    }
+    assert_eq!(container.git_log(), "");
+    // Other placeholders, and a purpose that is written differently, are allowed there.
+    container.kit(&[
+        ("templates/CLAUDE.md", "{{purpose}}"),
+        (
+            "templates/.claude/a.json",
+            "{{instance}} {{ purpose }} {{Purpose}}",
+        ),
+    ]);
+    assert_passes(&container.open(&["work", "p"]));
+    assert_eq!(
+        fs::read_to_string(container.instance_dir("work").join(".claude/a.json")).unwrap(),
+        "work {{ purpose }} {{Purpose}}"
+    );
+}
+
+#[test]
+fn the_template_that_the_repo_ships_fills_in_without_a_placeholder_left() {
+    let container = ready("shipped");
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kit");
+    let out = container
+        .command("open", &["work", "fix the thing"])
+        .env("WD_TEST_KIT", kit)
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    let text = fs::read_to_string(container.instance_dir("work").join("CLAUDE.md")).unwrap();
+    assert!(!text.contains("{{"), "{text}");
+    assert!(text.starts_with("# work\n\nfix the thing\n"), "{text}");
+    assert!(text.contains("workspace `demo`"), "{text}");
+    assert!(text.contains("`repos/control/`"), "{text}");
+    for (repo, branch) in REPOS {
+        assert!(
+            text.contains(&repo_line(&container, repo, branch)),
+            "{text}"
+        );
+    }
+    assert!(
+        text.contains("既定ブランチへのpushはpre-push hookが拒む"),
+        "{text}"
+    );
+    assert!(!text.contains("pushするのは"), "{text}");
+    let claude = container.instance_dir("work").join(".claude");
+    assert!(text.contains("`.claude/skills/`"), "{text}");
+    assert!(names(&claude.join("skills")).is_empty());
+}
+
+#[test]
+fn templates_that_are_missing_stop_before_anything_is_made() {
+    let container = ready("no_templates");
+    container.log_git();
+    for files in [
+        Vec::new(),
+        vec![("templates/.claude/a", "a")],
+        vec![("skills/a", "a")],
+    ] {
+        container.kit(&files);
+        let text = assert_stops(
+            &container.open(&["work", "p"]),
+            &["the feature's templates are missing", "templates/CLAUDE.md"],
+        );
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(!container.root().join("instances").exists());
+    }
+    assert_eq!(container.git_log(), "");
+    fs::remove_dir_all(container.path("kit")).unwrap();
+    assert_stops(
+        &container.open(&["work", "p"]),
+        &["the feature's templates are missing"],
+    );
+}
+
+#[test]
+fn a_symlink_or_a_file_of_another_kind_in_the_templates_or_the_skills_stops_naming_it() {
+    let container = ready("kit_symlinks");
+    let cases: [(Vec<(&str, &str)>, &str); 6] = [
+        (
+            vec![("templates/CLAUDE.md#l", "/etc/hostname")],
+            "templates/CLAUDE.md",
+        ),
+        (
+            vec![
+                ("templates/CLAUDE.md", "x"),
+                ("templates/.claude/a#l", "/etc/hostname"),
+            ],
+            "templates/.claude/a",
+        ),
+        (
+            vec![
+                ("templates/CLAUDE.md", "x"),
+                ("templates/.claude/d/e/f#l", "nowhere"),
+            ],
+            "templates/.claude/d/e/f",
+        ),
+        (
+            vec![
+                ("templates/CLAUDE.md", "x"),
+                ("skills/s/SKILL.md#l", "/etc/hostname"),
+            ],
+            "skills/s/SKILL.md",
+        ),
+        (
+            vec![("templates/CLAUDE.md", "x"), ("skills#l", "/etc")],
+            "kit/skills",
+        ),
+        (
+            vec![
+                ("templates/CLAUDE.md", "x"),
+                ("templates/.claude#l", "/etc"),
+            ],
+            "templates/.claude",
+        ),
+    ];
+    for (files, named) in cases {
+        container.kit(&files);
+        let text = assert_stops(&container.open(&["work", "p"]), &[named, "a symlink"]);
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(!container.root().join("instances").exists());
+        for (repo, _) in REPOS {
+            assert_eq!(container.worktrees(repo), Vec::<String>::new());
+        }
+    }
+    let kit = container.path("kit");
+    container.kit(&[("templates/CLAUDE.md", "x"), ("skills/s/a", "a")]);
+    let fifo = Command::new("mkfifo")
+        .arg(kit.join("skills/s/pipe"))
+        .status()
+        .unwrap();
+    assert!(fifo.success());
+    assert_stops(
+        &container.open(&["work", "p"]),
+        &["skills/s/pipe", "neither a regular file nor a directory"],
+    );
+    container.kit(&[("templates/CLAUDE.md", "x")]);
+    fs::write(kit.join("skills"), "a file").unwrap();
+    assert_stops(
+        &container.open(&["work", "p"]),
+        &["kit/skills", "not a directory"],
+    );
+}
+
+#[test]
+fn a_file_of_the_kit_over_a_mebibyte_stops_and_one_of_exactly_a_mebibyte_is_copied() {
+    let container = ready("kit_large");
+    let exact = "a".repeat(1 << 20);
+    let over = "a".repeat((1 << 20) + 1);
+    container.kit(&[("templates/CLAUDE.md", "x"), ("skills/s/big.txt", &exact)]);
+    assert_passes(&container.open(&["one", "p"]));
+    assert_eq!(
+        fs::read(
+            container
+                .instance_dir("one")
+                .join(".claude/skills/s/big.txt")
+        )
+        .unwrap()
+        .len(),
+        1 << 20
+    );
+    for files in [
+        vec![("templates/CLAUDE.md", over.as_str())],
+        vec![
+            ("templates/CLAUDE.md", "x"),
+            ("templates/.claude/b", over.as_str()),
+        ],
+        vec![
+            ("templates/CLAUDE.md", "x"),
+            ("skills/s/big.txt", over.as_str()),
+        ],
+    ] {
+        container.kit(&files);
+        assert_stops(
+            &container.open(&["two", "p"]),
+            &["1048577 bytes", "over the limit of 1048576 bytes"],
+        );
+        assert!(!container.instance_dir("two").exists());
+    }
+}
+
+#[test]
+fn skills_in_the_templates_and_in_the_skills_directory_stop_as_a_conflict() {
+    let container = ready("kit_conflict");
+    container.kit(&[
+        ("templates/CLAUDE.md", "x"),
+        ("templates/.claude/skills/a", "a"),
+        ("skills/b", "b"),
+    ]);
+    assert_stops(
+        &container.open(&["work", "p"]),
+        &[
+            "templates/.claude/skills",
+            "made from the skills of the kit",
+        ],
+    );
+    assert!(!container.root().join("instances").exists());
+    container.kit(&[
+        ("templates/CLAUDE.md", "x"),
+        ("templates/.claude/skills/a", "a"),
+    ]);
+    assert_passes(&container.open(&["work", "p"]));
+    assert!(
+        container
+            .instance_dir("work")
+            .join(".claude/skills/a")
+            .is_file()
+    );
 }

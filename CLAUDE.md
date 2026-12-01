@@ -65,7 +65,7 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 
 - `app/` — 実行ファイルのcrate
 - `service/` — shellの発行サービス。wd#24で置き換えるまで使う
-- `kit/` — featureが`/usr/local/wd/`に置くshellのファイルを持つ。`git-credential-wd`、`gh`、`hooks/pre-push`は、判定を持たず`/usr/local/wd/wd internal <動詞>`に`exec`で渡すだけで、置き場の構成は`/usr/local/wd/`と同じ
+- `kit/` — featureが`/usr/local/wd/`に置くshellのファイルと、`templates/`の雛形を持つ。`git-credential-wd`、`gh`、`hooks/pre-push`は、判定を持たず`/usr/local/wd/wd internal <動詞>`に`exec`で渡すだけで、置き場の構成は`/usr/local/wd/`と同じ。`templates/CLAUDE.md`は`internal open`がinstanceのCLAUDE.mdに埋める雛形で、`{{instance}}`、`{{purpose}}`、`{{workspace}}`、`{{control}}`、`{{repos}}`を置き換える。`{{purpose}}`は`templates/CLAUDE.md`にだけ置き、`templates/.claude/`のファイルに置くと`internal open`が止まる
 - `install.sh` — Releaseのtar.gzからwdをインストールするスクリプト。Releaseにアップロードするときにバージョンを埋め込む
 - `README.md`、`docs/` — shellのwdの説明。wd#30で書き直す
 - `.devcontainer/` — 開発コンテナ。Rustのtoolchainは`rust` featureで、musl-tools、shellcheck、shfmt、cargo-denyはDockerfileでインストールする

@@ -13,6 +13,10 @@ use crate::output::{self, quote};
 use crate::workspace::{self, Repo, Workspace};
 use crate::yaml;
 
+use kit::Kit;
+
+mod kit;
+
 pub const RUNS: Runs = Runs::Container;
 
 /// The copy of workspace.yaml that `internal up` leaves, below the root.
@@ -20,12 +24,15 @@ const WORKSPACE_COPY: [&str; 2] = [".wd", "workspace.yaml"];
 const MAX_PURPOSE: usize = 200;
 /// The command that the user runs again after a stop.
 const RETRY: &str = "wd open";
+/// The digits of a commit ID that the template shows.
+const SHORT_SHA: usize = 12;
 const DIR_MODE: u32 = 0o755;
 const FILE_MODE: u32 = 0o644;
 
 /// The arguments, each checked in its format.
 struct Args {
     name: Name,
+    purpose: Purpose,
     /// The `pr:<N>` of each repo, in the order given.
     refs: Vec<(Name, String)>,
 }
@@ -34,6 +41,35 @@ impl Args {
     /// Each ref as `<repo>=pr:<N>`, sorted, so that two sets of refs compare whatever the order.
     fn ref_texts(&self) -> Vec<String> {
         texts(&self.refs)
+    }
+}
+
+/// The purpose of an instance, which has 1 to `MAX_PURPOSE` characters and no control character and no line break.
+struct Purpose(String);
+
+impl Purpose {
+    fn parse(text: String) -> Result<Purpose, Error> {
+        let count = text.chars().count();
+        if count == 0 || count > MAX_PURPOSE {
+            return Err(bad(
+                "<purpose>",
+                format!("it has {count} characters, but it takes 1 to {MAX_PURPOSE}"),
+            ));
+        }
+        if text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(bad(
+                "<purpose>",
+                "it has a control character or a line break".to_owned(),
+            ));
+        }
+        Ok(Purpose(text))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -108,6 +144,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             });
         }
     }
+    // The kit is read before the instance is made, so that a kit that cannot be used leaves nothing to take back.
+    let kit = Kit::load(&location::kit_dir())?;
     // Step 3, and the check of every repo, come before the claim, so that a stop that nothing of this run causes leaves nothing to take back, and names every repo that stops the open.
     for repo in declared.repos() {
         Bare::new(&root, repo.name(), RETRY).fetch(repo.url())?;
@@ -115,7 +153,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let based = check(&root, &declared, &args.name)?;
     let dir = claim(&root, &args.name)?;
     let mut made = Vec::new();
-    build(&root, &args, based, &mut made).map_err(|cause| roll_back(&root, &dir, &made, cause))
+    build(&root, &declared, &args, &kit, based, &mut made)
+        .map_err(|cause| roll_back(&root, &dir, &made, cause))
 }
 
 /// Makes `instances/<instance>/`, which only one of the runs that try to make it can do.
@@ -242,7 +281,9 @@ impl Based {
 /// Steps 4 and 6. `made` gets each worktree that this run adds, for the rollback.
 fn build(
     root: &Path,
+    declared: &Workspace,
     args: &Args,
+    kit: &Kit,
     based: Vec<Based>,
     made: &mut Vec<(Name, PathBuf)>,
 ) -> Result<(), Error> {
@@ -257,11 +298,17 @@ fn build(
         bare.add_worktree_over(&one.path, &branch, one.sha.as_str(), one.tip.as_ref())?;
         made.push((one.repo.clone(), one.path.clone()));
     }
-    write_files(root, args, based)
+    write_files(root, declared, args, kit, based)
 }
 
 /// Step 6: the files of the instance, with instance.lock last, so that an instance whose lock reads is complete.
-fn write_files(root: &Path, args: &Args, based: Vec<Based>) -> Result<(), Error> {
+fn write_files(
+    root: &Path,
+    declared: &Workspace,
+    args: &Args,
+    kit: &Kit,
+    based: Vec<Based>,
+) -> Result<(), Error> {
     let dir = instance::dir(root, &args.name);
     let notes = dir.join("NOTES.md");
     fs::write_replace(&notes, b"", FILE_MODE).map_err(|err| Error::write(&notes, err))?;
@@ -271,6 +318,27 @@ fn write_files(root: &Path, args: &Args, based: Vec<Based>) -> Result<(), Error>
         path: artifacts,
         reason: err.to_string(),
     })?;
+    let branch = format!("wt/{}", args.name.as_str());
+    let repos: Vec<String> = based
+        .iter()
+        .map(|made| {
+            // The words are Japanese like the template: em dash, fullwidth parentheses, and the words for "base" and "of".
+            format!(
+                "- `repos/{}/` \u{2014} `{branch}`\u{ff08}\u{57fa}\u{70b9} `{}` \u{306e} `{}`\u{ff09}",
+                made.repo.as_str(),
+                made.origin_ref,
+                made.sha.as_str().get(..SHORT_SHA).unwrap_or_default()
+            )
+        })
+        .collect();
+    let values = [
+        ("instance", args.name.as_str().to_owned()),
+        ("purpose", args.purpose.as_str().to_owned()),
+        ("workspace", declared.name().as_str().to_owned()),
+        ("control", declared.control().as_str().to_owned()),
+        ("repos", repos.join("\n")),
+    ];
+    kit.write(&dir, &values)?;
     let shas = based
         .into_iter()
         .map(|made| (made.repo, made.sha))
@@ -328,7 +396,7 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
     let name = text(raw.next(), "<instance>")?;
     let purpose = text(raw.next(), "<purpose>")?;
     let name = Name::parse(&name).map_err(|reason| bad("<instance>", reason))?;
-    check_purpose(&purpose)?;
+    let purpose = Purpose::parse(purpose)?;
     let mut refs: Vec<(Name, String)> = Vec::new();
     for arg in raw {
         let arg = arg.into_string().map_err(|value| {
@@ -346,7 +414,11 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
         }
         refs.push((repo, number));
     }
-    Ok(Args { name, refs })
+    Ok(Args {
+        name,
+        purpose,
+        refs,
+    })
 }
 
 /// `<repo>=pr:<N>` as the repo and `pr:<N>`.
@@ -369,27 +441,6 @@ fn parse_ref(arg: &str) -> Result<(Name, String), Error> {
         ));
     }
     Ok((repo, value.to_owned()))
-}
-
-/// 1 to `MAX_PURPOSE` characters, with no control character and no line break.
-fn check_purpose(purpose: &str) -> Result<(), Error> {
-    let count = purpose.chars().count();
-    if count == 0 || count > MAX_PURPOSE {
-        return Err(bad(
-            "<purpose>",
-            format!("it has {count} characters, but it takes 1 to {MAX_PURPOSE}"),
-        ));
-    }
-    if purpose
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-    {
-        return Err(bad(
-            "<purpose>",
-            "it has a control character or a line break".to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 fn bad(what: &'static str, reason: String) -> Error {
