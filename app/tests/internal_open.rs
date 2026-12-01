@@ -1,6 +1,6 @@
 // These tests run the built binary and real git as child processes, so they bypass the wrappers.
 #![allow(clippy::disallowed_methods)]
-// Needs the seams of a build with debug assertions: WD_TEST_WORKSPACES, WD_TEST_TOKEN_SOCKET and WD_TEST_KIT.
+// Needs the seams of a build with debug assertions: WD_TEST_WORKSPACES, WD_TEST_TOKEN_SOCKET.
 #![cfg(debug_assertions)]
 
 use std::fs;
@@ -255,7 +255,6 @@ impl Container {
             .env("WD_WORKSPACE", "demo")
             .env("WD_TEST_WORKSPACES", self.path("workspaces"))
             .env("WD_TEST_TOKEN_SOCKET", self.path("run/token.sock"))
-            .env("WD_TEST_KIT", self.path("kit"))
             .envs(self.git_config());
         command
     }
@@ -498,7 +497,14 @@ fn an_instance_gets_a_worktree_of_every_repo_on_its_branch_at_origin_and_its_fil
     let dir = container.instance_dir("work");
     assert_eq!(
         names(&dir),
-        ["NOTES.md", "artifacts", "instance.lock", "repos"]
+        [
+            ".claude",
+            "CLAUDE.md",
+            "NOTES.md",
+            "artifacts",
+            "instance.lock",
+            "repos"
+        ]
     );
     assert_eq!(fs::read(dir.join("NOTES.md")).unwrap(), b"");
     assert_eq!(names(&dir.join("artifacts")), Vec::<String>::new());
@@ -1354,4 +1360,75 @@ fn up_reads_the_lock_that_open_wrote_and_adds_the_worktree_of_a_new_repo_without
     let out = container.open(&["work", "p"]);
     assert_passes(&out);
     assert!(stderr(&out).contains("open already"));
+}
+
+/// The line that the template gets for a repo of the instance `work`.
+fn repo_line(container: &Container, repo: &str, branch: &str) -> String {
+    let base = container.inspect(repo, &["rev-parse", &format!("origin/{branch}")]);
+    format!(
+        "- `repos/{repo}/` — `wt/work`（基点 `origin/{branch}` の `{}`）",
+        &base[..12]
+    )
+}
+
+#[test]
+fn claude_md_comes_from_the_template_of_the_executable_with_every_placeholder_filled() {
+    let container = ready("template");
+    let out = container
+        .command("open", &["work", "fix {{repos}} & {{instance}}"])
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    let dir = container.instance_dir("work");
+    let text = fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
+    assert!(
+        text.starts_with("# work\n\nfix {{repos}} & {{instance}}\n"),
+        "{text}"
+    );
+    assert_eq!(text.matches("{{").count(), 2, "{text}");
+    assert!(text.contains("workspace `demo`"), "{text}");
+    assert!(text.contains("`repos/control/`"), "{text}");
+    for (repo, branch) in REPOS {
+        assert!(
+            text.contains(&repo_line(&container, repo, branch)),
+            "{text}"
+        );
+    }
+    assert!(
+        text.contains("既定ブランチへのpushはpre-push hookが拒む"),
+        "{text}"
+    );
+    assert!(text.contains("`.claude/skills/`"), "{text}");
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(dir.join("CLAUDE.md")), 0o644);
+    // The purpose is in CLAUDE.md and nowhere else of the instance.
+    assert!(!container.read_lock("work").contains("fix"));
+    assert_eq!(fs::read(dir.join("NOTES.md")).unwrap(), b"");
+}
+
+#[test]
+fn the_claude_directory_and_its_skills_directory_are_made_empty_when_the_executable_carries_no_skills()
+ {
+    let container = ready("claude_dir");
+    assert_passes(&container.open(&["work", "p"]));
+    let dir = container.instance_dir("work");
+    assert_eq!(
+        names(&dir),
+        [
+            ".claude",
+            "CLAUDE.md",
+            "NOTES.md",
+            "artifacts",
+            "instance.lock",
+            "repos"
+        ]
+    );
+    assert_eq!(names(&dir.join(".claude")), ["skills"]);
+    assert!(names(&dir.join(".claude/skills")).is_empty());
+    for dir in [dir.join(".claude"), dir.join(".claude/skills")] {
+        assert_eq!(
+            fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
 }
