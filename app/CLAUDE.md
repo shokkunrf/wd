@@ -108,7 +108,7 @@ CIで検査しないものは、レビューで見る。
 - `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う
 - `src/commit_id.rs` — commitの40桁の16進数の検証済みの型
 - `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成、originの識別子の照合、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成と一覧と除去、dirtyと未pushの判定。gitは`process::container_git`で打つ
-- `src/instance.rs` — `instances/<instance>/`の列挙と、instance.lockの読み書き。`port_base`は100の倍数にする。名前が正準形でないエントリと、lockが読めないエントリは、名前と理由を添えて飛ばす
+- `src/instance.rs` — `instances/<instance>/`の列挙と、instance.lockの読み書き。`port_base`は、割り当てるtaskが入るまでlockに無くてよく、あれば100の倍数にする。名前が正準形でないエントリと、lockが読めないエントリは、名前と理由を添えて飛ばす
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
 - `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限
