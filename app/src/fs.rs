@@ -5,7 +5,7 @@ use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
@@ -151,6 +151,36 @@ pub fn is_dir(path: &Path) -> io::Result<bool> {
             Ok(false)
         }
         Err(err) => Err(err),
+    }
+}
+
+/// Whether the path leads to a socket, following symlinks.
+#[allow(clippy::disallowed_methods)]
+pub fn is_socket(path: &Path) -> io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_socket()),
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(false)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether the path leads to a regular file that this user may be able to execute, following symlinks. A path that cannot be examined is not one.
+#[allow(clippy::disallowed_methods)]
+pub fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    meta.is_file() && may_execute(meta.mode(), meta.uid(), own_uid().ok())
+}
+
+/// The groups of the user are unknown without unsafe, so a group or other bit counts for a file of someone else, and the caller goes on to the next file when exec fails with EACCES.
+fn may_execute(mode: u32, owner: u32, user: Option<u32>) -> bool {
+    match user {
+        Some(uid) if uid != 0 && uid == owner => mode & 0o100 != 0,
+        Some(uid) if uid != 0 => mode & 0o011 != 0,
+        _ => mode & 0o111 != 0,
     }
 }
 
@@ -407,6 +437,20 @@ pub fn remove_empty_dir(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_executable_by_the_owner_bit_for_its_owner_and_by_any_other_bit_for_others() {
+        assert!(may_execute(0o755, 1000, Some(1000)));
+        assert!(!may_execute(0o611, 1000, Some(1000)));
+        assert!(!may_execute(0o644, 1000, Some(1000)));
+        assert!(may_execute(0o611, 1000, Some(1001)));
+        assert!(may_execute(0o610, 1000, Some(1001)));
+        assert!(!may_execute(0o700, 1000, Some(1001)));
+        assert!(may_execute(0o001, 1000, Some(0)));
+        assert!(!may_execute(0o666, 1000, Some(0)));
+        assert!(may_execute(0o100, 1000, None));
+        assert!(!may_execute(0o644, 1000, None));
+    }
 
     struct Scratch(PathBuf);
 

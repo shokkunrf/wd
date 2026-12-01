@@ -68,6 +68,16 @@ pub enum Error {
         socket: PathBuf,
         reason: String,
     },
+    /// No executable of this name is in PATH outside the directory of the shims of wd.
+    NoExecutable {
+        name: &'static str,
+        skipped: &'static str,
+    },
+    /// The executable that wd replaces itself with cannot be run.
+    Exec {
+        program: PathBuf,
+        reason: String,
+    },
     /// The operation of the credential helper is missing.
     NoOperation,
     /// The push is to the branch that origin/HEAD points to.
@@ -502,6 +512,17 @@ impl fmt::Display for Error {
                 "the token socket {} did not issue a token: {reason}; if the socket is gone, run wd down and then wd up on the host, otherwise check the issuer on the host",
                 quote_path(socket)
             ),
+            Error::NoExecutable { name, skipped } => write!(
+                f,
+                "no executable {name} is in PATH outside {skipped}; install it in the image of the control"
+            ),
+            Error::Exec { program, reason } => {
+                write!(
+                    f,
+                    "cannot run {}: {reason}; check that it is installed in the image of the control and that this user may run it",
+                    quote_path(program)
+                )
+            }
             Error::NoOperation => write!(
                 f,
                 "missing operation of the credential helper; git gives get, store or erase"
