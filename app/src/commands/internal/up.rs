@@ -24,6 +24,8 @@ pub const RUNS: Runs = Runs::Container;
 const SHIMS: &str = "/usr/local/wd";
 /// Where the container has the pre-push hook, which every bare uses as its hooks directory.
 const HOOKS: &str = "/usr/local/wd/hooks";
+/// The mode of the copy of workspace.yaml, which a verb of any user of the container reads.
+const COPY_MODE: u32 = 0o644;
 const TOOLS: [&str; 3] = ["git", "gh", "tmux"];
 /// The oldest git that has `git worktree list --porcelain -z`, as (major, minor).
 const MIN_GIT: (u32, u32) = (2, 36);
@@ -53,7 +55,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     check_socket(&workspace)?;
     let root = location::container_root(&workspace);
     let control = control_bare(&root, &workspace, &args)?;
-    let declared = read_workspace(&control, &args)?;
+    let (declared, bytes) = read_workspace(&control, &args)?;
     let mut listing = instance::list(&root)?;
     for skipped in &listing.skipped {
         output::notice(&format!(
@@ -67,7 +69,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     add_worktrees(&root, &declared, &mut listing.instances)?;
     remove_leftovers(&root)?;
     remove_repos(&root, &removed, &mut listing.instances)?;
-    Ok(())
+    copy_workspace_yaml(&root, &bytes)
 }
 
 /// Steps 4 to 6: the bare of the control is there with the origin that the host gave, is fetched, and has the commit that the host read.
@@ -343,6 +345,14 @@ fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Re
     Ok(())
 }
 
+/// Step 12: the workspace.yaml that was applied is kept in `.wd/` for the verbs that read the repos of the workspace, as the bytes of the commit.
+fn copy_workspace_yaml(root: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let dir = root.join(".wd");
+    fs::ensure_dir(&dir).map_err(|err| Error::dir("create", &dir, err))?;
+    let path = dir.join("workspace.yaml");
+    fs::write_replace(&path, bytes, COPY_MODE).map_err(|err| Error::write(&path, err))
+}
+
 /// Step 9: each repo of workspace.yaml has its bare with the origin that workspace.yaml gives, fetched, and with the hooks. The bare of the control has been made and fetched by steps 4 and 5, so only its hooks remain.
 fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(), Error> {
     for repo in declared.repos() {
@@ -365,7 +375,7 @@ fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(),
 }
 
 /// Step 7: workspace.yaml of the commit passes validate and is the workspace that the arguments name.
-fn read_workspace(control: &Bare, args: &Args) -> Result<Workspace, Error> {
+fn read_workspace(control: &Bare, args: &Args) -> Result<(Workspace, Vec<u8>), Error> {
     let bytes = control.workspace_yaml(&args.sha)?;
     let workspace = workspace::read(&bytes).map_err(|problems| Error::WorkspaceInvalid {
         sha: args.sha.as_str().to_owned(),
@@ -396,7 +406,7 @@ fn read_workspace(control: &Bare, args: &Args) -> Result<Workspace, Error> {
             quote(args.control_url.identifier())
         )));
     }
-    Ok(workspace)
+    Ok((workspace, bytes))
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
