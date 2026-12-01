@@ -119,6 +119,12 @@ pub enum Error {
         expected: String,
         found: String,
     },
+    /// The bare of a repo that is not the control gives another identifier than workspace.yaml.
+    RepoOriginDiffers {
+        repo: String,
+        expected: String,
+        found: String,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         workspace: String,
@@ -705,6 +711,16 @@ impl fmt::Display for Error {
                 "origin and the control copy on the host differ: the bare of the control has the origin {found}, but the URL that the host gave has the identifier {}; run wd up {} on the host again",
                 quote(expected),
                 escape(workspace)
+            ),
+            Error::RepoOriginDiffers {
+                repo,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the bare repos/{}.git has the origin {found}, but the url of the repo in workspace.yaml has the identifier {}; point the url back to that repo, or save the work in the bare and remove it, and run wd up again",
+                escape(repo),
+                quote(expected)
             ),
             Error::CommitMissing { workspace, sha } => write!(
                 f,

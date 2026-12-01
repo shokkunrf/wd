@@ -809,3 +809,150 @@ fn git_runs_on_the_bare_whatever_git_variables_the_container_has_and_uses_its_co
     );
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
+
+const HOOKS: &str = "/usr/local/wd/hooks";
+
+/// A control that lists `app` too, and the origin of `app` whose default branch is `main`, with the ID of the control commit.
+fn with_app(container: &Container) -> String {
+    container.origin("app", "main", &[("app.txt", "a")]);
+    container.control(&[("control", "develop"), ("app", "main")])
+}
+
+#[test]
+fn every_repo_of_workspace_yaml_gets_a_bare_with_its_origin_fetched_and_the_hooks_path() {
+    let container = Container::new("bares");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    for (repo, url, branch) in [
+        ("control", CONTROL_URL, "develop"),
+        ("app", "https://github.com/me/app.git", "main"),
+    ] {
+        assert_eq!(
+            container.inspect(repo, &["config", "remote.origin.url"]),
+            url
+        );
+        assert_eq!(
+            container.inspect(repo, &["config", "--get-all", "remote.origin.fetch"]),
+            "+refs/heads/*:refs/remotes/origin/*"
+        );
+        assert_eq!(
+            container.inspect(repo, &["symbolic-ref", "refs/remotes/origin/HEAD"]),
+            format!("refs/remotes/origin/{branch}")
+        );
+        assert_eq!(
+            container.inspect(repo, &["config", "--get-all", "core.hooksPath"]),
+            HOOKS
+        );
+        let hooks = container.bare(repo).join("hooks");
+        assert!(!hooks.exists() || fs::read_dir(hooks).unwrap().next().is_none());
+    }
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "origin/main"]),
+        container.inspect_origin("app", &["rev-parse", "main"])
+    );
+}
+
+#[test]
+fn a_second_run_fetches_what_origin_has_since_and_prunes_what_it_dropped() {
+    let container = Container::new("bares_again");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    let origin = container.path("origins/me/app.git");
+    container.inspect_origin("app", &["branch", "side", "main"]);
+    assert_passes(&container.up(&sha));
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "origin/side"]),
+        container.inspect("app", &["rev-parse", "origin/main"])
+    );
+    container.setup_git(&origin, &["branch", "-D", "side"]);
+    let next = container.push(&origin, "main", &[("app.txt", "b")]);
+    assert_passes(&container.up(&sha));
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "origin/main"]),
+        next
+    );
+    assert_eq!(
+        container.inspect("app", &["branch", "-r"]).lines().count(),
+        2
+    );
+    assert_eq!(
+        container.inspect("app", &["config", "--get-all", "core.hooksPath"]),
+        HOOKS
+    );
+}
+
+#[test]
+fn the_hooks_path_is_written_again_each_time() {
+    let container = Container::new("hooks_again");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    for repo in ["control", "app"] {
+        container.inspect(repo, &["config", "core.hooksPath", "/elsewhere"]);
+    }
+    assert_passes(&container.up(&sha));
+    for repo in ["control", "app"] {
+        assert_eq!(
+            container.inspect(repo, &["config", "--get-all", "core.hooksPath"]),
+            HOOKS
+        );
+    }
+}
+
+#[test]
+fn a_bare_of_a_repo_with_another_identifier_stops_naming_the_repo_and_both_identifiers() {
+    let container = Container::new("repo_other");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    container.inspect(
+        "app",
+        &[
+            "config",
+            "remote.origin.url",
+            "https://github.com/me/control.git",
+        ],
+    );
+    let text = assert_stops(
+        &container.up(&sha),
+        &[
+            "the bare repos/app.git has the origin \"github.com/me/control\"",
+            "the identifier \"github.com/me/app\"",
+        ],
+    );
+    assert!(!text.contains("wd up demo on the host again"), "{text}");
+}
+
+#[test]
+fn an_origin_of_a_repo_that_cannot_be_fetched_stops_naming_the_repo() {
+    let container = Container::new("repo_fetch");
+    let sha = with_app(&container);
+    fs::remove_dir_all(container.path("origins/me/app.git")).unwrap();
+    assert_stops(
+        &container.up(&sha),
+        &["cannot reach origin of the repo \"app\", \"https://github.com/me/app.git\""],
+    );
+    // The control was set up before it, and the repo after it was not reached.
+    assert!(container.bare("control").is_dir());
+    assert_eq!(
+        container.inspect("control", &["config", "core.hooksPath"]),
+        HOOKS
+    );
+}
+
+#[test]
+fn an_origin_that_has_no_branch_yet_is_fetched_without_a_head() {
+    let container = Container::new("empty_origin");
+    let origin = container.path("origins/me/app.git");
+    fs::create_dir_all(&origin).unwrap();
+    container.setup_git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    let sha = container.control(&[("control", "develop"), ("app", "main")]);
+    let out = container.up(&sha);
+    assert_passes(&out);
+    assert_eq!(
+        stderr(&out),
+        "wd: origin of the repo \"app\" has no default branch, so origin/HEAD is not set and the pre-push hook refuses every push in it; push a branch to origin and run wd up again\n"
+    );
+    assert_eq!(
+        container.inspect("app", &["config", "core.hooksPath"]),
+        HOOKS
+    );
+}
