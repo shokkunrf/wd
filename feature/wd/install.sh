@@ -46,7 +46,7 @@ main() {
     case $path in
     '' | /* | .. | ../* | */.. | */../*) die "payload/executables has an invalid path: $path" ;;
     esac
-    { [ -f "$NEW/$path" ] && [ ! -L "$NEW/$path" ]; } || die "payload/executables lists $path, which is not a file of the payload"
+    { [ -f "payload/$path" ] && [ ! -L "payload/$path" ] && [ -f "$NEW/$path" ] && [ ! -L "$NEW/$path" ]; } || die "payload/executables lists $path, which is not a file of the payload"
     chmod 0755 "$NEW/$path"
   done <payload/executables
   for path in wd git-credential-wd gh hooks/pre-push; do
