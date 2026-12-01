@@ -213,7 +213,7 @@ jobs:
               check_mode 644 templates/.claude/settings.json
               check_mode 644 templates/CLAUDE.md
               check_tree
-              for entry in ../wd /bin/sh missing LICENSE; do
+              for entry in ../wd /bin/sh missing LICENSE licenses/LICENSE; do
                 prepare feature-ci
                 echo "$entry" >>/tmp/feature/payload/executables
                 if install_feature >/dev/null 2>&1; then
