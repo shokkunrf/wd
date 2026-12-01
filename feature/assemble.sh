@@ -37,8 +37,12 @@ main() {
   done
 
   for source in feature/wd kit/git-credential-wd kit/gh kit/hooks/pre-push kit/templates skills; do
-    [ -e "$repo/$source" ] || [ -L "$repo/$source" ] || [ "$source" = skills ] || die "$repo/$source is missing"
-    [ -z "$(find "$repo/$source" ! -type f ! -type d 2>/dev/null)" ] || die "$source has a file that is neither a regular file nor a directory"
+    if [ ! -e "$repo/$source" ] && [ ! -L "$repo/$source" ]; then
+      [ "$source" = skills ] || die "$repo/$source is missing"
+      continue
+    fi
+    bad="$(find "$repo/$source" ! -type f ! -type d)"
+    [ -z "$bad" ] || die "$source has a file that is neither a regular file nor a directory"
   done
 
   [ ! -e "$out/wd" ] || die "$out/wd exists"

@@ -187,7 +187,8 @@ jobs:
                 [ "$(stat -c "%a %U:%G" "/usr/local/wd/$2")" = "$1 root:root" ] || fail "/usr/local/wd/$2 is not $1 root:root"
               }
               check_tree() {
-                [ -z "$(find /usr/local/wd ! -user root -o ! -group root -o -perm /022 -o ! -type f ! -type d)" ] || fail "/usr/local/wd has a file that is not root-owned, is writable by others, or is not a file or directory"
+                bad="$(find /usr/local/wd ! -user root -o ! -group root -o -perm -020 -o -perm -002 -o ! -type f ! -type d)"
+                [ -z "$bad" ] || fail "/usr/local/wd has a file that is not root-owned, is writable by others, or is not a file or directory: $bad"
                 [ ! -e /usr/local/wd.new ] || fail "/usr/local/wd.new is left"
                 [ ! -e /usr/local/wd.old ] || fail "/usr/local/wd.old is left"
               }
