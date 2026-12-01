@@ -515,7 +515,7 @@ fn without_a_running_container_of_this_root_open_stops_and_starts_nothing() {
     assert!(host.unexpected().is_empty());
     for call in host.docker_calls() {
         assert!(
-            call.starts_with("ps -a --filter label=com.docker.compose.project=wd-demo "),
+            call.starts_with("ps -a --no-trunc --filter label=com.docker.compose.project=wd-demo "),
             "{call}"
         );
     }

@@ -33,6 +33,13 @@ impl Container {
         self.state.is("running")
     }
 
+    /// Whether the container holds no process. `exited`, `created` and `dead` do not, and every other state, `paused` and `restarting` among them, may.
+    pub fn is_stopped(&self) -> bool {
+        ["exited", "created", "dead"]
+            .iter()
+            .any(|state| self.state.is(state))
+    }
+
     /// The five labels as a record, which a label that is missing or malformed fails.
     pub fn record(&self) -> Result<Record, Invalid> {
         let [control, name, identity, repos, hash] = &self.labels;
@@ -55,7 +62,16 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
         format.push_str(&format!(" {{{{urlquery (.Label \"{label}\")}}}}"));
     }
     let filter = format!("label={PROJECT_LABEL}={project}");
-    let args = ["ps", "-a", "--filter", &filter, "--format", &format];
+    // The IDs are not cut, since down hands them to docker, which looks a name up before it looks an ID prefix up.
+    let args = [
+        "ps",
+        "-a",
+        "--no-trunc",
+        "--filter",
+        &filter,
+        "--format",
+        &format,
+    ];
     let out = process::capture("docker", &args).map_err(|err| Error::DockerSpawn {
         reason: err.to_string(),
     })?;
@@ -72,6 +88,7 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
             Some(container) => containers.push(container),
             None => {
                 return Err(Error::DockerOutput {
+                    command: "ps",
                     lines: lines(&out.stdout),
                 });
             }
@@ -109,7 +126,7 @@ fn parse(line: &str) -> Option<Container> {
 }
 
 /// Undoes Go's `url.QueryEscape`: `+` is a space and `%XX` is a byte.
-fn unquote(text: &str) -> Option<String> {
+pub fn unquote(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
     while let Some(byte) = rest.next() {
@@ -171,6 +188,23 @@ mod tests {
             "0a1b running x c n i r %",
         ] {
             assert!(parse(line).is_none(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn only_exited_created_and_dead_containers_are_stopped() {
+        for (state, stopped) in [
+            ("exited", true),
+            ("created", true),
+            ("dead", true),
+            ("running", false),
+            ("paused", false),
+            ("restarting", false),
+            ("removing", false),
+            ("anything-else", false),
+        ] {
+            let container = parse(&format!("0a1b {state}      ")).unwrap();
+            assert_eq!(container.is_stopped(), stopped, "{state}");
         }
     }
 
