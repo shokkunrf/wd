@@ -63,6 +63,12 @@ jobs:
               exit 1
               ;;
           esac
+      - name: Check that the binary prints the version
+        run: |
+          if [ "$("target/$TARGET/release/wd" --version)" != "$VERSION" ]; then
+            echo "::error::the binary does not print the version $VERSION"
+            exit 1
+          fi
       - name: Download musl's COPYRIGHT
         run: |
           curl -fsSL -o "$RUNNER_TEMP/musl.tar.gz" "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz"
@@ -91,3 +97,61 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/dist"
           gh release upload "$TAG" "wd-$VERSION-$TARGET.tar.gz" SHA256SUMS install.sh
+
+  # The devcontainer CLI comes from npm without a lockfile, so it runs in a job whose token can only write packages.
+  feature:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the binary that the release job uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${TAG#v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          gh release download "$TAG" -p "wd-$version-$TARGET.tar.gz" -p SHA256SUMS
+          sha256sum -c SHA256SUMS
+          tar -xzf "wd-$version-$TARGET.tar.gz"
+      - name: Assemble the kit feature
+        run: |
+          if [ "$("$RUNNER_TEMP/dist/wd-$VERSION-$TARGET/wd" --version)" != "$VERSION" ]; then
+            echo "::error::the binary does not print the version $VERSION"
+            exit 1
+          fi
+          ../feature/assemble.sh "$RUNNER_TEMP/dist/wd-$VERSION-$TARGET/wd" "$RUNNER_TEMP/dist/wd-$VERSION-$TARGET" "$VERSION" "$RUNNER_TEMP/feature"
+          jq -e --arg version "$VERSION" '.id == "wd" and .version == $version' "$RUNNER_TEMP/feature/wd/devcontainer-feature.json"
+      - name: Install the devcontainer CLI
+        env:
+          DEVCONTAINER_CLI_VERSION: 0.90.0
+        run: |
+          npm install --prefix "$RUNNER_TEMP/devcontainer-cli" --no-audit --no-fund "@devcontainers/cli@$DEVCONTAINER_CLI_VERSION"
+          echo "$RUNNER_TEMP/devcontainer-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Publish the kit feature to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: devcontainer features publish --registry ghcr.io --namespace shokkunrf/wd "$RUNNER_TEMP/feature"
+      - name: Check that the kit feature can be pulled without credentials
+        run: |
+          fail() {
+            echo "::error::$*"
+            exit 1
+          }
+          if ! token="$(curl -fsS "https://ghcr.io/token?scope=repository:shokkunrf/wd/wd:pull" | jq -er .token)"; then
+            fail "cannot get an anonymous token from ghcr.io; the likely cause is that the package is still private after its first publish, so make it public as the release section of CLAUDE.md says, and re-run the feature job of this workflow run"
+          fi
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" -H "Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json" "https://ghcr.io/v2/shokkunrf/wd/wd/manifests/$VERSION")" || fail "cannot reach ghcr.io"
+          if [ "$code" != 200 ]; then
+            fail "ghcr.io/shokkunrf/wd/wd:$VERSION cannot be pulled without credentials (HTTP $code): make the package public as the release section of CLAUDE.md says, and re-run the feature job of this workflow run"
+          fi
