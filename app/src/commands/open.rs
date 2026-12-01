@@ -1,7 +1,11 @@
-//! `wd open <name> <instance>`: makes an instance in the container of a brought-up workspace.
+//! `wd open <name> <instance>`: makes an instance in the container of a brought-up workspace and starts its session.
+
+mod screen;
+mod session;
 
 use std::ffi::OsStr;
 
+use self::session::Session;
 use crate::args::{self, utf8};
 use crate::containers;
 use crate::error::Error;
@@ -26,11 +30,17 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
     let root = root::resolve()?;
     let name = &args.workspace;
-    scan::one(&root, name)?;
+    let found = scan::one(&root, name)?;
     running_container(&root, name)?;
     let place = Place::of(&root, name);
     logged_in(name, &place)?;
-    make_instance(&args, &place)
+    make_instance(&args, &place)?;
+    session::start(&Session {
+        workspace: args.workspace,
+        name: found.record.name,
+        instance: args.instance,
+        place,
+    })
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {

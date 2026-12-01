@@ -575,6 +575,33 @@ pub enum Error {
         stderr_cut: bool,
         stdout: Vec<Untrusted>,
     },
+    /// A tmux command in the container ended without success.
+    TmuxFailed {
+        what: &'static str,
+        session: String,
+        status: String,
+        stderr: Vec<Untrusted>,
+        stderr_cut: bool,
+    },
+    /// The session ended while the host waited for Claude Code to start.
+    ClaudeExited {
+        session: String,
+        /// The end of the last screen that was seen.
+        tail: Vec<Untrusted>,
+        cut: bool,
+    },
+    /// Claude Code asks whether to trust the folder, and the host could not answer.
+    TrustNotApproved {
+        session: String,
+        attach: String,
+    },
+    /// A screen that the host does not answer or cannot get past, so that the session is not connected when the polls run out.
+    FirstRunStuck {
+        session: String,
+        tail: Vec<Untrusted>,
+        cut: bool,
+        attach: String,
+    },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
         name: String,
@@ -1867,6 +1894,62 @@ impl fmt::Display for Error {
                     escape(instance)
                 )?;
                 write_output(f, stderr, *stderr_cut, stdout)
+            }
+            Error::TmuxFailed {
+                what,
+                session,
+                status,
+                stderr,
+                stderr_cut,
+            } => {
+                write!(
+                    f,
+                    "tmux {what} for the session {} failed with {status} in the container",
+                    quote(session)
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits standard error:\n{}", block(stderr))?;
+                    if *stderr_cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                Ok(())
+            }
+            Error::ClaudeExited { session, tail, cut } => {
+                write!(
+                    f,
+                    "claude exited right after starting, so the session {} is gone; run wd open again",
+                    quote(session)
+                )?;
+                if !tail.is_empty() {
+                    write!(f, "\nthe end of the last screen:\n{}", block(tail))?;
+                    if *cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                Ok(())
+            }
+            Error::TrustNotApproved { session, attach } => write!(
+                f,
+                "Claude Code asks whether to trust the folder in the session {} and wd could not approve it; approve it by hand in the session: {attach}",
+                quote(session)
+            ),
+            Error::FirstRunStuck {
+                session,
+                tail,
+                cut,
+                attach,
+            } => {
+                write!(
+                    f,
+                    "Claude Code shows a screen in the session {} that wd cannot get past; go through it by hand in the session: {attach}",
+                    quote(session)
+                )?;
+                write!(f, "\nthe end of the screen:\n{}", block(tail))?;
+                if *cut {
+                    write!(f, "\n{TAIL_CUT}")?;
+                }
+                Ok(())
             }
             Error::ControlCopyMissing { name, control } => write!(
                 f,
