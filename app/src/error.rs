@@ -125,6 +125,24 @@ pub enum Error {
         expected: String,
         found: String,
     },
+    /// A local branch of an instance has commits that the default branch of origin does not have.
+    BranchKept {
+        repo: String,
+        branch: String,
+        /// The default branch as `origin/<branch>`.
+        base: String,
+    },
+    /// The path for the worktree of a repo in an instance is taken by something that wd cannot take over.
+    WorktreeInTheWay {
+        repo: String,
+        path: PathBuf,
+        reason: String,
+    },
+    /// The branch that `default_ref` names is not in origin.
+    BaseMissing {
+        repo: String,
+        branch: String,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         workspace: String,
@@ -721,6 +739,27 @@ impl fmt::Display for Error {
                 "the bare repos/{}.git has the origin {found}, but the url of the repo in workspace.yaml has the identifier {}; point the url back to that repo, or save the work in the bare and remove it, and run wd up again",
                 escape(repo),
                 quote(expected)
+            ),
+            Error::BranchKept { repo, branch, base } => write!(
+                f,
+                "the branch {} of the repo {} is not contained in {}, so it cannot be moved to the base of the new worktree; merge it there, or rename or remove it in repos/{}.git, and run wd up again",
+                quote(branch),
+                quote(repo),
+                escape(base),
+                escape(repo)
+            ),
+            Error::WorktreeInTheWay { repo, path, reason } => write!(
+                f,
+                "the worktree of the repo {} cannot be made at {}, since {reason}; move what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git (git worktree unlock first if it is locked), push or merge the commits that stay on its branch, and run wd up again",
+                quote(repo),
+                quote_path(path),
+                escape(repo)
+            ),
+            Error::BaseMissing { repo, branch } => write!(
+                f,
+                "origin of the repo {} has no branch {}, which `default_ref` of the repo names; fix `default_ref` in workspace.yaml or push the branch",
+                quote(repo),
+                quote(branch)
             ),
             Error::CommitMissing { workspace, sha } => write!(
                 f,

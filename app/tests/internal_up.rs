@@ -128,6 +128,33 @@ impl Container {
             .to_owned()
     }
 
+    /// Adds a commit with `file` of `content` on top of `branch` of the origin of `repo`, and returns its ID.
+    fn advance(&self, repo: &str, branch: &str, file: &str, content: &str) -> String {
+        let origin = self.path("origins/me").join(format!("{repo}.git"));
+        let work = self.path("advance");
+        if work.exists() {
+            fs::remove_dir_all(&work).unwrap();
+        }
+        self.setup_git(
+            &self.dir,
+            &[
+                "clone",
+                "-q",
+                "-b",
+                branch,
+                origin.to_str().unwrap(),
+                work.to_str().unwrap(),
+            ],
+        );
+        fs::write(work.join(file), content).unwrap();
+        self.setup_git(&work, &["add", "-A"]);
+        self.setup_git(&work, &["commit", "-q", "-m", "next"]);
+        self.setup_git(&work, &["push", "-q", "origin", &format!("HEAD:{branch}")]);
+        self.setup_git(&work, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    }
+
     /// An origin for the control, whose workspace.yaml names `repos`, and the ID of its commit.
     fn control(&self, repos: &[(&str, &str)]) -> String {
         self.origin(
@@ -150,6 +177,7 @@ impl Container {
             .env("GIT_AUTHOR_EMAIL", "t@example.com")
             .env("GIT_COMMITTER_NAME", "t")
             .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .envs(self.git_config())
             .output()
             .unwrap();
         assert!(out.status.success(), "git {args:?}: {}", stderr(&out));
@@ -167,15 +195,90 @@ impl Container {
         .to_owned()
     }
 
+    /// The configuration that the generated compose.yaml gives the container, with the GitHub URLs rewritten to `origins/`, and with every transport but a local path refused, so that no test reaches the network whatever URL a bare has.
+    fn git_config(&self) -> Vec<(String, String)> {
+        let rewrite = format!("url.{}/.insteadOf", self.path("origins").display());
+        let entries = [
+            (rewrite.as_str(), "https://github.com/"),
+            (rewrite.as_str(), "git@github.com:"),
+            ("protocol.allow", "never"),
+            ("protocol.https.allow", "never"),
+            ("protocol.http.allow", "never"),
+            ("protocol.ssh.allow", "never"),
+            ("protocol.git.allow", "never"),
+            ("protocol.ext.allow", "never"),
+            ("protocol.file.allow", "always"),
+        ];
+        let mut env = vec![("GIT_CONFIG_COUNT".to_owned(), entries.len().to_string())];
+        for (index, (key, value)) in entries.into_iter().enumerate() {
+            env.push((format!("GIT_CONFIG_KEY_{index}"), key.to_owned()));
+            env.push((format!("GIT_CONFIG_VALUE_{index}"), value.to_owned()));
+        }
+        env
+    }
+
     /// Git on an origin of the test.
     fn inspect_origin(&self, repo: &str, args: &[&str]) -> String {
         let origin = self.path("origins/me").join(format!("{repo}.git"));
         self.setup_git(&origin, args).trim_end().to_owned()
     }
 
+    /// What `internal open` leaves: the instance `name` with a worktree on `wt/<name>` of each `(repo, branch)` made from `origin/<branch>` of the bare, and an instance.lock that records the commits.
+    fn instance(&self, name: &str, repos: &[(&str, &str)]) {
+        let mut sha = String::new();
+        for (repo, branch) in repos {
+            let bare = self.bare(repo);
+            let base = format!("refs/remotes/origin/{branch}");
+            let commit = self.inspect(repo, &["rev-parse", &base]);
+            let worktree = self.worktree(name, repo);
+            self.setup_git(
+                &self.dir,
+                &[
+                    "--git-dir",
+                    bare.to_str().unwrap(),
+                    "worktree",
+                    "add",
+                    "-q",
+                    "-b",
+                    &format!("wt/{name}"),
+                    worktree.to_str().unwrap(),
+                    &base,
+                ],
+            );
+            sha.push_str(&format!("  {repo}: {commit}\n"));
+        }
+        self.lock(
+            name,
+            &format!("created_at: 2026-09-30T12:34:56Z\nport_base: 10100\nsha:\n{sha}"),
+        );
+    }
+
+    fn lock(&self, name: &str, text: &str) {
+        let dir = self.root().join("instances").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("instance.lock"), text).unwrap();
+    }
+
+    fn read_lock(&self, name: &str) -> String {
+        fs::read_to_string(
+            self.root()
+                .join("instances")
+                .join(name)
+                .join("instance.lock"),
+        )
+        .unwrap()
+    }
+
+    fn worktree(&self, instance: &str, repo: &str) -> PathBuf {
+        self.root()
+            .join("instances")
+            .join(instance)
+            .join("repos")
+            .join(repo)
+    }
+
     /// `wd internal up` in the environment of the container, with only the variables that the generated compose.yaml gives and the seams for the tests; change them on the result.
     fn command(&self, args: &[&str]) -> Command {
-        let origins = self.path("origins");
         let mut command = Command::new(WD);
         command
             .args(["internal", "up"])
@@ -187,17 +290,7 @@ impl Container {
             .env("WD_WORKSPACE", "demo")
             .env("WD_TEST_WORKSPACES", self.path("workspaces"))
             .env("WD_TEST_TOKEN_SOCKET", self.path("run/token.sock"))
-            .env("GIT_CONFIG_COUNT", "2")
-            .env(
-                "GIT_CONFIG_KEY_0",
-                format!("url.{}/.insteadOf", origins.display()),
-            )
-            .env("GIT_CONFIG_VALUE_0", "https://github.com/")
-            .env(
-                "GIT_CONFIG_KEY_1",
-                format!("url.{}/.insteadOf", origins.display()),
-            )
-            .env("GIT_CONFIG_VALUE_1", "git@github.com:");
+            .envs(self.git_config());
         command
     }
 
@@ -955,4 +1048,435 @@ fn an_origin_that_has_no_branch_yet_is_fetched_without_a_head() {
         container.inspect("app", &["config", "core.hooksPath"]),
         HOOKS
     );
+}
+
+/// The instance.lock that `instance` writes for repos at `shas`, with `refs` between when it is not empty.
+fn lock_text(refs: &str, shas: &[(&str, &str)]) -> String {
+    let mut text = "created_at: 2026-09-30T12:34:56Z\nport_base: 10100\n".to_owned();
+    if !refs.is_empty() {
+        text.push_str(&format!("refs:\n{refs}"));
+    }
+    text.push_str("sha:\n");
+    for (repo, sha) in shas {
+        text.push_str(&format!("  {repo}: {sha}\n"));
+    }
+    text
+}
+
+#[test]
+fn a_repo_that_an_instance_does_not_know_gets_a_worktree_from_default_ref_and_an_entry_in_the_lock()
+{
+    let container = Container::new("wt_add");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    let worktree = container.worktree("work", "app");
+    assert_eq!(fs::read_to_string(worktree.join("app.txt")).unwrap(), "a");
+    assert_eq!(
+        container
+            .setup_git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .trim(),
+        "wt/work"
+    );
+    assert_eq!(
+        container
+            .setup_git(&worktree, &["rev-parse", "HEAD"])
+            .trim(),
+        base
+    );
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {base}\n")
+    );
+    assert_eq!(
+        container.inspect(
+            "app",
+            &["for-each-ref", "--format=%(upstream)", "refs/heads/wt/work"]
+        ),
+        ""
+    );
+    // Nothing is made or changed on a second run.
+    assert_passes(&container.up(&sha));
+    assert_eq!(container.read_lock("work").matches("app:").count(), 1);
+}
+
+#[test]
+fn the_worktree_starts_from_the_branch_of_default_ref_of_each_repo() {
+    let container = Container::new("wt_branch");
+    container.origin("app", "main", &[("app.txt", "a")]);
+    let origin = container.path("origins/me/app.git");
+    container.push(&origin, "feat/x", &[("app.txt", "x")]);
+    let wanted = container.inspect_origin("app", &["rev-parse", "feat/x"]);
+    let first = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&first));
+    container.instance("work", &[("control", "develop")]);
+    let sha = container.control(&[("control", "develop"), ("app", "feat/x")]);
+    assert_passes(&container.up(&sha));
+    assert!(
+        container
+            .read_lock("work")
+            .contains(&format!("  app: {wanted}\n"))
+    );
+    assert_eq!(
+        fs::read_to_string(container.worktree("work", "app").join("app.txt")).unwrap(),
+        "x"
+    );
+}
+
+#[test]
+fn every_instance_gets_the_worktrees_it_lacks_and_one_that_has_all_is_not_touched() {
+    let container = Container::new("wt_many");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("one", &[("control", "develop")]);
+    container.instance("two", &[("control", "develop")]);
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    container.instance("three", &[("control", "develop"), ("app", "main")]);
+    let full = container.read_lock("three");
+    let stamp = fs::metadata(container.root().join("instances/three/instance.lock"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_passes(&container.up(&sha));
+    for name in ["one", "two"] {
+        assert!(container.worktree(name, "app").join("app.txt").is_file());
+        assert!(container.read_lock(name).contains("  app: "), "{name}");
+    }
+    assert_eq!(container.read_lock("three"), full);
+    assert_eq!(
+        fs::metadata(container.root().join("instances/three/instance.lock"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        stamp
+    );
+}
+
+#[test]
+fn the_other_keys_of_the_lock_stay_when_it_is_written() {
+    let container = Container::new("wt_keys");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    container.lock(
+        "work",
+        &lock_text("  control: pr:7\n", &[("control", &control)]),
+    );
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    assert_eq!(
+        container.read_lock("work"),
+        lock_text(
+            "  control: pr:7\n",
+            &[("control", &control), ("app", &base)]
+        )
+    );
+}
+
+#[test]
+fn a_local_branch_that_origin_has_all_of_is_moved_and_one_with_other_commits_stops() {
+    let container = Container::new("wt_branch_kept");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    let old = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.inspect("app", &["branch", "wt/work", &old]);
+    let next = container.advance("app", "main", "app.txt", "b");
+    assert_passes(&container.up(&sha));
+    assert_eq!(container.inspect("app", &["rev-parse", "wt/work"]), next);
+    let worktree = container.worktree("work", "app");
+    assert_eq!(
+        container
+            .setup_git(&worktree, &["rev-parse", "HEAD"])
+            .trim(),
+        next
+    );
+    // A branch with a commit of its own is kept, and its worktree is not made.
+    container.inspect(
+        "app",
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    container.lock("work", &lock_text("", &[("control", &control)]));
+    let own = container.inspect(
+        "app",
+        &[
+            "commit-tree",
+            "-m",
+            "own",
+            &format!("{next}^{{tree}}"),
+            "-p",
+            &next,
+        ],
+    );
+    container.inspect("app", &["update-ref", "refs/heads/wt/work", &own]);
+    let text = assert_stops(
+        &container.up(&sha),
+        &["the branch \"wt/work\" of the repo \"app\" is not contained in origin/main"],
+    );
+    assert!(text.contains("repos/app.git"), "{text}");
+    assert!(!container.read_lock("work").contains("app:"));
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn a_worktree_that_a_stopped_run_made_without_saving_the_lock_is_recorded_by_the_next_run() {
+    let container = Container::new("wt_resume");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let dir = container.root().join("instances/work");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = container.up(&sha);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_stops(&out, &["instance.lock"]);
+    let worktree = container.worktree("work", "app");
+    assert!(worktree.join("app.txt").is_file());
+    assert_eq!(container.read_lock("work"), before);
+    // Origin has moved on since, and the worktree is recorded at the commit that it was made from.
+    let made_from = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.advance("app", "main", "app.txt", "b");
+    assert_passes(&container.up(&sha));
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {made_from}\n")
+    );
+    assert_eq!(fs::read_to_string(worktree.join("app.txt")).unwrap(), "a");
+    assert_passes(&container.up(&sha));
+    assert_eq!(container.read_lock("work").matches("app:").count(), 1);
+}
+
+/// Runs `wd internal up` while a directory is at the path of the worktree, so that the bare of the repo is there and nothing else is made, and then clears the path.
+#[allow(clippy::unwrap_used)]
+fn make_the_bare_of_app_with_the_path_taken(container: &Container, sha: &str, worktree: &Path) {
+    fs::create_dir_all(worktree).unwrap();
+    fs::write(worktree.join("mine.txt"), "").unwrap();
+    assert_stops(&container.up(sha), &["is there"]);
+    fs::remove_dir_all(worktree).unwrap();
+}
+
+#[test]
+fn a_worktree_that_a_stopped_run_made_and_the_user_deleted_is_made_again_and_recorded() {
+    let container = Container::new("wt_resume_deleted");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let dir = container.root().join("instances/work");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = container.up(&sha);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_stops(&out, &["instance.lock"]);
+    let worktree = container.worktree("work", "app");
+    assert!(worktree.join("app.txt").is_file());
+    fs::remove_dir_all(&worktree).unwrap();
+    // The bare still lists the worktree, which only `worktree prune` forgets.
+    assert!(
+        container
+            .inspect("app", &["worktree", "list", "--porcelain"])
+            .contains("prunable")
+    );
+    let made_from = container.inspect("app", &["rev-parse", "origin/main"]);
+    let out = container.up(&sha);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(worktree.join("app.txt").is_file());
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {made_from}\n")
+    );
+    assert_eq!(
+        container.inspect("app", &["rev-parse", "wt/work"]),
+        made_from
+    );
+    let listed = container.inspect("app", &["worktree", "list", "--porcelain"]);
+    assert!(!listed.contains("prunable"), "{listed}");
+    assert_eq!(listed.matches("worktree ").count(), 2, "{listed}");
+    assert_passes(&container.up(&sha));
+}
+
+#[test]
+fn a_deleted_worktree_with_a_commit_that_origin_lacks_stops_for_the_branch_and_not_for_the_path() {
+    let container = Container::new("wt_deleted_commits");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    let shown = worktree.to_str().unwrap();
+    make_the_bare_of_app_with_the_path_taken(&container, &sha, &worktree);
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.inspect(
+        "app",
+        &["worktree", "add", "-q", "-b", "wt/work", shown, &base],
+    );
+    fs::write(worktree.join("app.txt"), "mine").unwrap();
+    container.setup_git(&worktree, &["commit", "-q", "-am", "mine"]);
+    fs::remove_dir_all(&worktree).unwrap();
+    let text = assert_stops(
+        &container.up(&sha),
+        &["the branch \"wt/work\" of the repo \"app\" is not contained in"],
+    );
+    assert!(!text.contains("cannot be made at"), "{text}");
+    assert!(!worktree.exists());
+}
+
+#[test]
+fn a_locked_worktree_whose_directory_is_gone_is_in_the_way_until_it_is_unlocked() {
+    let container = Container::new("wt_locked_gone");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    let shown = worktree.to_str().unwrap();
+    make_the_bare_of_app_with_the_path_taken(&container, &sha, &worktree);
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.inspect(
+        "app",
+        &["worktree", "add", "-q", "-b", "wt/work", shown, &base],
+    );
+    container.inspect("app", &["worktree", "lock", shown]);
+    fs::remove_dir_all(&worktree).unwrap();
+    let text = assert_stops(
+        &container.up(&sha),
+        &[shown, "its directory is missing", "git worktree unlock"],
+    );
+    assert!(text.contains("repos/app.git"), "{text}");
+    assert!(!worktree.exists());
+    assert_eq!(container.read_lock("work"), before);
+    container.inspect("app", &["worktree", "unlock", shown]);
+    assert_passes(&container.up(&sha));
+    assert!(worktree.join("app.txt").is_file());
+    assert_eq!(
+        container.read_lock("work"),
+        format!("{before}  app: {base}\n")
+    );
+}
+
+#[test]
+fn a_path_that_is_taken_by_something_else_stops_naming_the_path_and_the_lock_stays() {
+    let container = Container::new("wt_in_the_way");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let before = container.read_lock("work");
+    let sha = with_app(&container);
+    let worktree = container.worktree("work", "app");
+    let shown = worktree.to_str().unwrap();
+    fs::create_dir_all(&worktree).unwrap();
+    fs::write(worktree.join("mine.txt"), "").unwrap();
+    let text = assert_stops(&container.up(&sha), &[shown, "is there"]);
+    assert!(text.contains("not a worktree"), "{text}");
+    assert_eq!(container.read_lock("work"), before);
+    fs::remove_dir_all(&worktree).unwrap();
+    // A worktree of the bare on another branch, and one with a commit that origin does not have.
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.inspect(
+        "app",
+        &["worktree", "add", "-q", "-b", "other", shown, &base],
+    );
+    let text = assert_stops(
+        &container.up(&sha),
+        &[shown, "not on the branch \"wt/work\""],
+    );
+    assert!(text.contains("repos/app.git"), "{text}");
+    container.inspect("app", &["worktree", "remove", shown]);
+    container.inspect(
+        "app",
+        &["worktree", "add", "-q", "-b", "wt/work", shown, &base],
+    );
+    fs::write(worktree.join("app.txt"), "mine").unwrap();
+    container.setup_git(&worktree, &["commit", "-q", "-am", "mine"]);
+    assert_stops(
+        &container.up(&sha),
+        &[shown, "has commits that origin/main does not have"],
+    );
+    assert_eq!(container.read_lock("work"), before);
+}
+
+#[test]
+fn an_empty_directory_at_the_path_of_a_new_worktree_is_used() {
+    let container = Container::new("wt_empty_dir");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    fs::create_dir_all(container.worktree("work", "app")).unwrap();
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    assert!(container.worktree("work", "app").join("app.txt").is_file());
+}
+
+#[test]
+fn a_default_ref_that_origin_does_not_have_stops_before_the_worktree_and_keeps_the_earlier_ones() {
+    let container = Container::new("wt_base_missing");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    container.origin("app", "main", &[("app.txt", "a")]);
+    container.origin("tool", "main", &[("tool.txt", "t")]);
+    let sha = container.control(&[("control", "develop"), ("app", "main"), ("tool", "nowhere")]);
+    assert_stops(
+        &container.up(&sha),
+        &["origin of the repo \"tool\" has no branch \"nowhere\""],
+    );
+    // The worktree of app was made and recorded, so that the next run does not make it again.
+    assert!(container.worktree("work", "app").join("app.txt").is_file());
+    assert!(container.read_lock("work").contains("  app: "));
+    assert!(!container.worktree("work", "tool").exists());
+    assert!(!container.read_lock("work").contains("tool:"));
+}
+
+#[test]
+fn an_entry_of_instances_that_is_not_an_instance_is_named_and_left_alone() {
+    let container = Container::new("wt_skipped");
+    let sha = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&sha));
+    container.instance("work", &[("control", "develop")]);
+    let instances = container.root().join("instances");
+    fs::create_dir_all(instances.join("Bad Name")).unwrap();
+    fs::create_dir_all(instances.join("nolock")).unwrap();
+    fs::create_dir_all(instances.join("broken")).unwrap();
+    fs::write(instances.join("broken/instance.lock"), "port_base: 1\n").unwrap();
+    fs::write(instances.join("file"), "").unwrap();
+    std::os::unix::fs::symlink("work", instances.join("link")).unwrap();
+    let sha = with_app(&container);
+    let out = container.up(&sha);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stderr(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 5, "{text}");
+    for (name, reason) in [
+        ("\"Bad Name\"", "its name is not a canonical name"),
+        (
+            "\"broken\"",
+            "line 1, column 12: `port_base` is 1, which is not between 10000 and 32600",
+        ),
+        ("\"file\"", "it is not a directory"),
+        ("\"link\"", "it is not a directory"),
+        ("\"nolock\"", "it has no instance.lock"),
+    ] {
+        let line = format!("wd: the entry {name} of instances/ is left alone: {reason}");
+        assert!(lines.contains(&line.as_str()), "{line}\n{text}");
+    }
+    assert!(container.worktree("work", "app").is_dir());
+    assert!(!instances.join("nolock/repos").exists());
+}
+
+#[test]
+fn a_workspace_without_instances_has_nothing_to_add() {
+    let container = Container::new("wt_none");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    assert!(!container.root().join("instances").exists());
 }
