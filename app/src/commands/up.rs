@@ -4,6 +4,7 @@ mod containers;
 mod features;
 mod generate;
 mod inspect;
+mod internal_up;
 mod jsonc;
 mod materialize;
 mod precheck;
@@ -206,11 +207,19 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             config: config.to_string_lossy().into_owned(),
         },
     )?;
-    start::run(
+    let place = start::Place {
+        folder: &folder,
+        config: &config,
+    };
+    start::run(&call_name, &place)?;
+    internal_up::run(
         &call_name,
-        &start::Place {
-            folder: &folder,
-            config: &config,
+        &place,
+        &internal_up::Call {
+            name: workspace.name(),
+            sha: &head.sha,
+            control: workspace.control(),
+            control_url: workspace.control_url(),
         },
     )
 }

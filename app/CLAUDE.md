@@ -79,6 +79,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける
 - `src/commands/up/containers.rs` — 手順7と10。compose projectのコンテナのうち、自分のrootのものを選び、別の場所のものがあれば止める。自分のrootのコンテナのラベルを記録として検査し、壊れたものがあれば止める。通ったコンテナが、生成物のハッシュと名義に合うかを判定する
 - `src/commands/up/start.rs` — 手順11。`devcontainer up`を、ホストが書いた`.devcontainer/`を作業ディレクトリにして、明示のパスで実行する。実行前にホストの1行を出し、成功では何も見せない。失敗のときだけ、標準エラーの最後の20行と、標準出力のJSONの`outcome`、`message`、`description`を引用ブロックで見せる
+- `src/commands/up/internal_up.rs` — 手順12。`devcontainer exec`で、コンテナの`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を、`up`と同じ`--workspace-folder`と`--config`で実行する。実行前にホストの1行を出す。コンテナが書いたものは、成功でも失敗でも引用ブロックで見せ、失敗では終了1で止まる
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すkitとエージェントのfeatureの参照と、controlがそれを挙げていないかの判定
 - `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
