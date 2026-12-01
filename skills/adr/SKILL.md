@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 ## 前提の解決
 
-1. controlリポのcheckoutを特定する: ワークスペース定義`../../manifest.yaml`の`control:`フィールドが示すcheckout名。解決できなければユーザーに確認する。以降のgit・gh操作はすべてこのcheckoutの中で行う。
+1. controlリポのcheckoutを特定する: `internal up`が置いたworkspace.yamlのコピー`../../.wd/workspace.yaml`の`control:`がリポ名を示し、checkoutは`repos/<リポ名>/`にある。解決できなければユーザーに確認する。以降のgit・gh操作はすべてこのcheckoutの中で行う。
 2. 引数がADRの題名。なければ議論内容から提案してユーザーに確認する。
 3. instanceに`NOTES.md`があれば読み、関連するメモをContextに反映する。
 

@@ -14,7 +14,7 @@ disable-model-invocation: true
 
 ## 手順
 
-1. controlリポのcheckoutを特定する: ワークスペース定義`../../manifest.yaml`の`control:`フィールドが示すcheckout名。解決できなければユーザーに確認する。`git -C repos/<checkout名> remote get-url origin`から`org/repo`を導出する。
+1. controlリポのcheckoutを特定する: `internal up`が置いたworkspace.yamlのコピー`../../.wd/workspace.yaml`の`control:`がリポ名を示し、checkoutは`repos/<リポ名>/`にある。解決できなければユーザーに確認する。`git -C repos/<リポ名> remote get-url origin`から`org/repo`を導出する。
 2. 本文を組み立て、一時ファイルに書く:
 
 ```markdown
