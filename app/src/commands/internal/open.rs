@@ -243,6 +243,7 @@ fn check_repo(root: &Path, repo: &Repo, instance: &Name) -> Result<Checked, Erro
                 repo: repo.name().as_str().to_owned(),
                 branch,
                 base: one.origin_ref,
+                push_makes_base: true,
                 retry: RETRY,
             }));
         }

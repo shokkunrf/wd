@@ -144,6 +144,8 @@ pub enum Error {
         branch: String,
         /// The base as `origin/<branch>`.
         base: String,
+        /// Whether pushing the branch to origin makes it the base, which is so when the base is the instance's own branch of origin and not the default branch.
+        push_makes_base: bool,
         /// The command that the user runs again once the branch is dealt with.
         retry: &'static str,
     },
@@ -911,15 +913,34 @@ impl fmt::Display for Error {
                 repo,
                 branch,
                 base,
+                push_makes_base,
                 retry,
-            } => write!(
-                f,
-                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\npush it to origin, where it becomes the base, or rename it in repos/{}.git, and run {retry} again\ndo not remove the branch while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good",
-                quote(&clip(branch, CLIP)),
-                quote(repo),
-                quote(&clip(base, CLIP)),
-                escape(repo)
-            ),
+            } => {
+                write!(
+                    f,
+                    "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\n",
+                    quote(&clip(branch, CLIP)),
+                    quote(repo),
+                    quote(&clip(base, CLIP))
+                )?;
+                if *push_makes_base {
+                    write!(
+                        f,
+                        "push the branch to origin, where it becomes the base, or rename it in repos/{}.git",
+                        escape(repo)
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "merge them into the base through a pull request, or rename the branch with git branch -m in repos/{}.git",
+                        escape(repo)
+                    )?;
+                }
+                write!(
+                    f,
+                    ", and run {retry} again\ndo not remove the branch while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good"
+                )
+            }
             Error::BranchMoved {
                 repo,
                 branch,
@@ -2082,7 +2103,7 @@ mod tests {
     fn the_errors_of_a_branch_and_a_worktree_of_internal_up_fit_in_lines_that_the_host_shows_whole()
     {
         let base = format!("origin/{}", "b".repeat(100));
-        let errors = [
+        let mut errors = vec![
             Error::WorktreeInTheWay {
                 repo: long_name(),
                 path: long_path(),
@@ -2095,13 +2116,16 @@ mod tests {
                 branch: "b".repeat(100),
                 open: true,
             },
-            Error::BranchKept {
+        ];
+        for push_makes_base in [false, true] {
+            errors.push(Error::BranchKept {
                 repo: long_name(),
                 branch: format!("wt/{}", long_name()),
-                base,
+                base: base.clone(),
+                push_makes_base,
                 retry: "wd up",
-            },
-        ];
+            });
+        }
         for err in &errors {
             assert_shows_whole(err);
         }
