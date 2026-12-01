@@ -22,7 +22,8 @@ main() {
   done
   cd "$(dirname "$0")"
   [ -d payload ] || die "payload/ is missing"
-  if [ -n "$(find payload ! -type f ! -type d)" ]; then
+  bad="$(find payload ! -type f ! -type d)"
+  if [ -n "$bad" ]; then
     die "payload/ has a file that is neither a regular file nor a directory"
   fi
 
