@@ -143,6 +143,17 @@ pub enum Error {
         repo: String,
         branch: String,
     },
+    /// The repos that workspace.yaml no longer has hold work that is not saved.
+    UnsavedWork {
+        /// A repo and an instance whose worktree has a change.
+        dirty: Vec<(String, String)>,
+        /// The repos whose bare has a commit that is nowhere else.
+        unpushed: Vec<String>,
+        /// A repo and a worktree of its bare that wd does not remove, which holds the bare.
+        worktrees: Vec<(String, PathBuf)>,
+        /// This run has taken worktrees of these repos out of the instances before it stopped.
+        worktrees_removed: bool,
+    },
     /// The commit that the host read is not in the bare of the control after the fetch.
     CommitMissing {
         workspace: String,
@@ -761,6 +772,52 @@ impl fmt::Display for Error {
                 quote(repo),
                 quote(branch)
             ),
+            Error::UnsavedWork {
+                dirty,
+                unpushed,
+                worktrees,
+                worktrees_removed,
+            } => {
+                let outcome = if *worktrees_removed {
+                    "so the bares of them are not removed, although the worktrees of the instances that had no change are removed already"
+                } else {
+                    "so they are not removed"
+                };
+                write!(
+                    f,
+                    "there is work that is not saved, or a worktree that wd does not remove, in repos that workspace.yaml does not have any more, {outcome}; save the work or push it, remove the worktrees, and run wd up again"
+                )?;
+                let lines = dirty
+                    .iter()
+                    .map(|(repo, instance)| {
+                        format!(
+                            "the worktree of the repo {} in the instance {} has changes",
+                            quote(repo),
+                            quote(instance)
+                        )
+                    })
+                    .chain(unpushed.iter().map(|repo| {
+                        format!(
+                            "the repo {} has commits that origin does not have",
+                            quote(repo)
+                        )
+                    }))
+                    .chain(worktrees.iter().map(|(repo, path)| {
+                        format!(
+                            "the repo {} has the worktree {}, which wd does not remove",
+                            quote(repo),
+                            quote_path(path)
+                        )
+                    }));
+                for line in lines.clone().take(DETAIL_LINES) {
+                    write!(f, "\n{line}")?;
+                }
+                let hidden = lines.count().saturating_sub(DETAIL_LINES);
+                if hidden > 0 {
+                    write!(f, "\n{}", more_lines(hidden))?;
+                }
+                Ok(())
+            }
             Error::CommitMissing { workspace, sha } => write!(
                 f,
                 "origin and the control copy on the host differ: the commit {} is not in the bare of the control after the fetch; run wd up {} on the host again",

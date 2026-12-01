@@ -422,6 +422,12 @@ pub fn write_replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), WriteEr
     std::fs::rename(&temp, path).map_err(WriteError::Io)
 }
 
+/// Renames `from` to `to`, which an empty directory may be at, without following a symlink at either.
+#[allow(clippy::disallowed_methods)]
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::rename(from, to)
+}
+
 /// Removes a regular file that is there, without following a symlink.
 #[allow(clippy::disallowed_methods)]
 pub fn remove_file(path: &Path) -> io::Result<()> {

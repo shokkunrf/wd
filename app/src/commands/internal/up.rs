@@ -1,13 +1,13 @@
 //! `wd internal up <name> <SHA> <control repo> <control URL>`: sets up the shared bares and the instances of the workspace in the container.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::bare::{Bare, Origin};
+use crate::bare::{Bare, Origin, same_path};
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::executable;
-use crate::fs;
+use crate::fs::{self, Kind};
 use crate::git_version;
 use crate::instance::{self, Instance};
 use crate::location::{self, Runs};
@@ -61,8 +61,12 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             skipped.name, skipped.reason
         ));
     }
+    let removed = removed_repos(&root, &declared)?;
+    check_saved(&root, &removed, &listing.instances)?;
     set_up_bares(&root, &declared, &control)?;
     add_worktrees(&root, &declared, &mut listing.instances)?;
+    remove_leftovers(&root)?;
+    remove_repos(&root, &removed, &mut listing.instances)?;
     Ok(())
 }
 
@@ -86,14 +90,118 @@ fn control_bare(root: &Path, workspace: &Name, args: &Args) -> Result<Bare, Erro
     Ok(bare)
 }
 
-/// Whether something is at `path` that git would not make a worktree in, which is anything but an empty directory.
-fn taken(path: &Path) -> Result<bool, Error> {
-    let present = fs::entry_exists(path).map_err(|err| Error::Filesystem {
+/// Step 8, the first part: the repos that have a bare, and that workspace.yaml does not have any more. An entry of `repos/` that is not named `<repo>.git` is left alone.
+fn removed_repos(root: &Path, declared: &Workspace) -> Result<Vec<Name>, Error> {
+    let dir = root.join("repos");
+    let entries = fs::list_dir(&dir).map_err(|err| Error::dir("list", &dir, err))?;
+    let mut removed = Vec::new();
+    for (entry, kind) in entries {
+        let repo = entry
+            .to_str()
+            .and_then(|text| text.strip_suffix(".git"))
+            .and_then(|text| Name::parse(text).ok());
+        match repo {
+            Some(repo) if kind == Kind::Dir => {
+                if !declared.repos().iter().any(|own| *own.name() == repo) {
+                    removed.push(repo);
+                }
+            }
+            _ if kind == Kind::Dir && Bare::leftover_repo(&entry).is_some() => {}
+            _ => output::notice(&format!(
+                "the entry {} of repos/ is not the bare repo of a repo and is left alone",
+                quote(&entry.to_string_lossy())
+            )),
+        }
+    }
+    Ok(removed)
+}
+
+/// What of the removed repos is not saved, or would be lost with the bare.
+#[derive(Default)]
+struct Unsaved {
+    dirty: Vec<(String, String)>,
+    unpushed: Vec<String>,
+    worktrees: Vec<(String, PathBuf)>,
+}
+
+impl Unsaved {
+    /// `worktrees_removed` tells that this run has taken worktrees of the repos out of the instances already.
+    fn stop(self, worktrees_removed: bool) -> Result<(), Error> {
+        if self.dirty.is_empty() && self.unpushed.is_empty() && self.worktrees.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::UnsavedWork {
+                dirty: self.dirty,
+                unpushed: self.unpushed,
+                worktrees: self.worktrees,
+                worktrees_removed,
+            })
+        }
+    }
+}
+
+/// Step 8, the second part: none of the removed repos has a change in a worktree, a commit that only the bare has, a worktree of the bare that is not one of the instances that were read, or a locked worktree.
+fn check_saved(root: &Path, removed: &[Name], instances: &[Instance]) -> Result<(), Error> {
+    let mut found = Unsaved::default();
+    for repo in removed {
+        look_for_unsaved(root, repo, instances, &mut found)?;
+    }
+    found.stop(false)
+}
+
+fn look_for_unsaved(
+    root: &Path,
+    repo: &Name,
+    instances: &[Instance],
+    found: &mut Unsaved,
+) -> Result<(), Error> {
+    let bare = Bare::new(root, repo);
+    let mut known = Vec::new();
+    for instance in instances {
+        let worktree = instance.worktree(root, repo);
+        if exists(&worktree)? && bare.is_dirty(&worktree)? {
+            found.dirty.push((
+                repo.as_str().to_owned(),
+                instance.name().as_str().to_owned(),
+            ));
+        }
+        known.push(worktree);
+    }
+    if bare.has_unpushed(&bases(instances, repo).iter().collect::<Vec<_>>())? {
+        found.unpushed.push(repo.as_str().to_owned());
+    }
+    for worktree in bare.worktrees()? {
+        // A locked worktree stays whoever it is of, since git will not remove it, and a stop after other worktrees are removed would be a partial removal.
+        if worktree.locked
+            || (!worktree.prunable && !known.iter().any(|path| same_path(path, &worktree.path)))
+        {
+            found
+                .worktrees
+                .push((repo.as_str().to_owned(), worktree.path));
+        }
+    }
+    Ok(())
+}
+
+/// The commits that the instances made the worktrees of `repo` from, which are not work of anyone.
+fn bases(instances: &[Instance], repo: &Name) -> Vec<CommitId> {
+    instances
+        .iter()
+        .filter_map(|instance| instance.lock.sha(repo).cloned())
+        .collect()
+}
+
+fn exists(path: &Path) -> Result<bool, Error> {
+    fs::entry_exists(path).map_err(|err| Error::Filesystem {
         action: "check",
         path: path.to_owned(),
         reason: err.to_string(),
-    })?;
-    Ok(present && !matches!(fs::list_dir(path), Ok(entries) if entries.is_empty()))
+    })
+}
+
+/// Whether something is at `path` that git would not make a worktree in, which is anything but an empty directory.
+fn taken(path: &Path) -> Result<bool, Error> {
+    Ok(exists(path)? && !matches!(fs::list_dir(path), Ok(entries) if entries.is_empty()))
 }
 
 /// Step 10: each instance has a worktree of each repo that its instance.lock does not know, from `origin/<branch>` of `default_ref`, and the lock then has the commit. The lock is written after each worktree. A stop between the two leaves a worktree that the next run records in the lock when it is on the branch of the instance at a commit that origin has, and a directory that is gone since then leaves a stale entry, which is forgotten before the worktree is made again.
@@ -166,6 +274,71 @@ fn add_worktrees(
             instance.lock.add_sha(repo.name().clone(), sha);
             instance.save(root)?;
         }
+    }
+    Ok(())
+}
+
+/// Step 11, the first part: what an earlier run left of a bare that it was removing is removed.
+fn remove_leftovers(root: &Path) -> Result<(), Error> {
+    let dir = root.join("repos");
+    let entries = fs::list_dir(&dir).map_err(|err| Error::dir("list", &dir, err))?;
+    for (entry, kind) in entries {
+        if kind == Kind::Dir
+            && let Some(repo) = Bare::leftover_repo(&entry)
+        {
+            output::notice(&format!(
+                "the entry {} of repos/ is what a removal of the bare of the repo {} left, and it is removed",
+                quote(&entry.to_string_lossy()),
+                quote(repo.as_str())
+            ));
+            Bare::new(root, &repo).remove_leftover()?;
+        }
+    }
+    Ok(())
+}
+
+/// Step 11, the second part: the worktrees of the removed repos are taken out of every instance, then the bare is removed and the repo is taken out of every instance.lock. What step 8 checked is checked again before anything of the repo is removed and again before its bare is, since fetching and the other repos take time. The lock keeps the commit that each worktree was made from until the last check has passed, since a stop there must leave those commits counted as saved.
+fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Result<(), Error> {
+    for repo in removed {
+        let bare = Bare::new(root, repo);
+        let mut found = Unsaved::default();
+        look_for_unsaved(root, repo, instances, &mut found)?;
+        found.stop(false)?;
+        let mut worktrees_removed = false;
+        for instance in instances.iter() {
+            let worktree = instance.worktree(root, repo);
+            if exists(&worktree)? {
+                if !bare.remove_worktree(&worktree)? {
+                    return Err(Error::UnsavedWork {
+                        dirty: vec![(
+                            repo.as_str().to_owned(),
+                            instance.name().as_str().to_owned(),
+                        )],
+                        unpushed: Vec::new(),
+                        worktrees: Vec::new(),
+                        worktrees_removed,
+                    });
+                }
+                worktrees_removed = true;
+            }
+        }
+        bare.prune_worktrees()?;
+        let mut found = Unsaved::default();
+        if bare.has_unpushed(&bases(instances, repo).iter().collect::<Vec<_>>())? {
+            found.unpushed.push(repo.as_str().to_owned());
+        }
+        for worktree in bare.worktrees()? {
+            found
+                .worktrees
+                .push((repo.as_str().to_owned(), worktree.path));
+        }
+        found.stop(worktrees_removed)?;
+        for instance in instances.iter_mut() {
+            if instance.lock.remove(repo) {
+                instance.save(root)?;
+            }
+        }
+        bare.remove()?;
     }
     Ok(())
 }

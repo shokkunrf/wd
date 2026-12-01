@@ -294,6 +294,19 @@ impl Container {
         command
     }
 
+    /// Puts a git on PATH that runs the real git and then `after`, a piece of shell that looks at `$*`.
+    fn wrap_git(&self, after: &str) {
+        let git = self.path("bin/git");
+        fs::remove_file(&git).unwrap();
+        write_executable(
+            &git,
+            &format!(
+                "#!/bin/sh\n{} \"$@\"\nstatus=$?\n{after}\nexit $status\n",
+                real_git().display()
+            ),
+        );
+    }
+
     /// Puts a git on PATH that answers `--version` with `script`, a piece of shell, and is the real git otherwise.
     fn fake_git_version(&self, script: &str) {
         let git = self.path("bin/git");
@@ -348,6 +361,10 @@ fn real_git() -> PathBuf {
 #[allow(clippy::unwrap_used)]
 fn stderr(out: &Output) -> String {
     String::from_utf8(out.stderr.clone()).unwrap()
+}
+
+fn quote(path: &Path) -> String {
+    format!("\"{}\"", path.display())
 }
 
 fn assert_passes(out: &Output) {
@@ -1479,4 +1496,498 @@ fn a_workspace_without_instances_has_nothing_to_add() {
     let sha = with_app(&container);
     assert_passes(&container.up(&sha));
     assert!(!container.root().join("instances").exists());
+}
+
+/// Brings a workspace with `control` and `app` up, with the instances `names` that have a worktree of both, and returns the commit of a control that no longer lists `app`.
+fn without_app(container: &Container, names: &[&str]) -> String {
+    let sha = with_app(container);
+    assert_passes(&container.up(&sha));
+    for name in names {
+        container.instance(name, &[("control", "develop"), ("app", "main")]);
+    }
+    container.control(&[("control", "develop")])
+}
+
+#[test]
+fn a_repo_that_workspace_yaml_dropped_loses_its_worktrees_its_lock_entries_and_its_bare() {
+    let container = Container::new("rm_all");
+    let next = without_app(&container, &["one", "two"]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    let app = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.lock(
+        "one",
+        &lock_text("  app: pr:3\n", &[("control", &control), ("app", &app)]),
+    );
+    // Origin of the dropped repo is not asked for anything.
+    fs::remove_dir_all(container.path("origins/me/app.git")).unwrap();
+    let out = container.up(&next);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stderr.is_empty(), "{}", stderr(&out));
+    assert!(!container.bare("app").exists());
+    for name in ["one", "two"] {
+        assert!(!container.worktree(name, "app").exists());
+        assert!(
+            container
+                .worktree(name, "control")
+                .join("workspace.yaml")
+                .is_file()
+        );
+    }
+    assert_eq!(
+        container.read_lock("one"),
+        lock_text("", &[("control", &control)])
+    );
+    assert!(!container.read_lock("two").contains("app"));
+    assert!(container.read_lock("two").contains("port_base: 10100"));
+    // The control no longer lists the worktree of the dropped repo.
+    assert_eq!(
+        container
+            .inspect("control", &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        3
+    );
+    assert_passes(&container.up(&next));
+}
+
+#[test]
+fn a_dropped_repo_without_instances_loses_only_its_bare() {
+    let container = Container::new("rm_bare");
+    let next = without_app(&container, &[]);
+    assert_passes(&container.up(&next));
+    assert!(!container.bare("app").exists());
+    assert!(container.bare("control").is_dir());
+}
+
+#[test]
+fn a_change_in_a_worktree_of_a_dropped_repo_stops_naming_the_repo_and_the_instance_and_removes_nothing()
+ {
+    let container = Container::new("rm_dirty");
+    let next = without_app(&container, &["one", "two"]);
+    let lock = container.read_lock("one");
+    fs::write(container.worktree("one", "app").join("app.txt"), "changed").unwrap();
+    let text = assert_stops(
+        &container.up(&next),
+        &["the worktree of the repo \"app\" in the instance \"one\" has changes"],
+    );
+    assert!(!text.contains("\"two\""), "{text}");
+    assert_eq!(container.read_lock("one"), lock);
+    assert!(container.worktree("two", "app").join("app.txt").is_file());
+    assert!(container.bare("app").is_dir());
+    fs::write(container.worktree("one", "app").join("app.txt"), "a").unwrap();
+    fs::write(
+        container.worktree("two", "app").join("new.txt"),
+        "untracked",
+    )
+    .unwrap();
+    assert_stops(
+        &container.up(&next),
+        &["the worktree of the repo \"app\" in the instance \"two\" has changes"],
+    );
+    assert!(container.worktree("one", "app").join("app.txt").is_file());
+}
+
+#[test]
+fn work_that_only_the_bare_has_stops_the_removal_and_nothing_else_is_done_before_it() {
+    let container = Container::new("rm_unpushed");
+    without_app(&container, &["one"]);
+    let worktree = container.worktree("one", "app");
+    fs::write(worktree.join("app.txt"), "mine").unwrap();
+    container.setup_git(&worktree, &["commit", "-q", "-am", "mine"]);
+    // A repo that the new workspace.yaml adds is not made before the check.
+    container.origin("tool", "main", &[("tool.txt", "t")]);
+    let next_with_tool = container.control(&[("control", "develop"), ("tool", "main")]);
+    let text = assert_stops(
+        &container.up(&next_with_tool),
+        &["the repo \"app\" has commits that origin does not have"],
+    );
+    assert!(!text.contains("has changes"), "{text}");
+    assert!(!container.bare("tool").exists());
+    assert!(container.bare("app").is_dir());
+    // Pushed, the work is saved, and the tracking branch of origin is updated by the push.
+    container.setup_git(
+        &worktree,
+        &["push", "-q", "origin", "HEAD:refs/heads/wt/one"],
+    );
+    let next = container.control(&[("control", "develop")]);
+    assert_passes(&container.up(&next));
+    assert!(!container.bare("app").exists());
+}
+
+#[test]
+fn a_commit_on_another_branch_or_in_the_stash_of_the_bare_is_work_that_is_not_saved() {
+    let container = Container::new("rm_other_refs");
+    let next = without_app(&container, &["one"]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let own = container.inspect(
+        "app",
+        &[
+            "commit-tree",
+            "-m",
+            "own",
+            &format!("{tip}^{{tree}}"),
+            "-p",
+            &tip,
+        ],
+    );
+    for reference in ["refs/heads/side", "refs/stash", "refs/tags/t"] {
+        container.inspect("app", &["update-ref", reference, &own]);
+        assert_stops(
+            &container.up(&next),
+            &["the repo \"app\" has commits that origin does not have"],
+        );
+        container.inspect("app", &["update-ref", "-d", reference]);
+    }
+    assert_passes(&container.up(&next));
+}
+
+#[test]
+fn the_commit_that_the_lock_records_is_not_work_even_when_no_ref_of_origin_has_it() {
+    let container = Container::new("rm_base");
+    let next = without_app(&container, &[]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let base = container.inspect(
+        "app",
+        &[
+            "commit-tree",
+            "-m",
+            "base",
+            &format!("{tip}^{{tree}}"),
+            "-p",
+            &tip,
+        ],
+    );
+    container.inspect("app", &["update-ref", "refs/heads/wt/one", &base]);
+    let control = container.inspect("control", &["rev-parse", "origin/develop"]);
+    container.lock("one", &lock_text("", &[("control", &control)]));
+    assert_stops(
+        &container.up(&next),
+        &["the repo \"app\" has commits that origin does not have"],
+    );
+    container.lock(
+        "one",
+        &lock_text("", &[("control", &control), ("app", &base)]),
+    );
+    assert_passes(&container.up(&next));
+    assert!(!container.bare("app").exists());
+    assert_eq!(
+        container.read_lock("one"),
+        lock_text("", &[("control", &control)])
+    );
+}
+
+#[test]
+fn an_untracked_file_is_a_change_whatever_show_untracked_files_says() {
+    let container = Container::new("rm_untracked");
+    let next = without_app(&container, &["one"]);
+    container.inspect("app", &["config", "status.showUntrackedFiles", "no"]);
+    let new = container.worktree("one", "app").join("new.txt");
+    fs::write(&new, "untracked").unwrap();
+    assert_stops(
+        &container.up(&next),
+        &["the worktree of the repo \"app\" in the instance \"one\" has changes"],
+    );
+    assert!(new.is_file() && container.bare("app").is_dir());
+}
+
+#[test]
+fn a_worktree_of_a_dropped_repo_that_wd_does_not_know_stops_naming_its_path_and_removes_nothing() {
+    let container = Container::new("rm_foreign");
+    let next = without_app(&container, &["one", "Upper"]);
+    let base = container.inspect("app", &["rev-parse", "origin/main"]);
+    container.instance("two", &[("control", "develop"), ("app", "main")]);
+    container.lock(
+        "two",
+        &fs::read_to_string(container.root().join("instances/two/instance.lock"))
+            .unwrap()
+            .replace("port_base: 10100", "port_base: 1"),
+    );
+    fs::write(container.worktree("two", "app").join("new.txt"), "mine").unwrap();
+    let elsewhere = container.path("elsewhere");
+    container.inspect(
+        "app",
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            elsewhere.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let out = container.up(&next);
+    let text = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    for part in [
+        "wd: the entry \"two\" of instances/ is left alone",
+        "wd: the entry \"Upper\" of instances/ is left alone",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    let text = assert_stops(
+        &Output {
+            stderr: text
+                .lines()
+                .skip_while(|line| !line.starts_with("wd: error: "))
+                .map(|line| format!("{line}\n"))
+                .collect::<String>()
+                .into_bytes(),
+            ..out
+        },
+        &[
+            &format!(
+                "has the worktree {}",
+                quote(&container.worktree("two", "app"))
+            ),
+            &format!(
+                "has the worktree {}",
+                quote(&container.worktree("Upper", "app"))
+            ),
+            &format!("has the worktree {}", quote(&elsewhere)),
+            "which wd does not remove",
+        ],
+    );
+    assert!(!text.contains("\"one\""), "{text}");
+    assert!(container.bare("app").is_dir());
+    for path in [
+        container.worktree("one", "app"),
+        container.worktree("two", "app").join("new.txt"),
+        container.worktree("Upper", "app"),
+        elsewhere,
+    ] {
+        assert!(path.exists(), "{}", path.display());
+    }
+    assert!(container.read_lock("one").contains("app:"));
+}
+
+#[test]
+fn a_locked_worktree_whose_directory_is_gone_stops_before_anything_is_removed() {
+    let container = Container::new("rm_stays");
+    let next = without_app(&container, &["one", "two"]);
+    let locked = container.worktree("two", "app");
+    container.inspect("app", &["worktree", "lock", locked.to_str().unwrap()]);
+    fs::remove_dir_all(&locked).unwrap();
+    let lock = container.read_lock("one");
+    let text = assert_stops(
+        &container.up(&next),
+        &[&format!("has the worktree {}", quote(&locked))],
+    );
+    assert!(!text.contains("already"), "{text}");
+    assert!(container.bare("app").is_dir());
+    assert!(container.worktree("one", "app").is_dir());
+    assert_eq!(container.read_lock("one"), lock);
+    assert!(container.read_lock("two").contains("app:"));
+    container.inspect("app", &["worktree", "unlock", locked.to_str().unwrap()]);
+    assert_passes(&container.up(&next));
+    assert!(!container.bare("app").exists());
+}
+
+#[test]
+fn a_locked_worktree_of_an_instance_stops_naming_it_before_any_other_worktree_is_removed() {
+    let container = Container::new("rm_locked");
+    let next = without_app(&container, &["one", "two"]);
+    let locked = container.worktree("two", "app");
+    container.inspect("app", &["worktree", "lock", locked.to_str().unwrap()]);
+    let lock = container.read_lock("one");
+    let text = assert_stops(
+        &container.up(&next),
+        &[&format!("has the worktree {}", quote(&locked))],
+    );
+    assert!(!text.contains("already"), "{text}");
+    assert!(container.bare("app").is_dir() && locked.is_dir());
+    assert!(container.worktree("one", "app").is_dir());
+    assert_eq!(container.read_lock("one"), lock);
+    container.inspect("app", &["worktree", "unlock", locked.to_str().unwrap()]);
+    assert_passes(&container.up(&next));
+    assert!(!container.bare("app").exists());
+}
+
+#[test]
+fn work_that_appears_in_the_bare_right_before_it_goes_stops_and_keeps_the_lock_entries() {
+    let container = Container::new("rm_last");
+    let next = without_app(&container, &["one", "two"]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let own = container.inspect(
+        "app",
+        &[
+            "commit-tree",
+            "-m",
+            "own",
+            &format!("{tip}^{{tree}}"),
+            "-p",
+            &tip,
+        ],
+    );
+    let bare = container.bare("app");
+    // The commit appears once, after `worktree prune`, which is the last git call before the final check.
+    let done = container.path("run/injected");
+    container.wrap_git(&format!(
+        "case \"$*\" in *\"repos/app.git worktree prune\"*) [ -e {done} ] || {{ : > {done}; {git} --git-dir {bare} update-ref refs/heads/side {own}; }} ;; esac",
+        done = done.display(),
+        git = real_git().display(),
+        bare = bare.display()
+    ));
+    let lock = container.read_lock("one");
+    let text = assert_stops(
+        &container.up(&next),
+        &[
+            "the repo \"app\" has commits that origin does not have",
+            "the bares of them are not removed, although the worktrees of the instances that had no change are removed already",
+        ],
+    );
+    assert!(!text.contains("has changes"), "{text}");
+    assert!(bare.is_dir());
+    for name in ["one", "two"] {
+        assert!(!container.worktree(name, "app").exists());
+        assert!(container.read_lock(name).contains(&format!("app: {tip}")));
+    }
+    assert_eq!(container.read_lock("one"), lock);
+    assert_eq!(container.inspect("app", &["rev-parse", "side"]), own);
+    // The work is saved by hand, and origin has since lost the commit that the instances started from, as an earlier fetch of the repo would have shown.
+    container.inspect("app", &["update-ref", "-d", "refs/heads/side"]);
+    let rewritten = container.inspect(
+        "app",
+        &["commit-tree", "-m", "rewritten", &format!("{tip}^{{tree}}")],
+    );
+    container.inspect(
+        "app",
+        &["update-ref", "refs/remotes/origin/main", &rewritten],
+    );
+    let out = container.up(&next);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!bare.exists());
+    assert!(!container.read_lock("one").contains("app"));
+    assert!(!container.read_lock("two").contains("app"));
+}
+
+#[test]
+fn work_that_appears_in_the_bare_while_another_repo_is_fetched_is_found_before_the_bare_goes() {
+    let container = Container::new("rm_late");
+    without_app(&container, &["one"]);
+    container.origin("tool", "main", &[("tool.txt", "t")]);
+    let with_tool = container.control(&[("control", "develop"), ("tool", "main")]);
+    let tip = container.inspect("app", &["rev-parse", "origin/main"]);
+    let own = container.inspect(
+        "app",
+        &[
+            "commit-tree",
+            "-m",
+            "own",
+            &format!("{tip}^{{tree}}"),
+            "-p",
+            &tip,
+        ],
+    );
+    let bare = container.bare("app");
+    container.wrap_git(&format!(
+        "case \"$*\" in *\"repos/tool.git fetch\"*) {} --git-dir {} update-ref refs/heads/side {own} ;; esac",
+        real_git().display(),
+        bare.display()
+    ));
+    let text = assert_stops(
+        &container.up(&with_tool),
+        &["the repo \"app\" has commits that origin does not have"],
+    );
+    assert!(!text.contains("has changes"), "{text}");
+    assert!(bare.is_dir() && container.worktree("one", "app").is_dir());
+    assert!(container.read_lock("one").contains("app:"));
+    assert_eq!(container.inspect("app", &["rev-parse", "side"]), own);
+}
+
+#[test]
+fn a_worktree_path_that_is_a_file_or_a_dangling_symlink_is_named_in_the_error() {
+    let container = Container::new("rm_not_dir");
+    let next = without_app(&container, &["one"]);
+    let worktree = container.worktree("one", "app");
+    let shown = worktree.to_str().unwrap();
+    container.inspect("app", &["worktree", "remove", "--force", shown]);
+    fs::write(&worktree, "").unwrap();
+    let text = assert_stops(&container.up(&next), &[shown]);
+    assert!(!text.contains("install git"), "{text}");
+    fs::remove_file(&worktree).unwrap();
+    std::os::unix::fs::symlink("nowhere", &worktree).unwrap();
+    let text = assert_stops(&container.up(&next), &[shown]);
+    assert!(!text.contains("install git"), "{text}");
+    assert!(container.bare("app").is_dir());
+}
+
+#[test]
+fn what_a_stopped_removal_left_of_a_bare_is_removed_and_is_not_a_bare() {
+    let container = Container::new("rm_leftover");
+    let next = without_app(&container, &["one"]);
+    let leftover = container.root().join("repos/app.git.removing");
+    fs::create_dir_all(leftover.join("objects")).unwrap();
+    fs::write(leftover.join("HEAD"), "").unwrap();
+    let before = container.read_lock("one");
+    let out = container.up(&next);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "wd: the entry \"app.git.removing\" of repos/ is what a removal of the bare of the repo \"app\" left, and it is removed\n"
+    );
+    assert!(!leftover.exists() && !container.bare("app").exists());
+    assert_ne!(container.read_lock("one"), before);
+    let repos: Vec<String> = fs::read_dir(container.root().join("repos"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(repos, ["control.git"]);
+}
+
+#[test]
+fn the_details_of_the_work_that_is_not_saved_are_cut_to_fifteen_lines() {
+    let container = Container::new("rm_many");
+    let names: Vec<String> = (0..20).map(|n| format!("i{n:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let next = without_app(&container, &refs);
+    for name in &names {
+        fs::write(container.worktree(name, "app").join("app.txt"), "changed").unwrap();
+    }
+    let text = assert_stops(
+        &container.up(&next),
+        &["has changes", "wd: error: and 5 more"],
+    );
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 17, "{text}");
+    assert!(
+        lines[0].contains("there is work that is not saved"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_entry_of_repos_that_is_not_the_bare_of_a_repo_is_named_and_left_alone() {
+    let container = Container::new("rm_entries");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    let repos = container.root().join("repos");
+    fs::create_dir_all(repos.join("Upper.git")).unwrap();
+    fs::create_dir_all(repos.join("plain")).unwrap();
+    fs::write(repos.join("notes.txt"), "").unwrap();
+    std::os::unix::fs::symlink("app.git", repos.join("link.git")).unwrap();
+    let out = container.up(&sha);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stderr(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    for name in ["Upper.git", "link.git", "notes.txt", "plain"] {
+        let line = format!(
+            "wd: the entry \"{name}\" of repos/ is not the bare repo of a repo and is left alone"
+        );
+        assert!(lines.contains(&line.as_str()), "{line}\n{text}");
+    }
+    assert!(repos.join("Upper.git").is_dir() && repos.join("notes.txt").is_file());
+}
+
+#[test]
+fn a_directory_of_a_dropped_name_that_is_not_a_repo_stops_with_what_git_says() {
+    let container = Container::new("rm_not_repo");
+    let sha = with_app(&container);
+    assert_passes(&container.up(&sha));
+    fs::create_dir_all(container.bare("stray")).unwrap();
+    assert_stops(
+        &container.up(&sha),
+        &["git rev-list failed in", "repos/stray.git"],
+    );
 }

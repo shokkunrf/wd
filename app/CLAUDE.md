@@ -91,7 +91,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/internal/credential.rs` — `internal credential <操作>`。gitのcredential helper。`get`で、`protocol=https`かつ`host=github.com`のときだけ、発行ソケットのトークンを`username=x-access-token`と`password`で返す。それ以外の操作とhostには何も返さない
 - `src/commands/internal/gh.rs` — `internal gh [<引数>…]`。`/wd/token.sock`がソケットとしてあれば、トークンを`GH_TOKEN`に載せ、無ければそのまま、実体の`gh`に`exec`で替わる。引数は`--version`のようなオプションも含めてそのまま渡し、終了コードと入出力は実体のものになる。`exec`がEACCESで失敗したら、execvpと同じに`PATH`の次の候補を試す
 - `src/commands/internal/pre_push.rs` — `internal pre-push <remote> <url>`。gitがhookの標準入力に渡す行の転送先のrefを読む（ローカルのrefだけが空白を含んでよい）。hookの環境の`GIT_DIR`が指すrepoの`origin/HEAD`が指すブランチへのpushを拒む。`--git-dir`でのpushでも、作業ディレクトリのrepoではなくpush先のrepoで判定するためである。`GIT_DIR`が無いときと、`origin/HEAD`が決まらないときは、どのpushも判定できないので拒む
-- `src/commands/internal/up.rs` — `internal up <name> <SHA> <controlのリポ名> <controlのURL>`。引数を書式で検査し、`<name>`が`WD_WORKSPACE`と同じことと、`git`と`gh`と`tmux`がPATHにあることと、`git --version`が2.36以上であることと、発行ソケットに接続できることを確かめる。根は`/workspaces/<name>`で、controlのbareを揃えてfetchし、`<SHA>`の`workspace.yaml`を読んで検査し、repos[]の各リポのbareを揃えてfetchし、`core.hooksPath`を書き、instance.lockの`sha`に無いリポのworktreeを各instanceに足す（lockの保存で止まった跡で、instanceのブランチのworktreeがoriginにあるcommitで既にあれば、足さずにlockへ記録する。その後でディレクトリが消えていれば、残ったentryを`worktree prune`で忘れて足し直す）
+- `src/commands/internal/up.rs` — `internal up <name> <SHA> <controlのリポ名> <controlのURL>`。引数を書式で検査し、`<name>`が`WD_WORKSPACE`と同じことと、`git`と`gh`と`tmux`がPATHにあることと、`git --version`が2.36以上であることと、発行ソケットに接続できることを確かめる。根は`/workspaces/<name>`で、controlのbareを揃えてfetchし、`<SHA>`の`workspace.yaml`を読んで検査し、repos[]の各リポのbareを揃えてfetchし、`core.hooksPath`を書き、instance.lockの`sha`に無いリポのworktreeを各instanceに足す（lockの保存で止まった跡で、instanceのブランチのworktreeがoriginにあるcommitで既にあれば、足さずにlockへ記録する。その後でディレクトリが消えていれば、残ったentryを`worktree prune`で忘れて足し直す）。repos[]から外れたリポは、dirtyと未pushが無いことと、読めたinstance以外のworktreeがbareに無いことを確かめて、worktreeとlockの記載とbareを除く。lockされたworktreeは何も除く前に止め、前の実行が残した`<リポ名>.git.removing`を消すときは1行で知らせる。この確認は、リポごとの除去の直前と、bareを除く直前にもやり直し、instance.lockの記載は最後の確認を通るまで残す（止まっても、worktreeの起点のcommitが保存済みと数えられるため）。bareは`<リポ名>.git.removing`に改名してから消し、前の実行が残したものは次の実行で消す。
 - `src/error.rs` — エラーの型。`wd internal`の動詞のエラーは、1行目の後の詳細を15行までにして、残りを`and N more`の1行で数える。ホストがコンテナの出力の最後の20行だけを見せても、1行目が残るためである
 - `src/output.rs` — 標準出力と標準エラーへの書き込み。コンテナ由来の文字列を包む型と、引用ブロック
 - `src/docker.rs` — `docker ps`でのcompose projectのコンテナの列挙。記録の5つのラベルとworking_dirのラベルはurlqueryで受け取り、未検証の型に包む
@@ -107,7 +107,7 @@ CIで検査しないものは、レビューで見る。
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う
 - `src/commit_id.rs` — commitの40桁の16進数の検証済みの型
-- `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成、originの識別子の照合、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成と一覧。gitは`process::container_git`で打つ
+- `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成、originの識別子の照合、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成と一覧と除去、dirtyと未pushの判定。gitは`process::container_git`で打つ
 - `src/instance.rs` — `instances/<instance>/`の列挙と、instance.lockの読み書き。`port_base`は100の倍数にする。名前が正準形でないエントリと、lockが読めないエントリは、名前と理由を添えて飛ばす
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
 - `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
