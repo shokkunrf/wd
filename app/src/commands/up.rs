@@ -4,6 +4,7 @@ mod containers;
 mod features;
 mod generate;
 mod inspect;
+mod internal_up;
 mod jsonc;
 mod materialize;
 mod precheck;
@@ -208,7 +209,17 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             config: place.config.to_string_lossy().into_owned(),
         },
     )?;
-    start::run(&call_name, &place)
+    start::run(&call_name, &place)?;
+    internal_up::run(
+        &call_name,
+        &place,
+        &internal_up::Call {
+            name: workspace.name().clone(),
+            sha: head.sha.clone(),
+            control: workspace.control().clone(),
+            control_url: workspace.control_url().clone(),
+        },
+    )
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.
