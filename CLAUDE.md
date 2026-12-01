@@ -54,7 +54,7 @@ wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして�
 ## コマンド
 
 ```sh
-prettier --write "**/*.md"                                                                                                                                           # Markdownの整形
+prettier --write "**/*.md"                                                                                                                                           # Markdownの整形。本家の原文は`.prettierignore`で外す
 gh extension install github/gh-actions-lock --pin v0.4.0                                                                                                             # gh-actions-lockのインストール
 gh actions-lock                                                                                                                                                      # `actions.lock`の作り直し
 shellcheck install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh scripts/update-vendored-skills.sh                   # shellのlint。CIと同じ
