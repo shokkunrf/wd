@@ -196,6 +196,14 @@ pub fn create_dir_all(path: &Path, mode: u32) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(mode).create(path)
 }
 
+/// Creates the one directory `path` with exactly `mode`, whose parent exists. It fails with `AlreadyExists` when anything is at `path`, so that of two callers only one makes it.
+#[allow(clippy::disallowed_methods)]
+pub fn make_dir(path: &Path, mode: u32) -> io::Result<()> {
+    DirBuilder::new().mode(mode).create(path)?;
+    // The mode given to create went through the umask.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
 /// Creates the directory if it is absent, and checks that what is there is a directory and not a symlink.
 #[allow(clippy::disallowed_methods)]
 pub fn ensure_dir(path: &Path) -> Result<(), DirError> {

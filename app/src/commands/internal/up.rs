@@ -224,6 +224,7 @@ fn add_worktrees(
             let sha = bare.resolve(&base)?.ok_or_else(|| Error::BaseMissing {
                 repo: repo.name().as_str().to_owned(),
                 branch: repo.default_branch().to_owned(),
+                open: false,
             })?;
             let branch = format!("wt/{}", instance.name().as_str());
             let path = instance.worktree(root, repo.name());
