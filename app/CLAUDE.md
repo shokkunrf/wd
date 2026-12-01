@@ -79,6 +79,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/up/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける
 - `src/commands/up/containers.rs` — 手順7と10。compose projectのコンテナのうち、自分のrootのものを選び、別の場所のものがあれば止める。自分のrootのコンテナのラベルを記録として検査し、壊れたものがあれば止める。通ったコンテナが、生成物のハッシュと名義に合うかを判定する
 - `src/commands/up/start.rs` — 手順11。`devcontainer up`を、ホストが書いた`.devcontainer/`を作業ディレクトリにして、明示のパスで実行する。実行前にホストの1行を出し、成功では何も見せない。失敗のときだけ、標準エラーの最後の20行と、標準出力のJSONの`outcome`、`message`、`description`を引用ブロックで見せる
+- `src/commands/up/internal_up.rs` — 手順12。`devcontainer exec`で、コンテナの`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を、`up`と同じ`--workspace-folder`と`--config`で実行する。実行前にホストの1行を出す。コンテナが書いたものは、成功でも失敗でも引用ブロックで見せ、失敗では終了1で止まる
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すkitとエージェントのfeatureの参照と、controlがそれを挙げていないかの判定
 - `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
@@ -90,19 +91,24 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/internal/credential.rs` — `internal credential <操作>`。gitのcredential helper。`get`で、`protocol=https`かつ`host=github.com`のときだけ、発行ソケットのトークンを`username=x-access-token`と`password`で返す。それ以外の操作とhostには何も返さない
 - `src/commands/internal/gh.rs` — `internal gh [<引数>…]`。`/wd/token.sock`がソケットとしてあれば、トークンを`GH_TOKEN`に載せ、無ければそのまま、実体の`gh`に`exec`で替わる。引数は`--version`のようなオプションも含めてそのまま渡し、終了コードと入出力は実体のものになる。`exec`がEACCESで失敗したら、execvpと同じに`PATH`の次の候補を試す
 - `src/commands/internal/pre_push.rs` — `internal pre-push <remote> <url>`。gitがhookの標準入力に渡す行の転送先のrefを読む（ローカルのrefだけが空白を含んでよい）。hookの環境の`GIT_DIR`が指すrepoの`origin/HEAD`が指すブランチへのpushを拒む。`--git-dir`でのpushでも、作業ディレクトリのrepoではなくpush先のrepoで判定するためである。`GIT_DIR`が無いときと、`origin/HEAD`が決まらないときは、どのpushも判定できないので拒む
-- `src/error.rs` — エラーの型
+- `src/commands/internal/up.rs` — `internal up <name> <SHA> <controlのリポ名> <controlのURL>`。引数を書式で検査し、`<name>`が`WD_WORKSPACE`と同じことと、`git`と`gh`と`tmux`がPATHにあることと、`git --version`が2.36以上であることと、発行ソケットに接続できることを確かめる。根は`/workspaces/<name>`で、controlのbareを揃えてfetchし、`<SHA>`の`workspace.yaml`を読んで検査し、repos[]の各リポのbareを揃えてfetchし、`core.hooksPath`を書き、instance.lockの`sha`に無いリポのworktreeを各instanceに足す（lockの保存で止まった跡で、instanceのブランチのworktreeがoriginにあるcommitで既にあれば、足さずにlockへ記録する。その後でディレクトリが消えていれば、残ったentryだけを`worktree remove`で忘れて足し直す。他のentryは触らない。detachedでoriginのdefault branchに無いcommitのentryは、commitを失うので止める）。repos[]から外れたリポは、dirtyと未pushが無いことと、読めたinstance以外のworktreeがbareに無いことを確かめて、worktreeとlockの記載とbareを除く。lockされたworktreeは何も除く前に止め、前の実行が残した`<リポ名>.git.removing`を消すときは1行で知らせる。この確認は、リポごとの除去の直前と、bareを除く直前にもやり直し、instance.lockの記載は最後の確認を通るまで残す（止まっても、worktreeの起点のcommitが保存済みと数えられるため）。bareは`<リポ名>.git.removing`に改名してから消し、前の実行が残したものは次の実行で消す。最後に、読んだ`workspace.yaml`のバイト列を`.wd/workspace.yaml`に写す
+- `src/error.rs` — エラーの型。`wd internal`の動詞のエラーは、1行目の後の詳細を15行までにして、残りを`and N more`の1行で数える。ホストがコンテナの出力の最後の20行だけを見せても、1行目が残るためである
 - `src/output.rs` — 標準出力と標準エラーへの書き込み。コンテナ由来の文字列を包む型と、引用ブロック
 - `src/docker.rs` — `docker ps`でのcompose projectのコンテナの列挙。記録の5つのラベルとworking_dirのラベルはurlqueryで受け取り、未検証の型に包む
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
-- `src/process.rs` — 外部コマンドの実行のラッパー。wdを別の実行ファイルに置き換える`replace_with`もここに置く。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
+- `src/process.rs` — 外部コマンドの実行のラッパー。wdを別の実行ファイルに置き換える`replace_with`もここに置く。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。コンテナの中のgit（`container_git`）だけは、生成composeが資格情報のhelperと`git@github.com:`の書き換えに使う`GIT_CONFIG_COUNT`と`GIT_CONFIG_KEY_<n>`と`GIT_CONFIG_VALUE_<n>`を残し、他の`GIT_`の変数は渡さない。端末では問わせない。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
 - `src/executable.rs` — `PATH`から実行ファイルを、順に全部挙げる。絶対パスでないエントリと、指定したディレクトリ（`gh`のshimの`/usr/local/wd`）にあるものは、別のパスやsymlinkで指していても挙げない。実行できるかは、所有者ならownerのビット、他人ならgroupかotherのビットで決める。groupはunsafeなしでは分からないので近似で、実際に実行できなければ呼び手が次を試す
-- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる
+- `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる。コンテナの中の根`/workspaces/<name>`もここで決め、debugビルドだけが、テストのために`WD_TEST_WORKSPACES`で`/workspaces`を替えられる
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、`up`は`..`の成分を拒む。`init`は`..`のあるrootを、解決したパスにして`config.yaml`に書く。文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと、5つの値の検査
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
+- `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う
+- `src/commit_id.rs` — commitの40桁の16進数の検証済みの型
+- `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成、originの識別子の照合、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成と一覧と除去、dirtyと未pushの判定。gitは`process::container_git`で打つ
+- `src/instance.rs` — `instances/<instance>/`の列挙と、instance.lockの読み書き。`port_base`は100の倍数にする。名前が正準形でないエントリと、lockが読めないエントリは、名前と理由を添えて飛ばす
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
 - `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くことと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限

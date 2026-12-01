@@ -1,10 +1,14 @@
+mod bare;
 mod commands;
+mod commit_id;
 mod config;
 mod control;
 mod docker;
 mod error;
 mod executable;
 mod fs;
+mod git_version;
+mod instance;
 mod ledger;
 mod location;
 mod name;
@@ -96,6 +100,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             "internal pre-push",
             commands::internal::pre_push::RUNS,
             commands::internal::pre_push::run,
+        ),
+        Some("up") => (
+            "internal up",
+            commands::internal::up::RUNS,
+            commands::internal::up::run,
         ),
         _ => return Err(Error::UnknownVerb(verb)),
     };

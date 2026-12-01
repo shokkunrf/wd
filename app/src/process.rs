@@ -165,11 +165,38 @@ fn last_lines(mut pipe: BufReader<std::process::ChildStderr>) -> io::Result<(Vec
 }
 
 fn remove_git_variables(command: &mut Command) {
+    remove_git_variables_except(command, |_| false);
+}
+
+/// Removes the GIT_ variables of wd's environment that `keep` does not name.
+fn remove_git_variables_except(command: &mut Command, keep: impl Fn(&str) -> bool) {
     for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(GIT_PREFIX) {
+        if key.as_encoded_bytes().starts_with(GIT_PREFIX) && !key.to_str().is_some_and(&keep) {
             command.env_remove(key);
         }
     }
+}
+
+/// The variables with which the generated compose.yaml gives the container the credential helper and the rewrite of `git@github.com:`.
+fn is_container_git_config(key: &str) -> bool {
+    key == "GIT_CONFIG_COUNT"
+        || key.starts_with("GIT_CONFIG_KEY_")
+        || key.starts_with("GIT_CONFIG_VALUE_")
+}
+
+/// Runs git in `cwd` in the container, where git gets its credentials from the GIT_CONFIG_ variables of the environment. They stay, and every other GIT_ variable is removed, so that no variable of the container points git to another repo. Git never asks at a terminal.
+#[allow(clippy::disallowed_methods)]
+pub fn container_git(cwd: &Path, args: &[&OsStr]) -> io::Result<Output> {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    remove_git_variables_except(&mut command, is_container_git_config);
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    command.output()
 }
 
 /// Runs git in `cwd` with `env` and without any other GIT_ variable of wd's environment.
@@ -252,6 +279,31 @@ mod tests {
                 .filter(|(key, _)| *key == "PATH")
                 .collect();
             assert_eq!(path_env, [(OsStr::new("PATH"), None)], "{path:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_configuration_variables_of_git_stay_in_the_container() {
+        for key in [
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_12",
+        ] {
+            assert!(is_container_git_config(key), "{key}");
+        }
+        for key in [
+            "GIT_CONFIG",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_SSH_COMMAND",
+            "GIT_AUTHOR_NAME",
+            "GIT_EXEC_PATH",
+        ] {
+            assert!(!is_container_git_config(key), "{key}");
         }
     }
 

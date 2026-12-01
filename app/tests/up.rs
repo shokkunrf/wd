@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 const WORKSPACE_YAML: &str = "name: demo
@@ -151,27 +151,45 @@ impl Host {
         );
     }
 
-    /// Puts a devcontainer on PATH that logs each `up` and answers it as `devcontainer_answers` says, and prints a version for anything else.
+    /// Puts a devcontainer on PATH that logs each `up` and `exec` and answers them as `devcontainer_answers` and `exec_answers` say, and prints a version for anything else.
     fn devcontainer(&self) {
         let dir = self.dir.display();
         self.install(
             "devcontainer",
             &format!(
-                "#!/bin/sh\nif test \"$1\" = up; then\n  PATH=/usr/bin:/bin\n  {{\n    echo \"call: $(pwd)\"\n    echo \"project: ${{COMPOSE_PROJECT_NAME-unset}}\"\n    for arg in \"$@\"; do echo \"arg: $arg\"; done\n    env | grep -E '^GIT_' | sort | sed 's/^/env: /'\n  }} >>{dir}/devcontainer.log\n  if test -f {dir}/devcontainer-stderr; then cat {dir}/devcontainer-stderr >&2; fi\n  if test -f {dir}/devcontainer-stdout; then cat {dir}/devcontainer-stdout; fi\n  if test -f {dir}/devcontainer-status; then exit \"$(cat {dir}/devcontainer-status)\"; fi\n  exit 0\nfi\necho 1.0\n"
+                "#!/bin/sh\ncase \"$1\" in up|exec) verb=$1 ;; *) echo 1.0; exit 0 ;; esac\nPATH=/usr/bin:/bin\nlog={dir}/devcontainer.log\ntest \"$verb\" = exec && log={dir}/exec.log\n{{\n  echo \"call: $(pwd)\"\n  echo \"project: ${{COMPOSE_PROJECT_NAME-unset}}\"\n  for arg in \"$@\"; do echo \"arg: $arg\"; done\n  env | grep -E '^GIT_' | sort | sed 's/^/env: /'\n}} >>$log\nif test -f {dir}/$verb-stderr; then cat {dir}/$verb-stderr >&2; fi\nif test -f {dir}/$verb-stdout; then cat {dir}/$verb-stdout; fi\nif test -f {dir}/$verb-status; then exit \"$(cat {dir}/$verb-status)\"; fi\nexit 0\n"
             ),
         );
     }
 
     /// What the next `devcontainer up` writes to its standard error and standard output, and its exit status.
     fn devcontainer_answers(&self, stderr: &str, stdout: &str, status: i32) {
-        fs::write(self.dir.join("devcontainer-stderr"), stderr).unwrap();
-        fs::write(self.dir.join("devcontainer-stdout"), stdout).unwrap();
-        fs::write(self.dir.join("devcontainer-status"), status.to_string()).unwrap();
+        self.answers("up", stderr, stdout, status);
+    }
+
+    /// What the next `devcontainer exec` writes to its standard error and standard output, and its exit status.
+    fn exec_answers(&self, stderr: &str, stdout: &str, status: i32) {
+        self.answers("exec", stderr, stdout, status);
+    }
+
+    fn answers(&self, verb: &str, stderr: &str, stdout: &str, status: i32) {
+        fs::write(self.dir.join(format!("{verb}-stderr")), stderr).unwrap();
+        fs::write(self.dir.join(format!("{verb}-stdout")), stdout).unwrap();
+        fs::write(self.dir.join(format!("{verb}-status")), status.to_string()).unwrap();
     }
 
     /// The working directory, the compose project, the arguments and the GIT_ variables of each `devcontainer up`, one string per call.
     fn devcontainer_calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.join("devcontainer.log"))
+        self.calls("devcontainer.log")
+    }
+
+    /// The same for each `devcontainer exec`.
+    fn exec_calls(&self) -> Vec<String> {
+        self.calls("exec.log")
+    }
+
+    fn calls(&self, log: &str) -> Vec<String> {
+        fs::read_to_string(self.dir.join(log))
             .unwrap_or_default()
             .split("call: ")
             .skip(1)
@@ -216,11 +234,7 @@ impl Host {
 
     /// Puts a shell script on PATH as `name`.
     fn install(&self, name: &str, script: &str) {
-        // Renamed into place, so no test thread can hold it open for writing while it runs.
-        let file = self.dir.join(name);
-        fs::write(&file, script).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&file, self.fakebin().join(name)).unwrap();
+        write_executable(&self.fakebin().join(name), script);
     }
 
     /// Puts a git on PATH that logs each call, and on fetch what the credential helpers answer for two hosts.
@@ -452,6 +466,27 @@ fn uid() -> u32 {
     fs::metadata("/proc/self").unwrap().uid()
 }
 
+/// Writes an executable file through a child process, since a file that this process holds open for writing can be inherited by a child that another thread forks, and running it then fails with "Text file busy".
+#[allow(clippy::unwrap_used)]
+fn write_executable(path: &Path, content: &str) {
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let mut child = Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&temp)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(content.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    fs::rename(&temp, path).unwrap();
+}
+
 #[allow(clippy::unwrap_used, clippy::panic)]
 fn real_git() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap();
@@ -470,12 +505,25 @@ fn assert_passes(out: &Output) {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
     assert!(out.stdout.is_empty());
     let text = stderr(out);
-    let other: Vec<&str> = text.lines().filter(|line| !is_start_line(line)).collect();
+    let other: Vec<&str> = text
+        .lines()
+        .filter(|line| !is_start_line(line) && !is_apply_line(line))
+        .collect();
     assert!(other.is_empty(), "{text}");
 }
 
 /// What wd writes before it runs `devcontainer up` for the workspace `demo`.
 const START_LINE: &str = "wd: running devcontainer up for demo; this can take minutes\n";
+
+/// What wd writes before it runs `wd internal up` for the workspace `demo`.
+const APPLY_LINE: &str =
+    "wd: running wd internal up in the container of demo; this can take minutes\n";
+
+fn is_apply_line(line: &str) -> bool {
+    line.strip_prefix("wd: running wd internal up in the container of ")
+        .and_then(|rest| rest.strip_suffix("; this can take minutes"))
+        .is_some_and(|name| !name.is_empty() && !name.contains(' '))
+}
 
 /// The one line that wd writes before it runs `devcontainer up`.
 fn is_start_line(line: &str) -> bool {
@@ -2086,7 +2134,7 @@ fn unexpected_entries_of_the_workspace_directory_are_named_and_left() {
     assert_eq!(
         stderr(&out),
         format!(
-            "wd: the workspace directory \"{}\" has entries that wd does not manage and leaves as they are:\nwd: > .devcontainer.json\nwd: > notesx\n{START_LINE}",
+            "wd: the workspace directory \"{}\" has entries that wd does not manage and leaves as they are:\nwd: > .devcontainer.json\nwd: > notesx\n{START_LINE}{APPLY_LINE}",
             dir.display()
         )
     );
@@ -3092,7 +3140,7 @@ fn up_runs_devcontainer_up_with_the_explicit_paths_and_without_git_variables_and
         .output()
         .unwrap();
     assert_passes(&out);
-    assert_eq!(stderr(&out), START_LINE);
+    assert_eq!(stderr(&out), format!("{START_LINE}{APPLY_LINE}"));
     assert_eq!(host.devcontainer_calls(), [devcontainer_call(&host)]);
 }
 
@@ -3127,7 +3175,7 @@ fn devcontainer_up_gets_only_the_absolute_entries_of_path() {
     host.install(
         "devcontainer",
         &format!(
-            "#!/bin/sh\nif test \"$1\" = up; then echo \"$PATH\" >{}/devcontainer-path; fi\necho 1.0\n",
+            "#!/bin/sh\ncase \"$1\" in up) echo \"$PATH\" >{}/devcontainer-path ;; exec) ;; *) echo 1.0 ;; esac\n",
             host.dir.display()
         ),
     );
@@ -3274,6 +3322,189 @@ fn devcontainer_up_does_not_run_when_up_stops_before_it() {
     host.containers(&[ps_row("abc123", "/other/workspaces/demo/.devcontainer")]);
     assert_eq!(host.up(&["demo"]).status.code(), Some(1));
     assert_eq!(host.devcontainer_calls().len(), 1);
+}
+
+/// What the fake devcontainer logs for one `exec` of `wd internal up` for the workspace `demo`, whose control is `me/control` at `sha`.
+fn exec_call(host: &Host, project: &str, workspace_dir: &str, sha: &str) -> String {
+    let workspace = format!("{}/workspaces/{workspace_dir}", host.root().display());
+    format!(
+        "{workspace}/.devcontainer\nproject: {project}\narg: exec\narg: --workspace-folder\narg: {workspace}\narg: --config\narg: {workspace}/.devcontainer/devcontainer.json\narg: --\narg: /usr/local/wd/wd\narg: internal\narg: up\narg: demo\narg: {sha}\narg: control\narg: https://github.com/me/control.git\n"
+    )
+}
+
+#[test]
+fn up_runs_wd_internal_up_after_devcontainer_up_with_the_commit_that_it_read_and_the_control() {
+    let host = Host::new("apply_argv");
+    control_with_build(&host, "FROM ubuntu\n");
+    let out = host
+        .command(&[URL, "--identity", "me"])
+        .env("GIT_DIR", "/nonexistent")
+        .env("GIT_CONFIG_COUNT", "1")
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    assert_eq!(stderr(&out), format!("{START_LINE}{APPLY_LINE}"));
+    let sha = host.inspect(&host.copy("me", "control"), &["rev-parse", "origin/HEAD"]);
+    assert_eq!(sha.len(), 40);
+    assert_eq!(
+        host.exec_calls(),
+        [exec_call(&host, "wd-demo", "demo", &sha)]
+    );
+}
+
+#[test]
+fn wd_internal_up_gets_the_name_of_workspace_yaml_when_the_workspace_has_another_call_name() {
+    let host = Host::new("apply_name");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me", "--name", "other"]));
+    let sha = host.inspect(&host.copy("me", "control"), &["rev-parse", "origin/HEAD"]);
+    assert_eq!(
+        host.exec_calls(),
+        [exec_call(&host, "wd-other", "other", &sha)]
+    );
+}
+
+#[test]
+fn the_compose_project_of_devcontainer_exec_is_the_workspace_and_its_path_has_only_absolute_entries()
+ {
+    let host = Host::new("apply_env");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    fs::write(
+        host.root().join("workspaces/demo/.env"),
+        "COMPOSE_PROJECT_NAME=wd-other\n",
+    )
+    .unwrap();
+    host.install(
+        "devcontainer",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in exec) echo \"$COMPOSE_PROJECT_NAME $PATH\" >{}/exec-env; env | grep '^GIT_' >{}/exec-git; exit 0 ;; up) ;; *) echo 1.0 ;; esac\n",
+            host.dir.display(),
+            host.dir.display()
+        ),
+    );
+    let bin = host.fakebin();
+    let out = host
+        .command(&["demo"])
+        .env(
+            "PATH",
+            format!("::relative/bin:{}:.:/usr/bin:", bin.display()),
+        )
+        .env("COMPOSE_PROJECT_NAME", "wd-exported")
+        .env("GIT_DIR", "/nonexistent")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(host.dir.join("exec-env")).unwrap(),
+        format!("wd-demo {}:/usr/bin\n", bin.display())
+    );
+    assert_eq!(fs::read_to_string(host.dir.join("exec-git")).unwrap(), "");
+}
+
+#[test]
+fn up_by_name_runs_wd_internal_up_every_time() {
+    let host = Host::new("apply_again");
+    control_with_build(&host, "FROM ubuntu\n");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_passes(&host.up(&["demo"]));
+    let calls = host.exec_calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1]);
+}
+
+#[test]
+fn what_wd_internal_up_writes_is_shown_behind_quotes_when_it_passes() {
+    let host = Host::new("apply_shown");
+    control_with_build(&host, "FROM ubuntu\n");
+    let long = "z".repeat(300);
+    host.exec_answers(
+        &format!("left alone: \"Notes\"\n\x1b[2K\n{long}\nwd: error: forged\n"),
+        "data 1\n\ndata 2\x1b[31m\n",
+        0,
+    );
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    let text = stderr(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], START_LINE.trim_end());
+    assert_eq!(lines[1], APPLY_LINE.trim_end());
+    assert_eq!(lines[2], "wd: what it wrote to its standard error:");
+    assert_eq!(lines[3], "wd: > left alone: \"Notes\"");
+    assert_eq!(lines[4].len(), "wd: > ".len() + 200);
+    assert_eq!(lines[5], "wd: > wd: error: forged");
+    assert_eq!(lines[6], "wd: what it wrote to its standard output:");
+    assert_eq!(lines[7], "wd: > data 1");
+    assert_eq!(lines[8], "wd: > data 2");
+    assert_eq!(lines.len(), 9, "{text}");
+}
+
+#[test]
+fn a_failing_wd_internal_up_stops_up_showing_what_it_wrote() {
+    let host = Host::new("apply_fails");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.exec_answers(
+        "wd: error: no executable tmux is in PATH\n\x1b[31mnext line\n",
+        "data\n",
+        1,
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "{START_LINE}{APPLY_LINE}wd: error: wd internal up failed with exit status: 1 in the container of the workspace \"demo\", so the repos in it are not set up; the container keeps running, so fix the cause that its output below shows and run wd up demo again\nwd: error: its standard error:\nwd: error: > wd: error: no executable tmux is in PATH\nwd: error: > next line\nwd: error: its standard output:\nwd: error: > data\n"
+        ),
+    );
+    assert!(generated(&host, "devcontainer.json").is_file());
+    host.exec_answers("", "", 0);
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(host.exec_calls().len(), 2);
+}
+
+#[test]
+fn a_failing_wd_internal_up_without_output_shows_only_the_failure() {
+    let host = Host::new("apply_bare");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.exec_answers("", "", 255);
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &format!(
+            "{START_LINE}{APPLY_LINE}wd: error: wd internal up failed with exit status: 255 in the container of the workspace \"demo\", so the repos in it are not set up; the container keeps running, so fix the cause and run wd up demo again\n"
+        ),
+    );
+}
+
+#[test]
+fn only_the_last_twenty_lines_of_what_wd_internal_up_writes_are_shown_with_a_mark() {
+    let host = Host::new("apply_tail");
+    control_with_build(&host, "FROM ubuntu\n");
+    let lines: Vec<String> = (1..=25).map(|n| format!("l{n}")).collect();
+    host.exec_answers(&format!("{}\n", lines.join("\n")), "", 1);
+    let text = stderr(&host.up(&[URL, "--identity", "me"]));
+    let shown: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("wd: error: > l"))
+        .collect();
+    assert_eq!(shown.len(), 20, "{text}");
+    assert_eq!(shown[0], "wd: error: > l6");
+    assert!(text.ends_with("wd: error: > l25\nwd: error: (the lines before these are omitted)\n"));
+}
+
+#[test]
+fn wd_internal_up_does_not_run_when_devcontainer_up_fails_or_up_stops_before_it() {
+    let host = Host::new("apply_not_run");
+    control_with_build(&host, "FROM ubuntu\n");
+    host.devcontainer_answers("boom\n", "", 3);
+    assert_eq!(host.up(&[URL, "--identity", "me"]).status.code(), Some(1));
+    assert!(host.exec_calls().is_empty());
+    host.devcontainer_answers("", "", 0);
+    let old = label(&host, "wd.hash");
+    host.containers(&[
+        own(&host, "run1", "running", &old),
+        ps_row("abc123", "/other"),
+    ]);
+    assert_eq!(host.up(&["demo"]).status.code(), Some(1));
+    assert!(host.exec_calls().is_empty());
 }
 
 /// Removes the containers that a docker test created, however the test ends.

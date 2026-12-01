@@ -1,17 +1,49 @@
 //! Where a command may run, decided only by whether WD_WORKSPACE is set.
 
 use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use crate::error::Error;
 use crate::name::Name;
 
 const WORKSPACE_VAR: &str = "WD_WORKSPACE";
+const WORKSPACES: &str = "/workspaces";
 
 #[derive(Debug, Clone, Copy)]
 pub enum Runs {
     Host,
     Anywhere,
     Container,
+}
+
+/// The workspace that the container is of. Only a command that runs in the container may call this, since `check` has then found the value canonical.
+pub fn workspace() -> Result<Name, Error> {
+    let value = std::env::var_os(WORKSPACE_VAR).ok_or(Error::NotInContainer {
+        command: "internal",
+    })?;
+    value
+        .to_str()
+        .ok_or_else(|| Error::BadWorkspaceVar {
+            reason: format!("{value:?} is not valid UTF-8"),
+        })
+        .and_then(|text| Name::parse(text).map_err(|reason| Error::BadWorkspaceVar { reason }))
+}
+
+/// `/workspaces/<name>`, the root of the workspace in the container. Only a build with debug assertions, which the tests use, lets WD_TEST_WORKSPACES name another directory for `/workspaces`, so that a release build has the one fixed path.
+pub fn container_root(name: &Name) -> PathBuf {
+    workspaces_override()
+        .unwrap_or_else(|| PathBuf::from(WORKSPACES))
+        .join(name.as_str())
+}
+
+#[cfg(debug_assertions)]
+fn workspaces_override() -> Option<PathBuf> {
+    std::env::var_os("WD_TEST_WORKSPACES").map(PathBuf::from)
+}
+
+#[cfg(not(debug_assertions))]
+fn workspaces_override() -> Option<PathBuf> {
+    None
 }
 
 pub fn check(command: &'static str, runs: Runs) -> Result<(), Error> {
