@@ -141,6 +141,8 @@ pub enum Error {
         branch: String,
         /// The base as `origin/<branch>`.
         base: String,
+        /// Whether pushing the branch to origin makes it the base, which is so when the base is the instance's own branch of origin and not the default branch.
+        push_makes_base: bool,
         /// The command that the user runs again once the branch is dealt with.
         retry: &'static str,
     },
@@ -924,15 +926,35 @@ impl fmt::Display for Error {
                 repo,
                 branch,
                 base,
+                push_makes_base,
                 retry,
-            } => write!(
-                f,
-                "the branch {} of the repo {} is not contained in {}, so it cannot be moved to the base of the new worktree; push it to origin, where it becomes the base, or rename it in repos/{}.git, and run {retry} again; do not remove it while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good",
-                quote(branch),
-                quote(repo),
-                escape(base),
-                escape(repo)
-            ),
+            } => {
+                write!(
+                    f,
+                    "the branch {} of the repo {} is not contained in {}, so it cannot be moved to the base of the new worktree; ",
+                    quote(branch),
+                    quote(repo),
+                    escape(base)
+                )?;
+                if *push_makes_base {
+                    write!(
+                        f,
+                        "push it to origin, where it becomes the base, or rename it in repos/{}.git",
+                        escape(repo)
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "merge its commits into {} through a pull request, or rename it with git branch -m in repos/{}.git",
+                        escape(base),
+                        escape(repo)
+                    )?;
+                }
+                write!(
+                    f,
+                    ", and run {retry} again; do not remove it while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good"
+                )
+            }
             Error::BranchMoved {
                 repo,
                 branch,

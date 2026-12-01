@@ -623,6 +623,7 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_and_everything_
             "run wd open again",
         ],
     );
+    assert!(!text.contains("pull request"), "{text}");
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(!container.instance_dir("work").exists());
     for (repo, _) in REPOS {

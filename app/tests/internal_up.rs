@@ -1240,9 +1240,11 @@ fn a_local_branch_that_origin_has_all_of_is_moved_and_one_with_other_commits_sto
     );
     assert!(text.contains("repos/app.git"), "{text}");
     assert!(
-        text.contains("push it to origin, where it becomes the base"),
+        text.contains("merge its commits into origin/main through a pull request"),
         "{text}"
     );
+    assert!(text.contains("git branch -m"), "{text}");
+    assert!(!text.contains("push it to origin"), "{text}");
     assert!(text.contains("lost for good"), "{text}");
     assert!(text.contains("run wd up again"), "{text}");
     assert!(!container.read_lock("work").contains("app:"));
