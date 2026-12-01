@@ -45,6 +45,15 @@ pub struct LeftWorktree {
     pub reason: String,
 }
 
+/// A label of a network that is not the record's, with the network's value and the record's.
+#[derive(Debug)]
+pub struct LabelDiff {
+    pub id: Untrusted,
+    pub label: &'static str,
+    pub network: Untrusted,
+    pub record: String,
+}
+
 #[derive(Debug)]
 pub enum Error {
     NoCommand,
@@ -612,6 +621,23 @@ pub enum Error {
         containers: Vec<Untrusted>,
         /// The command line that enters a container, when one of them is in the state `running`, which a paused or restarting one is not.
         enter: Option<String>,
+    },
+    /// A docker call for the network of the workspace did not succeed.
+    DockerNetwork {
+        command: &'static str,
+        reason: String,
+        stderr: Vec<Untrusted>,
+    },
+    /// The network of the workspace is this root's by its `wd.workdir`, but its `wd.control` or `wd.name` is not the record's.
+    NetworkDiffers {
+        name: String,
+        workspace: String,
+        labels: Vec<LabelDiff>,
+    },
+    /// Containers are connected to the network of the workspace.
+    NetworkInUse {
+        name: String,
+        containers: Vec<Untrusted>,
     },
     /// `wd up <name>` found that the control copy of the record is not there.
     ControlCopyMissing {
@@ -2063,6 +2089,51 @@ impl fmt::Display for Error {
                     block(containers)
                 )
             }
+            Error::DockerNetwork {
+                command,
+                reason,
+                stderr,
+            } => {
+                write!(
+                    f,
+                    "docker {command} failed: {reason}; what wd down removed before stays removed, so fix the cause and run wd down again"
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits message:\n{}", block(stderr))?;
+                }
+                Ok(())
+            }
+            Error::NetworkDiffers {
+                name,
+                workspace,
+                labels,
+            } => {
+                let lines: Vec<String> = labels
+                    .iter()
+                    .map(|diff| {
+                        format!(
+                            "{} {}: the network has {}, the record has {}",
+                            diff.id.sanitized(),
+                            diff.label,
+                            quote(&diff.network.sanitized()),
+                            quote(&diff.record)
+                        )
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "the network {} differs from the record, so down stops and leaves it; make sure that no container is connected to it, remove it by hand with docker network rm, and run wd up {} again; the labels that differ:\n{}",
+                    quote(name),
+                    escape(workspace),
+                    quote_block(&lines).trim_end()
+                )
+            }
+            Error::NetworkInUse { name, containers } => write!(
+                f,
+                "containers are connected to the network {}, so it stays; stop and remove them, and run wd down again; the containers:\n{}",
+                quote(name),
+                block(containers)
+            ),
             Error::ControlCopyMissing { name, control } => write!(
                 f,
                 "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",
