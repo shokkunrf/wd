@@ -64,12 +64,15 @@ main() {
     install -m 0644 "$notices/$name" "$payload/$name"
   done
 
+  listed="$payload/executables.tmp"
   {
     printf '%s\n' wd git-credential-wd gh hooks/pre-push
     for tree in templates skills; do
       [ ! -d "$payload/$tree" ] || (cd "$payload" && find "$tree" -type f -perm -u+x)
     done
-  } | LC_ALL=C sort >"$payload/executables"
+  } >"$listed"
+  LC_ALL=C sort -o "$payload/executables" "$listed"
+  rm "$listed"
 }
 
 main "$@"
