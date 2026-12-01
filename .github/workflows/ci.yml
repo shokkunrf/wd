@@ -130,3 +130,103 @@ jobs:
           for image in debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a; do
             docker run --rm --network none -v "$PWD/target/x86_64-unknown-linux-musl/release/wd:/usr/local/bin/wd:ro" "$image" wd --version
           done
+      - name: Install the assembled feature in containers
+        run: |
+          fail() {
+            echo "::error::$*"
+            exit 1
+          }
+          notices="$RUNNER_TEMP/notices"
+          mkdir -p "$notices"
+          cp ../LICENSE "$notices/LICENSE"
+          echo placeholder >"$notices/THIRD-PARTY-NOTICES.txt"
+          echo placeholder >"$notices/COPYRIGHT-rust-library.html"
+          version="$("target/x86_64-unknown-linux-musl/release/wd" --version)"
+          ci_version=0.0.0-ci.1
+          ../feature/assemble.sh "target/x86_64-unknown-linux-musl/release/wd" "$notices" "$version" "$RUNNER_TEMP/feature"
+          fixture="$RUNNER_TEMP/fixture"
+          mkdir -p "$fixture/skills/demo"
+          cp -R ../feature ../kit "$fixture/"
+          mkdir -p "$fixture/kit/templates/.claude"
+          echo '{}' >"$fixture/kit/templates/.claude/settings.json"
+          echo demo >"$fixture/skills/demo/SKILL.md"
+          printf '#!/bin/sh\n' >"$fixture/skills/demo/run.sh"
+          chmod 0755 "$fixture/skills/demo/run.sh"
+          stub="$RUNNER_TEMP/stub"
+          mkdir -p "$stub"
+          printf '#!/bin/sh\necho %s\n' "$ci_version" >"$stub/wd"
+          chmod 0755 "$stub/wd"
+          "$fixture/feature/assemble.sh" "$stub/wd" "$notices" "$ci_version" "$RUNNER_TEMP/feature-ci"
+          "$fixture/feature/assemble.sh" "$stub/wd" "$notices" 0.0.0-ci.2 "$RUNNER_TEMP/feature-mismatch"
+          for pair in "feature:$version" "feature-ci:$ci_version" "feature-mismatch:0.0.0-ci.2"; do
+            dir="$RUNNER_TEMP/${pair%%:*}/wd"
+            expected="${pair#*:}"
+            if ! jq -e --arg version "$expected" '.id == "wd" and .version == $version and .containerEnv == {"PATH": "/usr/local/wd:${PATH}"} and (keys - ["id", "version", "name", "description", "documentationURL", "containerEnv"] == [])' "$dir/devcontainer-feature.json" >/dev/null; then
+              fail "$dir/devcontainer-feature.json is not what the feature needs for $expected"
+            fi
+            if ! grep -qx "VERSION=\"$expected\"" "$dir/install.sh"; then
+              fail "$dir/install.sh does not have the version $expected"
+            fi
+          done
+          for image in debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a; do
+            echo "Installing the feature in $image"
+            docker run --rm --network none -e "VERSION=$version" -e "CI_VERSION=$ci_version" -v "$RUNNER_TEMP/feature:/feature:ro" -v "$RUNNER_TEMP/feature-ci:/feature-ci:ro" -v "$RUNNER_TEMP/feature-mismatch:/feature-mismatch:ro" "$image" sh -euc '
+              fail() {
+                echo "::error::$*"
+                exit 1
+              }
+              prepare() {
+                rm -rf /tmp/feature
+                cp -R "/$1/wd" /tmp/feature
+                chmod -R 0755 /tmp/feature
+              }
+              install_feature() {
+                (cd /tmp/feature && ./install.sh)
+              }
+              check_mode() {
+                [ "$(stat -c "%a %U:%G" "/usr/local/wd/$2")" = "$1 root:root" ] || fail "/usr/local/wd/$2 is not $1 root:root"
+              }
+              check_tree() {
+                [ -z "$(find /usr/local/wd ! -user root -o ! -group root -o -perm /022 -o ! -type f ! -type d)" ] || fail "/usr/local/wd has a file that is not root-owned, is writable by others, or is not a file or directory"
+                [ ! -e /usr/local/wd.new ] || fail "/usr/local/wd.new is left"
+                [ ! -e /usr/local/wd.old ] || fail "/usr/local/wd.old is left"
+              }
+              prepare feature
+              install_feature
+              install_feature
+              [ "$(/usr/local/wd/wd --version)" = "$VERSION" ] || fail "the installed wd is not $VERSION"
+              for path in wd git-credential-wd gh hooks/pre-push; do
+                check_mode 755 "$path"
+              done
+              for path in licenses/LICENSE licenses/THIRD-PARTY-NOTICES.txt licenses/COPYRIGHT-rust-library.html templates/CLAUDE.md; do
+                check_mode 644 "$path"
+              done
+              check_tree
+              prepare feature-ci
+              install_feature
+              [ "$(/usr/local/wd/wd --version)" = "$CI_VERSION" ] || fail "the installed wd is not $CI_VERSION"
+              for path in skills skills/demo templates templates/.claude; do
+                check_mode 755 "$path"
+              done
+              check_mode 755 skills/demo/run.sh
+              check_mode 644 skills/demo/SKILL.md
+              check_mode 644 templates/.claude/settings.json
+              check_mode 644 templates/CLAUDE.md
+              check_tree
+              for entry in ../wd /bin/sh missing LICENSE; do
+                prepare feature-ci
+                echo "$entry" >>/tmp/feature/payload/executables
+                if install_feature >/dev/null 2>&1; then
+                  fail "install.sh accepted $entry in payload/executables"
+                fi
+                [ "$(/usr/local/wd/wd --version)" = "$CI_VERSION" ] || fail "a refused install changed /usr/local/wd"
+                check_tree
+              done
+              prepare feature-mismatch
+              if install_feature >/dev/null 2>&1; then
+                fail "install.sh accepted a wd that is not the version of the feature"
+              fi
+              [ "$(/usr/local/wd/wd --version)" = "$CI_VERSION" ] || fail "a refused install changed /usr/local/wd"
+              check_tree
+            '
+          done
