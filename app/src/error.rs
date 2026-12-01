@@ -132,14 +132,33 @@ pub enum Error {
     BranchKept {
         repo: String,
         branch: String,
-        /// The default branch as `origin/<branch>`.
+        /// The base as `origin/<branch>`.
         base: String,
+        /// The command that the user runs again once the branch is dealt with.
+        retry: &'static str,
+    },
+    /// The local branch of an instance could not be moved to the base, since it is not at the commit that was checked.
+    BranchMoved {
+        repo: String,
+        branch: String,
+        /// What git said, which tells it apart from another failure.
+        stderr: Vec<u8>,
+        retry: &'static str,
+    },
+    /// The local branch of an instance is checked out in a worktree somewhere else.
+    BranchCheckedOut {
+        repo: String,
+        branch: String,
+        path: PathBuf,
+        retry: &'static str,
     },
     /// The path for the worktree of a repo in an instance is taken by something that wd cannot take over.
     WorktreeInTheWay {
         repo: String,
         path: PathBuf,
         reason: String,
+        /// The command that the user runs again once the path is clear.
+        retry: &'static str,
     },
     /// The branch that `default_ref` names is not in origin.
     BaseMissing {
@@ -173,6 +192,8 @@ pub enum Error {
         path: PathBuf,
         status: String,
         stderr: Vec<u8>,
+        /// The command that the user runs again, which is the one that ran git.
+        retry: &'static str,
     },
     /// workspace.yaml of the commit cannot be read.
     WorkspaceYamlUnreadable {
@@ -484,6 +505,26 @@ impl Error {
         }
     }
 
+    /// The stop for a stale entry of a worktree at `path` that is detached at `head`, which `base` does not have.
+    pub fn stale_detached(
+        repo: &str,
+        path: &Path,
+        head: &str,
+        base: &str,
+        retry: &'static str,
+    ) -> Error {
+        Error::WorktreeInTheWay {
+            repo: repo.to_owned(),
+            path: path.to_owned(),
+            reason: format!(
+                "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit",
+                quote(head),
+                quote(&clip(base, CLIP))
+            ),
+            retry,
+        }
+    }
+
     /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
     pub fn brought_up_as(self, workspace: &str) -> Error {
         match self {
@@ -757,17 +798,54 @@ impl fmt::Display for Error {
                 fit("  ", &quote(expected)),
                 escape(repo)
             ),
-            Error::BranchKept { repo, branch, base } => write!(
+            Error::BranchKept {
+                repo,
+                branch,
+                base,
+                retry,
+            } => write!(
                 f,
-                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\nmerge it there, or rename or remove it in repos/{}.git, and run wd up again",
+                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\npush it to origin, where it becomes the base, or rename it in repos/{}.git, and run {retry} again\ndo not remove the branch while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good",
                 quote(&clip(branch, CLIP)),
                 quote(repo),
                 quote(&clip(base, CLIP)),
                 escape(repo)
             ),
-            Error::WorktreeInTheWay { repo, path, reason } => write!(
+            Error::BranchMoved {
+                repo,
+                branch,
+                stderr,
+                retry,
+            } => {
+                write!(
+                    f,
+                    "the branch {} of the repo {} moved while {retry} ran, so it was not moved to the base\nrun {retry} again",
+                    quote(&clip(branch, CLIP)),
+                    quote(repo)
+                )?;
+                git_lines_up_to(f, stderr, DETAIL_LINES - 1)
+            }
+            Error::BranchCheckedOut {
+                repo,
+                branch,
+                path,
+                retry,
+            } => write!(
                 f,
-                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run wd up again",
+                "the branch {} of the repo {} is checked out in another worktree, so the new worktree cannot take it\nthe other worktree is {}\nremove or move it with git worktree remove or git worktree move on repos/{}.git, and run {retry} again",
+                quote(&clip(branch, CLIP)),
+                quote(repo),
+                quote_path(path),
+                escape(repo)
+            ),
+            Error::WorktreeInTheWay {
+                repo,
+                path,
+                reason,
+                retry,
+            } => write!(
+                f,
+                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run {retry} again",
                 quote(repo),
                 quote_path(path),
                 escape(repo)
@@ -844,10 +922,11 @@ impl fmt::Display for Error {
                 path,
                 status,
                 stderr,
+                retry,
             } => {
                 write!(
                     f,
-                    "git {command} failed with {status}\ncheck the repo and run wd up again\nit ran for {}",
+                    "git {command} failed with {status}\ncheck the repo and run {retry} again\nit ran for {}",
                     quote_path(path)
                 )?;
                 git_lines_up_to(f, stderr, DETAIL_LINES - 2)
@@ -1574,6 +1653,7 @@ mod tests {
             path: PathBuf::from("/r"),
             status: "exit status: 1".to_owned(),
             stderr: stderr.as_bytes().to_vec(),
+            retry: "wd up",
         };
         // Each has its own detail lines, which the git lines follow.
         for own in [1, 2] {
@@ -1663,6 +1743,7 @@ mod tests {
                 path: PathBuf::from(format!("/workspaces/{0}/repos/{0}.git", long_name())),
                 status: "exit status: 128".to_owned(),
                 stderr: "fatal: no\n".repeat(40).into_bytes(),
+                retry: "wd up",
             },
             Error::WorkspaceYamlUnreadable {
                 sha: sha.clone(),
@@ -1716,7 +1797,9 @@ mod tests {
                 repo: long_name(),
                 path: long_path(),
                 reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+                retry: "wd up",
             },
+            Error::stale_detached(&long_name(), &long_path(), &"a".repeat(40), &base, "wd up"),
             Error::BaseMissing {
                 repo: long_name(),
                 branch: "b".repeat(100),
@@ -1725,6 +1808,7 @@ mod tests {
                 repo: long_name(),
                 branch: format!("wt/{}", long_name()),
                 base,
+                retry: "wd up",
             },
         ];
         for err in &errors {
@@ -1757,6 +1841,26 @@ mod tests {
                     .is_some_and(|line| line.starts_with("and ")),
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn the_errors_of_internal_open_about_a_branch_fit_in_lines_that_the_host_shows_whole() {
+        let moved = Error::BranchMoved {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            stderr: "fatal: no\n".repeat(40).into_bytes(),
+            retry: "wd open",
+        };
+        let checked_out = Error::BranchCheckedOut {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            path: long_path(),
+            retry: "wd open",
+        };
+        for err in [moved, checked_out] {
+            assert_shows_whole(&err);
+            assert!(err.to_string().contains("run wd open again"), "{err}");
         }
     }
 
