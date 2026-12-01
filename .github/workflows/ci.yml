@@ -76,8 +76,8 @@ jobs:
           install -D -m 0755 "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
           install -D -m 0755 "$RUNNER_TEMP/shfmt" "$RUNNER_TEMP/bin/shfmt"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: shellcheck install.sh service/install service/wd-token-issuer kit/git-credential-wd kit/gh kit/hooks/pre-push
-      - run: shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer kit/git-credential-wd kit/gh kit/hooks/pre-push
+      - run: shellcheck install.sh service/install service/wd-token-issuer kit/git-credential-wd kit/gh kit/hooks/pre-push feature/assemble.sh feature/wd/install.sh
+      - run: shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer kit/git-credential-wd kit/gh kit/hooks/pre-push feature/assemble.sh feature/wd/install.sh
 
   docker-tests:
     runs-on: ubuntu-24.04

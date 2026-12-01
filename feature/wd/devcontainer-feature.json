@@ -1,0 +1,10 @@
+{
+  "id": "wd",
+  "version": "0.0.0",
+  "name": "wd",
+  "description": "Installs the wd kit (wd, the git credential helper, the gh shim, the pre-push hook, skills and templates) into /usr/local/wd and puts it on PATH.",
+  "documentationURL": "https://github.com/shokkunrf/wd",
+  "containerEnv": {
+    "PATH": "/usr/local/wd:${PATH}"
+  }
+}
