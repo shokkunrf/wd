@@ -1993,7 +1993,31 @@ fn something_under_a_directory_named_like_the_lock_stops_up_before_anything_is_w
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            "\".devcontainer/devcontainer-lock.json/x\" at origin/HEAD of the control \"{URL}\" is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; remove the directory or rename it"
+            "\".devcontainer/devcontainer-lock.json/x\" at origin/HEAD of the control \"{URL}\" is under a directory named devcontainer-lock.json, but that name is for the lock file, which wd and the devcontainer CLI write; remove the directory or rename it"
+        )),
+    );
+    assert!(!host.root().join("workspaces/demo").exists());
+}
+
+#[test]
+fn a_symlink_as_the_lock_of_the_control_stops_up_with_path_and_mode() {
+    let host = Host::new("lock_symlink");
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            ("workspace.yaml", WORKSPACE_YAML),
+            (".devcontainer/devcontainer.json", DEVCONTAINER_JSON),
+            (
+                ".devcontainer/devcontainer-lock.json#l",
+                "devcontainer.json",
+            ),
+        ],
+    );
+    assert_fails(
+        &host.up(&[URL, "--identity", "me"]),
+        &tree_error(&format!(
+            "\".devcontainer/devcontainer-lock.json\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it"
         )),
     );
     assert!(!host.root().join("workspaces/demo").exists());
@@ -2234,10 +2258,12 @@ fn stamp(path: &Path) -> (u64, i64, i64) {
 }
 
 #[test]
-fn a_second_up_writes_nothing_and_leaves_the_lock_alone() {
+fn a_second_up_writes_nothing_and_leaves_the_lock_alone_when_a_container_is_there() {
     let host = Host::new("second");
     control_with_build(&host, "FROM ubuntu\n");
     assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    host.containers(&[own(&host, "stop1", "exited", &hash)]);
     fs::write(generated(&host, "devcontainer-lock.json"), "{}\n").unwrap();
     fs::write(generated(&host, "stray"), "x").unwrap();
     fs::create_dir_all(generated(&host, "old/dir")).unwrap();
@@ -2255,6 +2281,202 @@ fn a_second_up_writes_nothing_and_leaves_the_lock_alone() {
     assert_eq!(lock, stamp(&generated(&host, "devcontainer-lock.json")));
     assert!(!generated(&host, "stray").exists());
     assert!(!generated(&host, "old").exists());
+}
+
+fn control_with_lock(host: &Host, dockerfile: &str, lock: Option<(&str, &str)>) {
+    let mut files = vec![
+        ("workspace.yaml", WORKSPACE_YAML),
+        (".devcontainer/devcontainer.json", BUILD_JSON),
+        (".devcontainer/Dockerfile", dockerfile),
+    ];
+    if let Some(lock) = lock {
+        files.push(lock);
+    }
+    host.origin("me/control.git", "develop", &files);
+}
+
+const LOCK: &str = ".devcontainer/devcontainer-lock.json";
+
+fn lock_of(host: &Host) -> Option<String> {
+    fs::read_to_string(generated(host, "devcontainer-lock.json")).ok()
+}
+
+#[test]
+fn the_lock_of_the_control_is_copied_with_mode_0644_on_the_first_up() {
+    let host = Host::new("lock_first");
+    control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "{\"features\":{}}\n")));
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_eq!(lock_of(&host).as_deref(), Some("{\"features\":{}}\n"));
+    assert_eq!(mode_of(&generated(&host, "devcontainer-lock.json")), 0o644);
+}
+
+#[test]
+fn an_executable_lock_of_the_control_is_written_with_mode_0755() {
+    let host = Host::new("lock_exec");
+    control_with_lock(
+        &host,
+        "FROM ubuntu\n",
+        Some((".devcontainer/devcontainer-lock.json#x", "{}\n")),
+    );
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_eq!(lock_of(&host).as_deref(), Some("{}\n"));
+    assert_eq!(mode_of(&generated(&host, "devcontainer-lock.json")), 0o755);
+}
+
+#[test]
+fn the_hash_changes_with_the_lock_of_the_control_its_mode_and_its_absence() {
+    let host = Host::new("lock_hash");
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let mut seen = vec![label(&host, "wd.hash")];
+    for lock in [
+        Some((LOCK, "a\n")),
+        Some((LOCK, "b\n")),
+        Some((".devcontainer/devcontainer-lock.json#x", "b\n")),
+    ] {
+        control_with_lock(&host, "FROM ubuntu\n", lock);
+        assert_passes(&host.up(&["demo"]));
+        let hash = label(&host, "wd.hash");
+        assert!(!seen.contains(&hash), "{lock:?}");
+        seen.push(hash);
+    }
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(label(&host, "wd.hash"), seen[0]);
+}
+
+#[test]
+fn the_hash_ignores_the_lock_of_the_generated_directory_even_when_the_container_is_there() {
+    let host = Host::new("lock_ignored");
+    control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "seed\n")));
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    host.containers(&[own(&host, "run1", "running", &hash)]);
+    fs::write(
+        generated(&host, "devcontainer-lock.json"),
+        "written by cli\n",
+    )
+    .unwrap();
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(label(&host, "wd.hash"), hash);
+    assert_eq!(lock_of(&host).as_deref(), Some("written by cli\n"));
+}
+
+#[test]
+fn without_a_container_the_lock_is_made_the_same_as_the_control_s_again() {
+    let host = Host::new("lock_reset");
+    control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "seed\n")));
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let hash = label(&host, "wd.hash");
+    fs::write(
+        generated(&host, "devcontainer-lock.json"),
+        "written by cli\n",
+    )
+    .unwrap();
+    fs::set_permissions(
+        generated(&host, "devcontainer-lock.json"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(label(&host, "wd.hash"), hash);
+    assert_eq!(lock_of(&host).as_deref(), Some("seed\n"));
+    assert_eq!(mode_of(&generated(&host, "devcontainer-lock.json")), 0o644);
+}
+
+#[test]
+fn without_a_container_and_without_a_lock_in_the_control_the_lock_is_removed() {
+    let host = Host::new("lock_removed");
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    assert_eq!(lock_of(&host), None);
+    fs::write(
+        generated(&host, "devcontainer-lock.json"),
+        "written by cli\n",
+    )
+    .unwrap();
+    assert_passes(&host.up(&["demo"]));
+    assert!(!generated(&host, "devcontainer-lock.json").exists());
+    control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "seed\n")));
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(lock_of(&host).as_deref(), Some("seed\n"));
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    assert_passes(&host.up(&["demo"]));
+    assert!(!generated(&host, "devcontainer-lock.json").exists());
+}
+
+#[test]
+fn with_a_container_the_lock_is_left_even_when_the_control_s_differs_and_up_stops_on_the_hash() {
+    for state in ["running", "exited"] {
+        let host = Host::new(&format!("lock_container_{state}"));
+        control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "seed\n")));
+        assert_passes(&host.up(&[URL, "--identity", "me"]));
+        let old = label(&host, "wd.hash");
+        host.containers(&[own(&host, "c1", state, &old)]);
+        fs::write(
+            generated(&host, "devcontainer-lock.json"),
+            "written by cli\n",
+        )
+        .unwrap();
+        let before = stamp(&generated(&host, "devcontainer-lock.json"));
+        let calls = host.devcontainer_calls();
+        control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "changed\n")));
+        let out = host.up(&["demo"]);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(
+            stderr(&out).contains("differs from the generated files, so it must be recreated"),
+            "{}",
+            stderr(&out)
+        );
+        assert_ne!(label(&host, "wd.hash"), old);
+        assert_eq!(lock_of(&host).as_deref(), Some("written by cli\n"));
+        assert_eq!(before, stamp(&generated(&host, "devcontainer-lock.json")));
+        assert_eq!(host.devcontainer_calls(), calls);
+    }
+}
+
+#[test]
+fn with_a_container_a_lock_without_one_in_the_control_is_not_removed() {
+    let host = Host::new("lock_container_absent");
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let old = label(&host, "wd.hash");
+    host.containers(&[own(&host, "c1", "running", &old)]);
+    fs::write(
+        generated(&host, "devcontainer-lock.json"),
+        "written by cli\n",
+    )
+    .unwrap();
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(lock_of(&host).as_deref(), Some("written by cli\n"));
+}
+
+#[test]
+fn with_a_container_a_lock_that_the_control_dropped_is_not_removed_and_up_stops_on_the_hash() {
+    let host = Host::new("lock_container_dropped");
+    control_with_lock(&host, "FROM ubuntu\n", Some((LOCK, "seed\n")));
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let old = label(&host, "wd.hash");
+    host.containers(&[own(&host, "c1", "running", &old)]);
+    fs::write(
+        generated(&host, "devcontainer-lock.json"),
+        "written by cli\n",
+    )
+    .unwrap();
+    let before = stamp(&generated(&host, "devcontainer-lock.json"));
+    let calls = host.devcontainer_calls();
+    control_with_lock(&host, "FROM ubuntu\n", None);
+    let out = host.up(&["demo"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("differs from the generated files, so it must be recreated"),
+        "{}",
+        stderr(&out)
+    );
+    assert_ne!(label(&host, "wd.hash"), old);
+    assert_eq!(lock_of(&host).as_deref(), Some("written by cli\n"));
+    assert_eq!(before, stamp(&generated(&host, "devcontainer-lock.json")));
+    assert_eq!(host.devcontainer_calls(), calls);
 }
 
 #[test]

@@ -2268,13 +2268,13 @@ impl fmt::Display for Error {
                     ),
                     Problem::TooManyFiles { path } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} is the file after the limit of {} files under .devcontainer; reduce the files, without counting devcontainer-lock.json",
+                        "{} at origin/HEAD of the control {url} is the file after the limit of {} files under .devcontainer; reduce the files",
                         quote(path),
                         devcontainer::MAX_FILES
                     ),
                     Problem::TooLarge { path, total } => write!(
                         f,
-                        "the files under .devcontainer at origin/HEAD of the control {url} come to {total} bytes with {}, over the limit of {} bytes (16 MiB); reduce them, without counting devcontainer-lock.json",
+                        "the files under .devcontainer at origin/HEAD of the control {url} come to {total} bytes with {}, over the limit of {} bytes (16 MiB); reduce them",
                         quote(path),
                         devcontainer::MAX_TOTAL
                     ),
@@ -2290,7 +2290,7 @@ impl fmt::Display for Error {
                     ),
                     Problem::LockDirectory { path } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; remove the directory or rename it",
+                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the lock file, which wd and the devcontainer CLI write; remove the directory or rename it",
                         quote(path)
                     ),
                 }
