@@ -11,11 +11,15 @@ use crate::output::{notice, quote, quote_block};
 const DEVCONTAINER: &str = ".devcontainer";
 /// The entries that the workspace directory is expected to have.
 const EXPECTED: [&str; 4] = [DEVCONTAINER, "repos", "instances", ".wd"];
-/// Written by the devcontainer CLI, so it is neither compared nor removed.
+/// Written by wd only when no container of this root is there, and by the devcontainer CLI when it makes a container, so it is not one of the generated files and is never read.
 const LOCK: &str = "devcontainer-lock.json";
 
-/// Brings `.devcontainer/` of `workspace_dir` to `generated`, creating the directories that are missing.
-pub(super) fn run(workspace_dir: &Path, generated: &Generated) -> Result<(), Error> {
+/// Brings `.devcontainer/` of `workspace_dir` to `generated`, creating the directories that are missing. The lock file is written from the control's, without reading the one that is there, or removed when the control has none, only when `reset_lock` says that no container of this root is there; otherwise it is left as it is.
+pub(super) fn run(
+    workspace_dir: &Path,
+    generated: &Generated,
+    reset_lock: bool,
+) -> Result<(), Error> {
     if let Some(workspaces) = workspace_dir.parent() {
         fs::ensure_dir(workspaces).map_err(|err| Error::dir("create", workspaces, err))?;
     }
@@ -36,11 +40,13 @@ pub(super) fn run(workspace_dir: &Path, generated: &Generated) -> Result<(), Err
             what: what.to_owned(),
         },
     })?;
-    let wanted: HashSet<PathBuf> = generated
-        .files
-        .iter()
+    let lock = generated.lock.iter().filter(|_| reset_lock);
+    let wanted: HashSet<PathBuf> = lock
+        .clone()
+        .chain(&generated.files)
         .map(|file| PathBuf::from(&file.path))
         .collect();
+    let is_lock = |path: &Path| !reset_lock && path.starts_with(LOCK);
     let io = |action: &'static str, path: &Path, err: std::io::Error| Error::Filesystem {
         action,
         path: path.to_owned(),
@@ -70,14 +76,15 @@ pub(super) fn run(workspace_dir: &Path, generated: &Generated) -> Result<(), Err
         }
     }
 
+    for file in lock {
+        let path = dir.join(&file.path);
+        fs::write_replace(&path, &file.content, file.mode)
+            .map_err(|err| Error::write(&path, err))?;
+    }
     for file in &generated.files {
         write_if_different(&dir, file)?;
     }
     Ok(())
-}
-
-fn is_lock(path: &Path) -> bool {
-    path.starts_with(LOCK)
 }
 
 /// The name of the workspace directory that holds `.devcontainer/`.
@@ -226,6 +233,7 @@ mod tests {
                     mode: *mode,
                 })
                 .collect(),
+            lock: None,
             hash: String::new(),
         }
     }
@@ -237,7 +245,7 @@ mod tests {
             ("compose.yaml", "c\n", 0o644),
             ("bin/run.sh", "#!/bin/sh\n", 0o755),
         ]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         for (path, mode) in [("compose.yaml", 0o644), ("bin/run.sh", 0o755)] {
             let found = fs::regular_mode(&scratch.devcontainer().join(path)).unwrap();
             assert_eq!(found, Some(mode), "{path}");
@@ -248,17 +256,17 @@ mod tests {
     fn a_second_run_writes_nothing_and_a_change_writes_only_that_file() {
         let scratch = Scratch::new("second");
         let files = generated(&[("a", "1", 0o644), ("b", "2", 0o755)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         let (a, b) = (scratch.stamp("a"), scratch.stamp("b"));
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_eq!((scratch.stamp("a"), scratch.stamp("b")), (a, b));
         let files = generated(&[("a", "1", 0o644), ("b", "3", 0o755)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_eq!(scratch.stamp("a"), a);
         assert_ne!(scratch.stamp("b"), b);
         let b = scratch.stamp("b");
         let files = generated(&[("a", "1", 0o644), ("b", "3", 0o644)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_ne!(scratch.stamp("b"), b);
         assert_eq!(
             fs::regular_mode(&scratch.devcontainer().join("b")).unwrap(),
@@ -266,7 +274,7 @@ mod tests {
         );
         let (a, b) = (scratch.stamp("a"), scratch.stamp("b"));
         let files = generated(&[("a", "", 0o644), ("b", "3", 0o644)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_ne!(scratch.stamp("a"), a);
         assert_eq!(scratch.stamp("b"), b);
     }
@@ -275,17 +283,83 @@ mod tests {
     fn files_that_are_not_generated_and_the_directories_they_empty_are_removed_but_not_the_lock() {
         let scratch = Scratch::new("remove");
         let files = generated(&[("keep", "k", 0o644), ("sub/keep", "k", 0o644)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         scratch.put("old", "o");
         scratch.put("gone/deep/old", "o");
         scratch.put("sub/old", "o");
         scratch.put("empty/x", "o");
         scratch.put(LOCK, "{}");
         let keep = scratch.stamp("keep");
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_eq!(scratch.names(""), [LOCK, "keep", "sub"]);
         assert_eq!(scratch.names("sub"), ["keep"]);
         assert_eq!(scratch.stamp("keep"), keep);
+    }
+
+    fn with_lock(content: Option<&str>) -> Generated {
+        let mut files = generated(&[("compose.yaml", "c", 0o644)]);
+        files.lock = content.map(|content| Output {
+            path: LOCK.to_owned(),
+            content: content.as_bytes().to_vec(),
+            mode: 0o644,
+        });
+        files
+    }
+
+    #[test]
+    fn the_lock_is_written_replaced_and_removed_when_it_is_reset_and_left_otherwise() {
+        let scratch = Scratch::new("lock_reset");
+        let lock = scratch.devcontainer().join(LOCK);
+        run(&scratch.workspace(), &with_lock(Some("a")), true).unwrap();
+        assert_eq!(fs::read_nofollow(&lock, 10).unwrap(), Some(b"a".to_vec()));
+        assert_eq!(fs::regular_mode(&lock).unwrap(), Some(0o644));
+        scratch.put(LOCK, "by the cli");
+        run(&scratch.workspace(), &with_lock(Some("b")), false).unwrap();
+        assert_eq!(
+            fs::read_nofollow(&lock, 20).unwrap(),
+            Some(b"by the cli".to_vec())
+        );
+        run(&scratch.workspace(), &with_lock(Some("b")), true).unwrap();
+        assert_eq!(fs::read_nofollow(&lock, 10).unwrap(), Some(b"b".to_vec()));
+        let stamp = scratch.stamp(LOCK);
+        run(&scratch.workspace(), &with_lock(Some("b")), true).unwrap();
+        assert_ne!(scratch.stamp(LOCK), stamp);
+        assert_eq!(fs::read_nofollow(&lock, 10).unwrap(), Some(b"b".to_vec()));
+        run(&scratch.workspace(), &with_lock(None), false).unwrap();
+        assert_eq!(scratch.names(""), ["compose.yaml", LOCK]);
+        run(&scratch.workspace(), &with_lock(None), true).unwrap();
+        assert_eq!(scratch.names(""), ["compose.yaml"]);
+    }
+
+    #[test]
+    fn the_lock_is_written_with_its_mode() {
+        let scratch = Scratch::new("lock_mode");
+        let mut files = with_lock(Some("a"));
+        if let Some(lock) = files.lock.as_mut() {
+            lock.mode = 0o755;
+        }
+        run(&scratch.workspace(), &files, true).unwrap();
+        assert_eq!(
+            fs::regular_mode(&scratch.devcontainer().join(LOCK)).unwrap(),
+            Some(0o755)
+        );
+    }
+
+    #[test]
+    fn a_lock_that_is_a_directory_is_replaced_by_the_file_or_removed_when_it_is_reset() {
+        let scratch = Scratch::new("lock_dir");
+        scratch.put("devcontainer-lock.json/x", "x");
+        run(&scratch.workspace(), &with_lock(None), false).unwrap();
+        assert_eq!(scratch.names(""), ["compose.yaml", LOCK]);
+        run(&scratch.workspace(), &with_lock(Some("a")), true).unwrap();
+        assert_eq!(
+            fs::read_nofollow(&scratch.devcontainer().join(LOCK), 10).unwrap(),
+            Some(b"a".to_vec())
+        );
+        scratch.put("devcontainer-lock.json.d/x", "x");
+        scratch.put("keep/devcontainer-lock.json", "x");
+        run(&scratch.workspace(), &with_lock(None), true).unwrap();
+        assert_eq!(scratch.names(""), ["compose.yaml"]);
     }
 
     #[test]
@@ -294,7 +368,7 @@ mod tests {
         scratch.put("a", "file");
         scratch.put("b/inner", "x");
         let files = generated(&[("a/inner", "1", 0o644), ("b", "2", 0o644)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_eq!(scratch.names(""), ["a", "b"]);
         assert_eq!(scratch.names("a"), ["inner"]);
         assert_eq!(
@@ -309,7 +383,7 @@ mod tests {
         scratch.put("sub/x", "x");
         link(Path::new("/"), &scratch.devcontainer().join("sub/link"));
         let files = generated(&[("compose.yaml", "c", 0o644)]);
-        let err = run(&scratch.workspace(), &files).unwrap_err();
+        let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
             matches!(&err, Error::DevcontainerEntry { what, .. } if what == "a symlink"),
             "{err}"
@@ -323,7 +397,7 @@ mod tests {
         fs::create_dir_all(&scratch.workspace(), 0o755).unwrap();
         link(&scratch.0, &scratch.devcontainer());
         let files = generated(&[("compose.yaml", "c", 0o644)]);
-        let err = run(&scratch.workspace(), &files).unwrap_err();
+        let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
             matches!(&err, Error::DevcontainerEntry { what, .. } if what == "a symlink"),
             "{err}"
@@ -336,7 +410,7 @@ mod tests {
         let other = Scratch::new("top_file");
         fs::create_dir_all(&other.workspace(), 0o755).unwrap();
         fs::write_replace(&other.devcontainer(), b"x", 0o644).unwrap();
-        let err = run(&other.workspace(), &files).unwrap_err();
+        let err = run(&other.workspace(), &files, false).unwrap_err();
         assert!(
             matches!(&err, Error::DevcontainerEntry { what, .. } if what == "not a directory"),
             "{err}"
@@ -353,7 +427,7 @@ mod tests {
             std::os::unix::net::UnixListener::bind(scratch.devcontainer().join("sub/sock"))
                 .unwrap();
         let files = generated(&[("compose.yaml", "c", 0o644)]);
-        let err = run(&scratch.workspace(), &files).unwrap_err();
+        let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
             matches!(&err, Error::DevcontainerEntry { what, .. } if what == "neither a regular file nor a directory"),
             "{err}"
@@ -368,8 +442,8 @@ mod tests {
             ("Dockerfile", "d", 0o644),
             ("Dockerfile.wd-new/x", "x", 0o644),
         ]);
-        run(&scratch.workspace(), &files).unwrap();
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         assert_eq!(scratch.names(""), ["Dockerfile", "Dockerfile.wd-new"]);
         assert_eq!(scratch.names("Dockerfile.wd-new"), ["x"]);
     }
@@ -379,7 +453,7 @@ mod tests {
         let scratch = Scratch::new("parent");
         let workspace = scratch.0.join("workspaces/ws");
         let files = generated(&[("compose.yaml", "c", 0o644)]);
-        run(&workspace, &files).unwrap();
+        run(&workspace, &files, false).unwrap();
         assert_eq!(
             fs::regular_mode(&workspace.join(DEVCONTAINER).join("compose.yaml")).unwrap(),
             Some(0o644)
@@ -394,7 +468,7 @@ mod tests {
         link(&target, &scratch.workspace());
         let files = generated(&[("compose.yaml", "c", 0o644)]);
         assert!(matches!(
-            run(&scratch.workspace(), &files).unwrap_err(),
+            run(&scratch.workspace(), &files, false).unwrap_err(),
             Error::Symlink { .. }
         ));
         assert!(fs::list_dir(&target).unwrap().is_empty());
@@ -411,7 +485,7 @@ mod tests {
         )
         .unwrap();
         let files = generated(&[("compose.yaml", "c", 0o644)]);
-        run(&scratch.workspace(), &files).unwrap();
+        run(&scratch.workspace(), &files, false).unwrap();
         let kinds: Vec<(String, Kind)> = fs::list_dir(&scratch.workspace())
             .unwrap()
             .into_iter()

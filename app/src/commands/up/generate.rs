@@ -41,8 +41,10 @@ pub(super) struct Output {
 
 #[derive(Debug)]
 pub(super) struct Generated {
-    /// The copied files, devcontainer.json and compose.yaml, in that order, so that compose.yaml, which carries the hash, is written last.
+    /// The copied files other than the lock file, then devcontainer.json, then compose.yaml, so that compose.yaml, which carries the hash, is written last.
     pub files: Vec<Output>,
+    /// The lock file of the control, which is hashed always but written only when no container of this root is there.
+    pub lock: Option<Output>,
     /// The value of `wd.hash`, which the containers carry as a label.
     pub hash: String,
 }
@@ -53,35 +55,37 @@ pub(super) fn run(
     resolved: &Resolved,
     checked: &Checked,
     copied: &[File],
+    lock: Option<&File>,
 ) -> Result<Generated, Error> {
     let socket = host_path(&resolved.socket)?;
     let workdir = resolved.workdir.to_string_lossy();
     let json = devcontainer_json(workspace, checked);
     let mut copied: Vec<&File> = copied.iter().collect();
-    copied.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    let mut hashed: Vec<&File> = copied.iter().copied().chain(lock).collect();
+    for files in [&mut copied, &mut hashed] {
+        files.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    }
 
     let (before, after) = compose(workspace, resolved, &checked.source, socket, &workdir);
-    let mut hashed = Vec::new();
-    hashed.extend_from_slice(before.as_bytes());
-    hashed.extend_from_slice(after.as_bytes());
-    hashed.extend_from_slice(json.as_bytes());
-    for file in &copied {
-        hashed.extend_from_slice(
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(before.as_bytes());
+    bytes.extend_from_slice(after.as_bytes());
+    bytes.extend_from_slice(json.as_bytes());
+    for file in &hashed {
+        bytes.extend_from_slice(
             format!("{} {} {}\n", file.mode.git(), file.content.len(), file.path).as_bytes(),
         );
-        hashed.extend_from_slice(&file.content);
+        bytes.extend_from_slice(&file.content);
     }
-    let hash = sha256::hex(&hashed);
+    let hash = sha256::hex(&bytes);
 
     let hash_line = format!("      {}: {}\n", record::HASH, quoted(&hash));
-    let mut files: Vec<Output> = copied
-        .into_iter()
-        .map(|file| Output {
-            path: file.path.clone(),
-            content: file.content.clone(),
-            mode: file.mode.bits(),
-        })
-        .collect();
+    let output = |file: &File| Output {
+        path: file.path.clone(),
+        content: file.content.clone(),
+        mode: file.mode.bits(),
+    };
+    let mut files: Vec<Output> = copied.into_iter().map(output).collect();
     files.push(Output {
         path: "devcontainer.json".to_owned(),
         content: json.into_bytes(),
@@ -92,7 +96,8 @@ pub(super) fn run(
         content: format!("{before}{hash_line}{after}").into_bytes(),
         mode: 0o644,
     });
-    Ok(Generated { files, hash })
+    let lock = lock.map(output);
+    Ok(Generated { files, lock, hash })
 }
 
 /// The path of the token socket as it can be a source of a volume in compose.yaml.
@@ -427,9 +432,21 @@ networks:
         }
     }
 
+    fn lock(content: &str) -> File {
+        File {
+            path: "devcontainer-lock.json".to_owned(),
+            mode: Mode::Regular,
+            content: content.as_bytes().to_vec(),
+        }
+    }
+
     fn generate_with(json: &str, copied: &[File]) -> Generated {
+        generate_with_lock(json, copied, None)
+    }
+
+    fn generate_with_lock(json: &str, copied: &[File], lock: Option<&File>) -> Generated {
         let checked = super::super::inspect::check(json.as_bytes()).unwrap();
-        run(&workspace(), &resolved(), &checked, copied).unwrap()
+        run(&workspace(), &resolved(), &checked, copied, lock).unwrap()
     }
 
     fn text(generated: &Generated, path: &str) -> String {
@@ -498,6 +515,67 @@ networks:
                 ("compose.yaml", 0o644),
             ]
         );
+    }
+
+    #[test]
+    fn the_lock_of_the_control_is_in_the_hash_by_path_order_and_is_kept_apart_from_the_files() {
+        let script = File {
+            path: "bin/setup.sh".to_owned(),
+            mode: Mode::Executable,
+            content: b"#!/bin/sh\n".to_vec(),
+        };
+        let lock = lock("{\"features\": {}}\n");
+        let generated = generate_with_lock(CONTROL_JSON, &[dockerfile(), script], Some(&lock));
+        let compose = text(&generated, "compose.yaml");
+        let without: String = compose
+            .lines()
+            .filter(|line| !line.starts_with("      wd.hash: "))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let mut expected = without.into_bytes();
+        expected.extend(text(&generated, "devcontainer.json").into_bytes());
+        expected.extend(format!("100644 {} Dockerfile\n{DOCKERFILE}", DOCKERFILE.len()).bytes());
+        expected.extend(b"100755 10 bin/setup.sh\n#!/bin/sh\n");
+        expected.extend(b"100644 17 devcontainer-lock.json\n{\"features\": {}}\n");
+        assert_eq!(hash_of(&generated), sha256::hex(&expected));
+        let paths: Vec<&str> = generated.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "Dockerfile",
+                "bin/setup.sh",
+                "devcontainer.json",
+                "compose.yaml"
+            ]
+        );
+        assert_eq!(
+            generated.lock,
+            Some(Output {
+                path: "devcontainer-lock.json".to_owned(),
+                content: lock.content.clone(),
+                mode: 0o644,
+            })
+        );
+        assert_eq!(generate_with(CONTROL_JSON, &[]).lock, None);
+    }
+
+    #[test]
+    fn a_change_of_the_lock_its_mode_or_its_absence_changes_the_hash_and_the_lock_keeps_its_mode() {
+        let base = hash_of(&generate_with_lock(
+            CONTROL_JSON,
+            &[dockerfile()],
+            Some(&lock("a")),
+        ));
+        let hash =
+            |lock: Option<&File>| hash_of(&generate_with_lock(CONTROL_JSON, &[dockerfile()], lock));
+        assert_eq!(hash(Some(&lock("a"))), base);
+        assert_ne!(hash(Some(&lock("b"))), base);
+        assert_ne!(hash(None), base);
+        let mut executable = lock("a");
+        executable.mode = Mode::Executable;
+        assert_ne!(hash(Some(&executable)), base);
+        let generated = generate_with_lock(CONTROL_JSON, &[], Some(&executable));
+        assert_eq!(generated.lock.map(|lock| lock.mode), Some(0o755));
     }
 
     #[test]
@@ -597,7 +675,7 @@ networks:
         ] {
             let mut resolved = resolved();
             resolved.socket = PathBuf::from(path);
-            let err = run(&workspace(), &resolved, &checked, &[]).unwrap_err();
+            let err = run(&workspace(), &resolved, &checked, &[], None).unwrap_err();
             assert!(matches!(err, Error::SocketPath { .. }), "{path:?}");
         }
     }
@@ -620,7 +698,7 @@ networks:
         let mut resolved = resolved();
         resolved.call_name = Name::parse("other").unwrap();
         let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
-        let generated = run(&workspace(), &resolved, &checked, &[]).unwrap();
+        let generated = run(&workspace(), &resolved, &checked, &[], None).unwrap();
         let compose = text(&generated, "compose.yaml");
         assert!(compose.starts_with("name: \"wd-other\"\n"));
         assert!(compose.contains("      wd.name: \"autopilot\"\n"));
