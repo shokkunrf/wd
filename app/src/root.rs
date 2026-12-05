@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::config;
 use crate::error::Error;
 use crate::fs;
+use crate::name::Name;
 use crate::output::quote;
 use crate::unwritable;
 
@@ -43,6 +44,14 @@ impl Root {
 
     pub fn workspaces(&self) -> PathBuf {
         self.0.join("workspaces")
+    }
+
+    /// `.devcontainer/` of the workspace `name`, without repeated or trailing slashes and with `.` dropped, which is how compose labels the working directory of a project and how wd writes `wd.workdir`.
+    pub fn workdir(&self, name: &Name) -> PathBuf {
+        lexically(
+            PathBuf::from("/"),
+            &self.workspaces().join(name.as_str()).join(".devcontainer"),
+        )
     }
 }
 
@@ -88,8 +97,42 @@ pub fn resolve() -> Result<Root, Error> {
     }
 }
 
-/// Checks a root that may not exist yet, without calling git.
+/// Checks the root of `up`, which may not exist yet, without calling git. A `..` component is refused, since only the kernel knows what it resolves to through a symlink.
 pub fn check(value: &str, from: &Source) -> Result<Root, Error> {
+    let path = absolute(value, from)?;
+    if has_parent_dir(&path) {
+        return Err(Error::RootDotDot {
+            from: from.clone(),
+            value: value.to_owned(),
+            resolved: nearest_realpath(&path)?,
+        });
+    }
+    no_git_above(&path, &path)?;
+    let real = nearest_realpath(&path)?;
+    no_git_above(&path, &real)?;
+    Ok(Root(path))
+}
+
+/// Checks the root that `wd init` is given, which may have `..` components, and returns it with the value to write to config.yaml. A root with `..` is replaced by the path it resolves to, so that `up` accepts what `init` wrote.
+pub fn check_for_init(value: &str, from: &Source) -> Result<(Root, String), Error> {
+    let path = absolute(value, from)?;
+    no_git_above(&path, &path)?;
+    let real = nearest_realpath(&path)?;
+    no_git_above(&path, &real)?;
+    if !has_parent_dir(&path) {
+        return Ok((Root(path), value.to_owned()));
+    }
+    let written = real
+        .to_str()
+        .ok_or_else(|| Error::NotUtf8 {
+            what: "the resolved root",
+            value: real.clone().into_os_string(),
+        })?
+        .to_owned();
+    Ok((Root(real), written))
+}
+
+fn absolute(value: &str, from: &Source) -> Result<PathBuf, Error> {
     if !value.starts_with('/') {
         return Err(Error::RootNotAbsolute {
             from: from.clone(),
@@ -103,11 +146,12 @@ pub fn check(value: &str, from: &Source) -> Result<Root, Error> {
             found,
         });
     }
-    let path = PathBuf::from(value);
-    no_git_above(&path, &path)?;
-    let real = nearest_realpath(&path)?;
-    no_git_above(&path, &real)?;
-    Ok(Root(path))
+    Ok(PathBuf::from(value))
+}
+
+fn has_parent_dir(path: &Path) -> bool {
+    path.components()
+        .any(|component| component == Component::ParentDir)
 }
 
 /// Probes `.git` in `start` and each of its ancestors up to `/`.
@@ -172,6 +216,16 @@ fn lexically(mut base: PathBuf, rest: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_workdir_has_no_repeated_or_trailing_slash() {
+        let root = Root(PathBuf::from("/home//me/./wd//"));
+        let name = Name::parse("autopilot").unwrap();
+        assert_eq!(
+            root.workdir(&name),
+            PathBuf::from("/home/me/wd/workspaces/autopilot/.devcontainer")
+        );
+    }
 
     #[test]
     fn missing_components_are_applied_lexically() {
