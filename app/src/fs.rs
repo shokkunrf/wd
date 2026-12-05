@@ -1,9 +1,11 @@
 //! The only place that touches the filesystem.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
@@ -209,4 +211,280 @@ pub fn connect(path: &Path) -> io::Result<UnixStream> {
 #[allow(clippy::disallowed_methods)]
 pub fn own_uid() -> io::Result<u32> {
     std::fs::metadata("/proc/self").map(|meta| meta.uid())
+}
+
+/// What a directory entry is, without following a symlink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+/// The names in a directory that is not a symlink, with what each is, sorted by name.
+#[allow(clippy::disallowed_methods)]
+pub fn list_dir(dir: &Path) -> Result<Vec<(OsString, Kind)>, DirError> {
+    let meta = std::fs::symlink_metadata(dir).map_err(DirError::Io)?;
+    if meta.file_type().is_symlink() {
+        return Err(DirError::Symlink);
+    }
+    if !meta.is_dir() {
+        return Err(DirError::NotDir);
+    }
+    // The listing is of the directory opened here, so a swap of the path after the check above is caught or does not matter.
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(dir)
+        .map_err(DirError::Io)?;
+    let opened = handle.metadata().map_err(DirError::Io)?;
+    if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) {
+        return Err(DirError::Io(io::Error::other(
+            "the directory was replaced while it was being read",
+        )));
+    }
+    let through_handle = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&through_handle).map_err(DirError::Io)? {
+        let entry = entry.map_err(DirError::Io)?;
+        let kind = entry.file_type().map_err(DirError::Io)?;
+        let kind = if kind.is_symlink() {
+            Kind::Symlink
+        } else if kind.is_dir() {
+            Kind::Dir
+        } else if kind.is_file() {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        entries.push((entry.file_name(), kind));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
+}
+
+/// A file or directory under a directory, with its path relative to that directory.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub path: PathBuf,
+    pub is_dir: bool,
+}
+
+#[derive(Debug)]
+pub enum TreeError {
+    Io(io::Error),
+    /// The directory is not a real directory.
+    Dir(DirError),
+    /// An entry that is neither a regular file nor a directory.
+    Unexpected {
+        path: PathBuf,
+        what: &'static str,
+    },
+}
+
+/// Every file and directory under `dir`, parents before their entries, ending at the first symlink or entry of another kind.
+pub fn list_tree(dir: &Path) -> Result<Vec<TreeEntry>, TreeError> {
+    let mut found = Vec::new();
+    walk(dir, Path::new(""), &mut found)?;
+    Ok(found)
+}
+
+fn walk(root: &Path, rel: &Path, found: &mut Vec<TreeEntry>) -> Result<(), TreeError> {
+    let entries = list_dir(&root.join(rel)).map_err(|err| match err {
+        DirError::Io(err) => TreeError::Io(err),
+        err => TreeError::Dir(err),
+    })?;
+    for (name, kind) in entries {
+        let path = rel.join(name);
+        match kind {
+            Kind::File => found.push(TreeEntry {
+                path,
+                is_dir: false,
+            }),
+            Kind::Dir => {
+                found.push(TreeEntry {
+                    path: path.clone(),
+                    is_dir: true,
+                });
+                walk(root, &path, found)?;
+            }
+            Kind::Symlink => {
+                return Err(TreeError::Unexpected {
+                    path: root.join(path),
+                    what: "a symlink",
+                });
+            }
+            Kind::Other => {
+                return Err(TreeError::Unexpected {
+                    path: root.join(path),
+                    what: "neither a regular file nor a directory",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The permission bits of a regular file, or None when nothing is there.
+#[allow(clippy::disallowed_methods)]
+pub fn regular_mode(path: &Path) -> Result<Option<u32>, WriteError> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(WriteError::Io(err)),
+    };
+    if meta.file_type().is_symlink() {
+        Err(WriteError::Symlink)
+    } else if meta.is_file() {
+        Ok(Some(meta.mode() & 0o7777))
+    } else {
+        Err(WriteError::NotRegular)
+    }
+}
+
+/// The name of the file that `write_replace` writes first, which is short so that it fits next to a name of any length and has a control character that no path of the control has.
+const TEMP_NAME: &str = ".wd-new\u{1}";
+
+/// Writes `bytes` to a new file beside `path` with exactly `mode`, and renames it over `path`.
+#[allow(clippy::disallowed_methods)]
+pub fn write_replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), WriteError> {
+    let temp = path.with_file_name(TEMP_NAME);
+    // A file that an interrupted write left is not wanted.
+    match std::fs::remove_file(&temp) {
+        Ok(()) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(WriteError::Io(err)),
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&temp)
+        .map_err(WriteError::Io)?;
+    file.write_all(bytes).map_err(WriteError::Io)?;
+    // The mode given to open went through the umask.
+    file.set_permissions(std::fs::Permissions::from_mode(mode))
+        .map_err(WriteError::Io)?;
+    std::fs::rename(&temp, path).map_err(WriteError::Io)
+}
+
+/// Removes a regular file that is there, without following a symlink.
+#[allow(clippy::disallowed_methods)]
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    std::fs::remove_file(path)
+}
+
+/// Removes a directory that is empty.
+#[allow(clippy::disallowed_methods)]
+pub fn remove_empty_dir(path: &Path) -> io::Result<()> {
+    std::fs::remove_dir(path)
+}
+
+/// Makes a symlink at `link` to `target`, which the tests need to set up what the checks refuse.
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)]
+pub fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// The inode and the modification time of a file, without following a symlink.
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)]
+pub fn stamp(path: &Path) -> io::Result<(u64, i64, i64)> {
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok((meta.ino(), meta.mtime(), meta.mtime_nsec()))
+}
+
+/// Binds a socket at `path`, which the tests need to set up what the checks refuse.
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)]
+pub fn listen(path: &Path) -> io::Result<std::os::unix::net::UnixListener> {
+    std::os::unix::net::UnixListener::bind(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("wd-fs-{}-{test}", std::process::id()));
+            remove_dir_tree(&dir).unwrap();
+            create_dir_all(&dir, 0o755).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            // A leftover in the temporary directory is harmless.
+            #[allow(clippy::let_underscore_must_use)]
+            let _ = remove_dir_tree(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_directory_is_listed_by_name_with_what_each_entry_is() {
+        let scratch = Scratch::new("list");
+        create_dir_all(&scratch.0.join("d"), 0o755).unwrap();
+        write_replace(&scratch.0.join("f"), b"x", 0o644).unwrap();
+        symlink(Path::new("f"), &scratch.0.join("a")).unwrap();
+        let listed: Vec<(String, Kind)> = list_dir(&scratch.0)
+            .unwrap()
+            .into_iter()
+            .map(|(name, kind)| (name.to_string_lossy().into_owned(), kind))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("a".to_owned(), Kind::Symlink),
+                ("d".to_owned(), Kind::Dir),
+                ("f".to_owned(), Kind::File)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_symlink_or_a_file_is_not_listed_as_a_directory() {
+        let scratch = Scratch::new("not_dir");
+        write_replace(&scratch.0.join("f"), b"x", 0o644).unwrap();
+        symlink(&scratch.0, &scratch.0.join("link")).unwrap();
+        assert!(matches!(
+            list_dir(&scratch.0.join("link")),
+            Err(DirError::Symlink)
+        ));
+        assert!(matches!(
+            list_dir(&scratch.0.join("f")),
+            Err(DirError::NotDir)
+        ));
+        assert!(matches!(
+            list_dir(&scratch.0.join("none")),
+            Err(DirError::Io(_))
+        ));
+    }
+
+    #[test]
+    fn a_replaced_file_has_exactly_the_given_mode_and_no_temporary_file_is_left() {
+        let scratch = Scratch::new("write");
+        let path = scratch.0.join("f");
+        write_replace(&path, b"one", 0o755).unwrap();
+        write_replace(&path, b"two", 0o600).unwrap();
+        assert_eq!(regular_mode(&path).unwrap(), Some(0o600));
+        assert_eq!(read_nofollow(&path, 10).unwrap(), Some(b"two".to_vec()));
+        assert_eq!(list_dir(&scratch.0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_file_whose_name_is_as_long_as_a_name_can_be_replaced() {
+        let scratch = Scratch::new("long");
+        let path = scratch.0.join("a".repeat(255));
+        write_replace(&path, b"one", 0o644).unwrap();
+        write_replace(&path, b"two", 0o644).unwrap();
+        assert_eq!(read_nofollow(&path, 10).unwrap(), Some(b"two".to_vec()));
+        assert_eq!(list_dir(&scratch.0).unwrap().len(), 1);
+    }
 }

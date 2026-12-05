@@ -29,8 +29,30 @@ pub enum Kind {
     User,
 }
 
+/// The selected entry, which passed every check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    kind: Kind,
+    login: String,
+    email: String,
+}
+
+impl Identity {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn login(&self) -> &str {
+        &self.login
+    }
+
+    pub fn email(&self) -> &str {
+        &self.email
+    }
+}
+
 /// Checks the entry of `selected` fully, and the other entries only for their keys and whether each value is a string or an integer.
-pub fn read(bytes: &[u8], selected: &Name) -> Result<Kind, Failure> {
+pub fn read(bytes: &[u8], selected: &Name) -> Result<Identity, Failure> {
     let root = yaml::parse(bytes)?;
     let top = root.as_map("the document")?;
     let mut problems = Vec::new();
@@ -95,9 +117,9 @@ pub fn read(bytes: &[u8], selected: &Name) -> Result<Kind, Failure> {
         return Err(Failure::Problems(problems));
     };
     let scope = format!("identities[{}]", escape(selected.as_str()));
-    let kind = check_entry(&scope, entry_pos, fields, &mut problems);
-    match kind {
-        Some(kind) if problems.is_empty() => Ok(kind),
+    let identity = check_entry(&scope, entry_pos, fields, &mut problems);
+    match identity {
+        Some(identity) if problems.is_empty() => Ok(identity),
         _ => Err(Failure::Problems(problems)),
     }
 }
@@ -120,7 +142,7 @@ fn check_entry(
     entry_pos: Pos,
     fields: &[Entry],
     problems: &mut Vec<Error>,
-) -> Option<Kind> {
+) -> Option<Identity> {
     let kind = string(scope, fields, "type", problems, check_type);
     let (kind, keys): (Kind, &[&str]) = match kind.as_deref() {
         Some("github-app") => (Kind::App, &APP_KEYS),
@@ -152,14 +174,18 @@ fn check_entry(
         }
     }
 
-    string(scope, fields, "login", problems, check_login);
-    string(scope, fields, "email", problems, check_email);
+    let login = string(scope, fields, "login", problems, check_login);
+    let email = string(scope, fields, "email", problems, check_email);
     if kind == Kind::App {
         string(scope, fields, "pem", problems, check_pem);
         positive(scope, fields, "app_id", problems);
         positive(scope, fields, "installation_id", problems);
     }
-    Some(kind)
+    Some(Identity {
+        kind,
+        login: login?,
+        email: email?,
+    })
 }
 
 /// A string value of `key` that passes `check`. A missing key is reported by the caller.
@@ -311,8 +337,20 @@ mod tests {
 
     #[test]
     fn the_example_of_the_spec_passes_for_both_types() {
-        assert_eq!(read(LEDGER.as_bytes(), &name("bot")).unwrap(), Kind::App);
-        assert_eq!(read(LEDGER.as_bytes(), &name("me")).unwrap(), Kind::User);
+        let bot = read(LEDGER.as_bytes(), &name("bot")).unwrap();
+        assert_eq!(
+            (bot.kind(), bot.login(), bot.email()),
+            (
+                Kind::App,
+                "bot[bot]",
+                "123456+bot[bot]@users.noreply.github.com"
+            )
+        );
+        let me = read(LEDGER.as_bytes(), &name("me")).unwrap();
+        assert_eq!(
+            (me.kind(), me.login(), me.email()),
+            (Kind::User, "me", "me@example.com")
+        );
     }
 
     #[test]

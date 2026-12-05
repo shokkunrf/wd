@@ -55,7 +55,6 @@ pub(super) struct Build {
     target: Option<String>,
 }
 
-#[expect(dead_code)]
 impl Build {
     pub(super) fn dockerfile(&self) -> &str {
         &self.dockerfile
@@ -72,14 +71,12 @@ impl Build {
 
 /// A devcontainer.json that passed every check.
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(super) struct Checked {
     source: Source,
     /// The members of the top-level object, `image` and `build` among them.
     members: Vec<Member>,
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 impl Checked {
     pub(super) fn source(&self) -> &Source {
         &self.source
