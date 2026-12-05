@@ -37,6 +37,10 @@ impl Record {
     pub fn identity(&self) -> &Name {
         &self.identity
     }
+
+    pub fn hash(&self) -> &str {
+        &self.hash
+    }
 }
 
 const LABELS_KEY: &str = "    labels:";
@@ -64,41 +68,76 @@ pub fn read(compose: &[u8]) -> Result<Record, String> {
             .map(|(_, value)| *value)
             .ok_or_else(|| format!("the label {key} is missing"))
     };
-    let control = get(CONTROL)?;
-    let name = get(NAME)?;
-    let identity = get(IDENTITY)?;
-    let repos = get(REPOS)?;
-    let hash = get(HASH)?;
+    check(&Labels {
+        control: get(CONTROL)?.to_owned(),
+        name: get(NAME)?.to_owned(),
+        identity: get(IDENTITY)?.to_owned(),
+        repos: get(REPOS)?.to_owned(),
+        hash: get(HASH)?.to_owned(),
+    })
+    .map_err(|invalid| invalid.reason)
+}
+
+/// The values of the five labels, from compose.yaml or from a container.
+pub struct Labels {
+    pub control: String,
+    pub name: String,
+    pub identity: String,
+    pub repos: String,
+    pub hash: String,
+}
+
+/// The first label whose value is not valid, which is also the case for a label that is missing and so empty.
+#[derive(Debug)]
+pub struct Invalid {
+    pub label: &'static str,
+    pub reason: String,
+}
+
+/// Checks the five values in the form of the record, in the order of the labels.
+pub fn check(labels: &Labels) -> Result<Record, Invalid> {
+    let invalid = |label: &'static str, reason: String| Invalid { label, reason };
+    let control = labels.control.as_str();
     let valid_control =
         RepoUrl::parse(&format!("https://{control}")).is_ok_and(|url| url.identifier() == control);
     if !valid_control {
-        return Err(format!(
-            "{CONTROL} is {}, which is not <host>/<owner>/<repo> in lowercase",
-            quote(control)
+        return Err(invalid(
+            CONTROL,
+            format!(
+                "{CONTROL} is {}, which is not <host>/<owner>/<repo> in lowercase",
+                quote(control)
+            ),
         ));
     }
-    let named = |label: &str, value: &str| {
-        Name::parse(value).map_err(|reason| format!("{label} is invalid: {reason}"))
+    let named = |label: &'static str, value: &str| {
+        Name::parse(value).map_err(|reason| invalid(label, format!("{label} is invalid: {reason}")))
     };
-    let repos = repos
+    let name = named(NAME, &labels.name)?;
+    let identity = named(IDENTITY, &labels.identity)?;
+    let repos = labels
+        .repos
         .split(',')
         .map(|repo| named(REPOS, repo))
-        .collect::<Result<Vec<Name>, String>>()?;
+        .collect::<Result<Vec<Name>, Invalid>>()?;
     let mut seen = HashSet::new();
     if !repos.iter().all(|repo| seen.insert(repo.as_str())) {
-        return Err(format!("{REPOS} has a repo twice"));
+        return Err(invalid(REPOS, format!("{REPOS} has a repo twice")));
     }
+    let hash = labels.hash.as_str();
     let hash_ok = hash.len() == 64
         && hash
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     if !hash_ok {
-        return Err(format!("{HASH} is not 64 lowercase hexadecimal digits"));
+        return Err(invalid(
+            HASH,
+            format!("{HASH} is not 64 lowercase hexadecimal digits"),
+        ));
     }
     Ok(Record {
         control: control.to_owned(),
-        name: named(NAME, name)?,
-        identity: named(IDENTITY, identity)?,
+        name,
+        identity,
         repos,
         hash: hash.to_owned(),
     })
