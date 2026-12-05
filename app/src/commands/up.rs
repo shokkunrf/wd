@@ -1,5 +1,7 @@
 //! `wd up <URL> --identity <key>`: brings a workspace up on the host.
 
+#[cfg_attr(not(test), expect(dead_code))]
+mod jsonc;
 mod precheck;
 
 use std::ffi::OsString;
