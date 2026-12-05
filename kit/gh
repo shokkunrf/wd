@@ -1,0 +1,3 @@
+#!/bin/sh
+# PATH finds this file before the real gh and wd decides, so it only hands over.
+exec /usr/local/wd/wd internal gh "$@"

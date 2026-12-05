@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git runs this file by name and wd decides, so it only hands over.
+exec /usr/local/wd/wd internal pre-push "$@"

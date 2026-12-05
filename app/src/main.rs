@@ -5,6 +5,7 @@ mod control;
 mod docker;
 mod error;
 mod exec;
+mod executable;
 mod fs;
 mod ledger;
 mod location;
@@ -58,6 +59,7 @@ fn run(args: Vec<OsString>) -> Result<(), Error> {
         Some(Value(command)) => {
             let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
                 Some("init") => ("init", commands::init::RUNS, commands::init::run),
+                Some("internal") => return internal(&mut parser),
                 Some("up") => ("up", commands::up::RUNS, commands::up::run),
                 Some("validate") => (
                     "validate",
@@ -72,6 +74,37 @@ fn run(args: Vec<OsString>) -> Result<(), Error> {
         Some(arg) => Err(arg.unexpected().into()),
         None => Err(Error::NoCommand),
     }
+}
+
+/// `parser` has consumed `internal`.
+fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
+    use lexopt::prelude::*;
+
+    let verb = match parser.next()? {
+        Some(Value(verb)) => verb,
+        Some(arg) => return Err(arg.unexpected().into()),
+        None => return Err(Error::NoVerb),
+    };
+    let (name, runs, run): (&'static str, Runs, RunCommand) = match verb.to_str() {
+        Some("credential") => (
+            "internal credential",
+            commands::internal::credential::RUNS,
+            commands::internal::credential::run,
+        ),
+        Some("gh") => (
+            "internal gh",
+            commands::internal::gh::RUNS,
+            commands::internal::gh::run,
+        ),
+        Some("pre-push") => (
+            "internal pre-push",
+            commands::internal::pre_push::RUNS,
+            commands::internal::pre_push::run,
+        ),
+        _ => return Err(Error::UnknownVerb(verb)),
+    };
+    location::check(name, runs)?;
+    run(parser)
 }
 
 #[cfg(test)]

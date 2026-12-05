@@ -5,9 +5,10 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::error::Error;
 use crate::fs;
 use crate::name::Name;
-use crate::output::escape;
+use crate::output::{CLIP, clip, escape, quote};
 
 /// The issuer may call the GitHub API before it answers.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,8 +41,79 @@ pub fn socket_path() -> Result<PathBuf, String> {
     Ok(runtime_dir.join("wd").join("token.sock"))
 }
 
-/// Asks the issuer at `socket` for a token of `identity` limited to `repo`.
-pub fn issue(socket: &Path, identity: &Name, repo: &str) -> Result<Token, String> {
+/// Where the generated compose.yaml binds the token socket in the container.
+const CONTAINER_SOCKET: &str = "/wd/token.sock";
+const IDENTITY_VAR: &str = "WD_IDENTITY";
+const REPOS_VAR: &str = "WD_TOKEN_REPOS";
+
+/// The token socket in the container. Only a build with debug assertions, which the tests use, lets WD_TEST_TOKEN_SOCKET name another, so that a release build has the one fixed path.
+pub fn container_socket() -> PathBuf {
+    socket_override().unwrap_or_else(|| PathBuf::from(CONTAINER_SOCKET))
+}
+
+#[cfg(debug_assertions)]
+fn socket_override() -> Option<PathBuf> {
+    std::env::var_os("WD_TEST_TOKEN_SOCKET").map(PathBuf::from)
+}
+
+#[cfg(not(debug_assertions))]
+fn socket_override() -> Option<PathBuf> {
+    None
+}
+
+/// A token for the identity and the repos that the generated compose.yaml gives the container.
+pub fn issue_in_container(socket: &Path) -> Result<Token, Error> {
+    let identity = Name::parse(&clip(&container_var(IDENTITY_VAR)?, CLIP)).map_err(|reason| {
+        Error::ContainerEnv {
+            name: IDENTITY_VAR,
+            reason,
+        }
+    })?;
+    let repos = container_var(REPOS_VAR)?;
+    let repos: Vec<&str> = repos.split_ascii_whitespace().collect();
+    // Without a repo the issuer would not limit the token.
+    if repos.is_empty() {
+        return Err(Error::ContainerEnv {
+            name: REPOS_VAR,
+            reason: "has no repo".to_owned(),
+        });
+    }
+    if let Some(bad) = repos.iter().find(|repo| !is_repo_name(repo)) {
+        return Err(Error::ContainerEnv {
+            name: REPOS_VAR,
+            reason: format!(
+                "has {}, which is not a repo name of letters, digits, \".\", \"_\" and \"-\"",
+                quote(&clip(bad, CLIP))
+            ),
+        });
+    }
+    issue(socket, &identity, &repos).map_err(|reason| Error::TokenSocket {
+        socket: socket.to_owned(),
+        reason,
+    })
+}
+
+/// The value of a variable that the generated compose.yaml gives the container.
+fn container_var(name: &'static str) -> Result<String, Error> {
+    std::env::var(name).map_err(|err| Error::ContainerEnv {
+        name,
+        reason: match err {
+            std::env::VarError::NotPresent => "is not set".to_owned(),
+            std::env::VarError::NotUnicode(_) => "is not valid UTF-8".to_owned(),
+        },
+    })
+}
+
+/// The characters that the issuer accepts in a repo name, so that no repo can break the request line.
+fn is_repo_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Asks the issuer at `socket` for a token of `identity` limited to `repos`, which are not checked here.
+pub fn issue(socket: &Path, identity: &Name, repos: &[&str]) -> Result<Token, String> {
     let mut stream = fs::connect(socket).map_err(|err| format!("cannot connect: {err}"))?;
     let reason = |err: std::io::Error| match err.kind() {
         ErrorKind::WouldBlock | ErrorKind::TimedOut => {
@@ -54,13 +126,24 @@ pub fn issue(socket: &Path, identity: &Name, repo: &str) -> Result<Token, String
         .and_then(|()| stream.set_write_timeout(Some(TIMEOUT)))
         .map_err(|err| err.to_string())?;
     stream
-        .write_all(format!("token {} {repo}\n", identity.as_str()).as_bytes())
+        .write_all(request(identity, repos).as_bytes())
         .map_err(reason)?;
     let mut line = Vec::new();
     BufReader::new(stream.take(MAX_RESPONSE))
         .read_until(b'\n', &mut line)
         .map_err(reason)?;
     parse_response(&line)
+}
+
+/// `token <identity> [<repo>…]` with its newline.
+fn request(identity: &Name, repos: &[&str]) -> String {
+    let mut line = format!("token {}", identity.as_str());
+    for repo in repos {
+        line.push(' ');
+        line.push_str(repo);
+    }
+    line.push('\n');
+    line
 }
 
 /// Reads `ok <token> <expires>` or `err <reason>` with its newline.
@@ -94,6 +177,24 @@ fn is_word(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_request_lists_the_repos_after_the_identity() {
+        let me = Name::parse("me").unwrap();
+        assert_eq!(request(&me, &[]), "token me\n");
+        assert_eq!(request(&me, &["a"]), "token me a\n");
+        assert_eq!(request(&me, &["a", "b.c"]), "token me a b.c\n");
+    }
+
+    #[test]
+    fn a_repo_name_has_only_what_the_issuer_accepts() {
+        for ok in ["wd", "autopilot-sandbox", "a.b_c-D9", ".github"] {
+            assert!(is_repo_name(ok), "{ok}");
+        }
+        for bad in ["", "a b", "a/b", "a\n", "a\u{b}", "日本", "a:b"] {
+            assert!(!is_repo_name(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn an_ok_answer_gives_the_token() {
