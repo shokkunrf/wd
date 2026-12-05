@@ -118,6 +118,8 @@ pub enum Error {
         head_resolved: bool,
         /// The branches of origin that have workspace.yaml.
         branches: Vec<String>,
+        /// The name of the workspace that was brought up from the control, if there is one.
+        brought_up_as: Option<String>,
     },
     WorkspaceYamlMode {
         url: String,
@@ -127,6 +129,32 @@ pub enum Error {
     ControlWorkspace {
         url: String,
         problems: Vec<yaml::Error>,
+    },
+    /// `workspaces/` has entries that are not usable workspaces.
+    WorkspaceScan {
+        /// Directories without a record that passes, with why.
+        broken: Vec<(String, String)>,
+        /// Entries that are not named as a workspace.
+        bad_names: Vec<String>,
+    },
+    BadName {
+        reason: String,
+    },
+    /// `--name` differs from the name that the workspace already has.
+    AlreadyMaterialized {
+        name: String,
+    },
+    /// The name of workspace.yaml differs from the one in the record.
+    NameChanged {
+        /// The call name, which the commands that close the workspace take.
+        name: String,
+        recorded: String,
+        current: String,
+    },
+    /// The name for the new workspace directory is used by the workspace of another control.
+    NameTaken {
+        name: String,
+        control: String,
     },
     /// `.devcontainer/` of a workspace directory, or something under it, is not a real directory or a regular file.
     DevcontainerEntry {
@@ -191,6 +219,24 @@ impl Error {
                 path,
                 reason: "something other than a regular file is there".to_owned(),
             },
+        }
+    }
+
+    /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
+    pub fn brought_up_as(self, workspace: &str) -> Error {
+        match self {
+            Error::NoWorkspaceYaml {
+                url,
+                head_resolved,
+                branches,
+                ..
+            } => Error::NoWorkspaceYaml {
+                url,
+                head_resolved,
+                branches,
+                brought_up_as: Some(workspace.to_owned()),
+            },
+            err => err,
         }
     }
 
@@ -390,6 +436,7 @@ impl fmt::Display for Error {
                 url,
                 head_resolved,
                 branches,
+                brought_up_as,
             } => {
                 if *head_resolved {
                     write!(
@@ -408,15 +455,25 @@ impl fmt::Display for Error {
                     write!(
                         f,
                         ", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch"
-                    )
+                    )?;
                 } else {
                     let names: Vec<String> = branches.iter().map(|b| quote(b)).collect();
                     write!(
                         f,
                         ", but the branches {} have it; merge the pull request that brings it to the default branch",
                         names.join(", ")
-                    )
+                    )?;
                 }
+                if let Some(workspace) = brought_up_as {
+                    write!(
+                        f,
+                        "\nto close the workspace {} that was brought up from this control instead, run wd close {} <instance> for each instance and then wd down {} without --force while its container is running, and remove the workspace directory by hand; once its container is gone, remove the directory by hand",
+                        quote(workspace),
+                        escape(workspace),
+                        escape(workspace)
+                    )?;
+                }
+                Ok(())
             }
             Error::WorkspaceYamlMode { url, mode } => write!(
                 f,
@@ -437,6 +494,52 @@ impl fmt::Display for Error {
                     "fix workspace.yaml in your clone of the control, then commit and push it"
                 )
             }
+            Error::WorkspaceScan { broken, bad_names } => {
+                for (name, reason) in broken {
+                    writeln!(
+                        f,
+                        "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
+                        quote(name),
+                        escape(name)
+                    )?;
+                }
+                for name in bad_names {
+                    writeln!(
+                        f,
+                        "{} in workspaces/ is not named as a workspace; remove it by hand",
+                        quote(name)
+                    )?;
+                }
+                write!(
+                    f,
+                    "wd up with a URL stops until these are fixed, since it must read every workspace to know whether the control is already brought up"
+                )
+            }
+            Error::BadName { reason } => write!(f, "--name is invalid: {reason}"),
+            Error::AlreadyMaterialized { name } => write!(
+                f,
+                "the control is already brought up as {}; run wd up without --name, or with --name {}",
+                quote(name),
+                escape(name)
+            ),
+            Error::NameChanged {
+                name,
+                recorded,
+                current,
+            } => write!(
+                f,
+                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                quote(current),
+                quote(name),
+                quote(recorded),
+                escape(name)
+            ),
+            Error::NameTaken { name, control } => write!(
+                f,
+                "the workspace name {} is used by the workspace of the control {}; choose another name with --name <name>",
+                quote(name),
+                quote(control)
+            ),
             Error::DevcontainerEntry {
                 workspace,
                 path,
