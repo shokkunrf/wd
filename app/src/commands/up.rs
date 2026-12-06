@@ -4,6 +4,7 @@ mod containers;
 mod features;
 mod generate;
 mod inspect;
+mod internal_up;
 mod jsonc;
 mod materialize;
 mod precheck;
@@ -21,8 +22,7 @@ use crate::repo_url::RepoUrl;
 use crate::root::{self, Root};
 use crate::scan;
 use crate::token;
-use crate::workspace::{self, Failure, Workspace};
-use crate::yaml;
+use crate::workspace::{self, Workspace};
 
 pub const RUNS: Runs = Runs::Host;
 
@@ -208,7 +208,17 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             config: place.config.to_string_lossy().into_owned(),
         },
     )?;
-    start::run(&call_name, &place)
+    start::run(&call_name, &place)?;
+    internal_up::run(
+        &call_name,
+        &place,
+        &internal_up::Call {
+            name: workspace.name().clone(),
+            sha: head.sha.clone(),
+            control: workspace.control().clone(),
+            control_url: workspace.control_url().clone(),
+        },
+    )
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.
@@ -224,18 +234,7 @@ fn unused_name(name: &Name, all: &[scan::Found]) -> Result<(), Error> {
 
 /// Checks workspace.yaml of the control as validate does.
 fn read_workspace(url: &RepoUrl, bytes: &[u8]) -> Result<Workspace, Error> {
-    let failure = match yaml::parse(bytes) {
-        Ok(root) => match workspace::check(&root) {
-            Ok(workspace) => return Ok(workspace),
-            Err(failure) => failure,
-        },
-        Err(error) => Failure::Yaml(error),
-    };
-    let problems = match failure {
-        Failure::Yaml(error) => vec![error],
-        Failure::Problems(problems) => problems,
-    };
-    Err(Error::ControlWorkspace {
+    workspace::read(bytes).map_err(|problems| Error::ControlWorkspace {
         url: url.as_str().to_owned(),
         problems,
     })

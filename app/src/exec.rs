@@ -1,9 +1,15 @@
-//! The paths that the devcontainer CLI is pointed to for a workspace.
+//! The paths that the devcontainer CLI is pointed to for a workspace, and `devcontainer exec` in its container.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::error::Error;
 use crate::name::Name;
+use crate::process::{self, Logged};
 use crate::root::Root;
+
+/// Where the container has the executable of wd, which the host calls by this path and not through PATH.
+pub const CONTAINER_WD: &str = "/usr/local/wd/wd";
 
 /// The `--workspace-folder` and the `--config` of the devcontainer CLI, which are the paths that wd shows a person for `devcontainer exec`.
 #[derive(Debug, Clone)]
@@ -28,4 +34,23 @@ impl Place {
     pub fn cwd(&self) -> &Path {
         self.config.parent().unwrap_or(&self.folder)
     }
+}
+
+/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it.
+pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Error> {
+    let mut args = vec![
+        OsStr::new("exec"),
+        OsStr::new("--workspace-folder"),
+        place.folder.as_os_str(),
+        OsStr::new("--config"),
+        place.config.as_os_str(),
+        OsStr::new("--"),
+    ];
+    args.extend_from_slice(command);
+    process::devcontainer(&name.project(), &args, place.cwd()).map_err(|err| {
+        Error::DevcontainerSpawn {
+            command: "devcontainer exec",
+            reason: err.to_string(),
+        }
+    })
 }

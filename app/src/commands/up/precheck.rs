@@ -7,6 +7,7 @@ use crate::config;
 use crate::control::Auth;
 use crate::error::Error;
 use crate::fs;
+use crate::git_version;
 use crate::ledger::{self, Failure, Identity, Kind};
 use crate::name::Name;
 use crate::output::{escape, quote};
@@ -75,7 +76,7 @@ fn git_version(missing: &mut Vec<String>) {
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().next().unwrap_or_default().trim();
-    match parse_git_version(line) {
+    match git_version::parse(line) {
         Some(version) if version >= MIN_GIT => {}
         Some(_) => missing.push(format!(
             "git --version printed {}, which is older than {}.{}; {need}",
@@ -88,16 +89,6 @@ fn git_version(missing: &mut Vec<String>) {
             quote(line)
         )),
     }
-}
-
-/// The (major, minor) of `git version <major>.<minor>[.…]`, whatever follows the minor number.
-fn parse_git_version(line: &str) -> Option<(u32, u32)> {
-    let (major, rest) = line.strip_prefix("git version ")?.split_once('.')?;
-    let minor_len = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if major.is_empty() || !major.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    Some((major.parse().ok()?, rest[..minor_len].parse().ok()?))
 }
 
 /// Checks that systemd keeps the user's services, the token issuer among them, running without a login.
@@ -236,42 +227,11 @@ mod tests {
             ("git version 2.56.0", Some((2, 56))),
             ("git version 10.1", Some((10, 1))),
         ] {
-            assert_eq!(parse_git_version(line), expected, "{line}");
+            assert_eq!(git_version::parse(line), expected, "{line}");
         }
-        assert!(parse_git_version("git version 2.31.9").is_some_and(|v| v < MIN_GIT));
-        assert!(parse_git_version("git version 2.32.0").is_some_and(|v| v >= MIN_GIT));
-        assert!(parse_git_version("git version 3.0.0").is_some_and(|v| v >= MIN_GIT));
-    }
-
-    #[test]
-    fn a_suffix_after_the_version_is_ignored() {
-        for line in [
-            "git version 2.39.5 (Apple Git-154)",
-            "git version 2.39.0.windows.1",
-            "git version 2.39.rc1",
-        ] {
-            assert_eq!(parse_git_version(line), Some((2, 39)), "{line}");
-        }
-        assert_eq!(parse_git_version("git version 2.32.0.rc1"), Some((2, 32)));
-    }
-
-    #[test]
-    fn output_that_is_not_a_git_version_is_not_read() {
-        for line in [
-            "",
-            "git",
-            "git version",
-            "git version 2",
-            "git version 2.",
-            "git version two.thirty",
-            "git version .32",
-            "git version -2.40.0",
-            "git version 2.x",
-            "version 2.40.0",
-            "git version 99999999999.1",
-        ] {
-            assert_eq!(parse_git_version(line), None, "{line}");
-        }
+        assert!(git_version::parse("git version 2.31.9").is_some_and(|v| v < MIN_GIT));
+        assert!(git_version::parse("git version 2.32.0").is_some_and(|v| v >= MIN_GIT));
+        assert!(git_version::parse("git version 3.0.0").is_some_and(|v| v >= MIN_GIT));
     }
 
     #[test]

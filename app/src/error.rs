@@ -85,6 +85,115 @@ pub enum Error {
     },
     /// The operation of the credential helper is missing.
     NoOperation,
+    /// An argument of `wd internal up` is missing.
+    MissingArgument {
+        what: &'static str,
+    },
+    /// An argument of `wd internal up` is not in its format.
+    BadArgument {
+        what: &'static str,
+        /// Names the value and says what is wrong with it.
+        reason: String,
+    },
+    /// The name that the host gave is not the workspace of the container.
+    NameDiffers {
+        given: String,
+        workspace: String,
+    },
+    /// Tools that the image must have are not in PATH.
+    ToolsMissing {
+        names: Vec<&'static str>,
+    },
+    /// The git of the container is older than the oldest that wd runs.
+    GitTooOld {
+        /// The first line that `git --version` printed.
+        printed: String,
+        minimum: (u32, u32),
+    },
+    /// What `git --version` of the container gave cannot be read as a version.
+    GitVersionUnreadable {
+        reason: String,
+        minimum: (u32, u32),
+    },
+    /// The `remote.origin.url` of the bare of the control gives another identifier than the URL of the host.
+    ControlOriginDiffers {
+        /// The repo of the control, whose bare it is.
+        repo: String,
+        expected: String,
+        found: String,
+    },
+    /// The bare of a repo that is not the control gives another identifier than workspace.yaml.
+    RepoOriginDiffers {
+        repo: String,
+        expected: String,
+        found: String,
+    },
+    /// A local branch of an instance has commits that the default branch of origin does not have.
+    BranchKept {
+        repo: String,
+        branch: String,
+        /// The default branch as `origin/<branch>`.
+        base: String,
+    },
+    /// The path for the worktree of a repo in an instance is taken by something that wd cannot take over.
+    WorktreeInTheWay {
+        repo: String,
+        path: PathBuf,
+        reason: String,
+    },
+    /// The branch that `default_ref` names is not in origin.
+    BaseMissing {
+        repo: String,
+        branch: String,
+    },
+    /// The repos that workspace.yaml no longer has hold work that is not saved.
+    UnsavedWork {
+        /// A repo and an instance whose worktree has a change.
+        dirty: Vec<(String, String)>,
+        /// The repos whose bare has a commit that is nowhere else.
+        unpushed: Vec<String>,
+        /// A repo and a worktree of its bare that wd does not remove, which holds the bare.
+        worktrees: Vec<(String, PathBuf)>,
+        /// This run has taken worktrees of these repos out of the instances before it stopped.
+        worktrees_removed: bool,
+    },
+    /// The commit that the host read is not in the bare of the control after the fetch.
+    CommitMissing {
+        sha: String,
+    },
+    /// origin of a bare cannot be fetched from.
+    FetchFailed {
+        repo: String,
+        url: String,
+        stderr: Vec<u8>,
+    },
+    /// git failed on a bare.
+    BareGit {
+        command: &'static str,
+        path: PathBuf,
+        status: String,
+        stderr: Vec<u8>,
+    },
+    /// workspace.yaml of the commit cannot be read.
+    WorkspaceYamlUnreadable {
+        sha: String,
+        reason: String,
+    },
+    /// workspace.yaml of the commit does not pass validate. One line per problem.
+    WorkspaceInvalid {
+        sha: String,
+        problems: Vec<yaml::Error>,
+    },
+    /// workspace.yaml of the commit is not the one that the arguments of wd internal up describe.
+    WorkspaceDiffers {
+        sha: String,
+        reason: String,
+    },
+    /// The token socket cannot be connected to from the container.
+    SocketGone {
+        socket: PathBuf,
+        reason: String,
+    },
     /// The push is to the branch that origin/HEAD points to.
     ProtectedPush {
         remote: String,
@@ -239,6 +348,8 @@ pub enum Error {
     },
     /// devcontainer cannot be run.
     DevcontainerSpawn {
+        /// What it was to run, such as `devcontainer up`.
+        command: &'static str,
         reason: String,
     },
     /// `devcontainer up` ended without success.
@@ -251,6 +362,17 @@ pub enum Error {
         stderr_cut: bool,
         /// The fields of its result, which it wrote to its standard output as one line of JSON.
         result: Vec<Untrusted>,
+    },
+    /// `wd internal up` in the container ended without success.
+    InternalUp {
+        name: String,
+        status: String,
+        /// The last lines that `devcontainer exec` wrote to its standard error, which hold what `wd internal up` wrote.
+        stderr: Vec<Untrusted>,
+        /// Whether more lines came before those.
+        stderr_cut: bool,
+        /// The start of what it wrote to its standard output.
+        stdout: Vec<Untrusted>,
     },
     /// docker cannot be run to list the containers of a project.
     DockerSpawn {
@@ -465,11 +587,36 @@ fn closing_guidance(name: &str) -> String {
 
 /// The lines of git's stderr with control characters escaped, since a remote can put any byte in them.
 fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
+    git_lines_up_to(f, stderr, usize::MAX)
+}
+
+/// The most detail lines that an error of `wd internal` has after its first line. The host shows the last 20 lines of what the container wrote, so the first line stays within them.
+const DETAIL_LINES: usize = 15;
+
+/// The line that says how many detail lines were left out.
+fn more_lines(hidden: usize) -> String {
+    format!("and {hidden} more")
+}
+
+/// The most characters of a URL that a line of an error of `wd internal` holds.
+const URL_CLIP: usize = 100;
+/// The most characters of a reason that a line of an error of `wd internal` holds.
+const REASON_CLIP: usize = 150;
+
+/// Like `git_lines`, with at most `limit` lines and a line after them for the rest.
+fn git_lines_up_to(f: &mut fmt::Formatter<'_>, stderr: &[u8], limit: usize) -> fmt::Result {
+    let mut shown = 0;
+    let mut hidden = 0;
     for line in String::from_utf8_lossy(stderr).lines() {
         let line = line.trim_end();
         if line.is_empty() {
             continue;
         }
+        if shown == limit {
+            hidden += 1;
+            continue;
+        }
+        shown += 1;
         writeln!(f)?;
         for c in line.chars() {
             if c.is_control() {
@@ -478,6 +625,9 @@ fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
                 write!(f, "{c}")?;
             }
         }
+    }
+    if hidden > 0 {
+        write!(f, "\n{}", more_lines(hidden))?;
     }
     Ok(())
 }
@@ -547,6 +697,192 @@ impl fmt::Display for Error {
             Error::NoOperation => write!(
                 f,
                 "missing operation of the credential helper; git gives get, store or erase"
+            ),
+            Error::MissingArgument { what } => write!(
+                f,
+                "wd internal up is missing {what}\nit takes <name> <SHA> <control repo> <control URL>, which wd up on the host gives; run wd up on the host"
+            ),
+            Error::BadArgument { what, reason } => write!(
+                f,
+                "the argument {what} of wd internal up is invalid\n{}\nwd up on the host gives it from workspace.yaml and the control, so run wd up again",
+                clip(reason, REASON_CLIP)
+            ),
+            Error::NameDiffers { given, workspace } => write!(
+                f,
+                "wd internal up was given the name {}, but this container is of the workspace {}\nrun wd down and then wd up for this workspace on the host",
+                quote(given),
+                quote(workspace)
+            ),
+            Error::ToolsMissing { names } => {
+                let names: Vec<&str> = names.to_vec();
+                write!(
+                    f,
+                    "the tools that the image needs are missing: {}\nno executable of each name is in PATH, and for gh none outside /usr/local/wd\ninstall them in the Dockerfile or the image of the control, then run wd down and then wd up for this workspace on the host",
+                    names.join(", ")
+                )
+            }
+            Error::GitTooOld { printed, minimum } => write!(
+                f,
+                "the container's git is too old: git --version printed {}\nwd needs git {}.{} or newer, since git worktree list --porcelain -z needs it\ninstall a newer git in the Dockerfile or the image of the control, then run wd down and then wd up for this workspace on the host",
+                quote(&clip(printed, CLIP)),
+                minimum.0,
+                minimum.1
+            ),
+            Error::GitVersionUnreadable { reason, minimum } => write!(
+                f,
+                "cannot read the version of the container's git: git --version {reason}\nwd needs git {}.{} or newer\ncheck the git in the Dockerfile or the image of the control, then run wd down and then wd up for this workspace on the host",
+                minimum.0, minimum.1
+            ),
+            Error::ControlOriginDiffers {
+                repo,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the bare of the control repo {} has another origin than the URL that the host gave\nthe bare has the origin:\n{}\nthe URL that the host gave has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
+                quote(repo),
+                fit("  ", found),
+                fit("  ", &quote(expected)),
+                escape(repo)
+            ),
+            Error::RepoOriginDiffers {
+                repo,
+                expected,
+                found,
+            } => write!(
+                f,
+                "the bare of the repo {} has another origin than workspace.yaml gives the repo\nthe bare has the origin:\n{}\nthe url of the repo in workspace.yaml has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
+                quote(repo),
+                fit("  ", found),
+                fit("  ", &quote(expected)),
+                escape(repo)
+            ),
+            Error::BranchKept { repo, branch, base } => write!(
+                f,
+                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\nmerge it there, or rename or remove it in repos/{}.git, and run wd up again",
+                quote(&clip(branch, CLIP)),
+                quote(repo),
+                quote(&clip(base, CLIP)),
+                escape(repo)
+            ),
+            Error::WorktreeInTheWay { repo, path, reason } => write!(
+                f,
+                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run wd up again",
+                quote(repo),
+                quote_path(path),
+                escape(repo)
+            ),
+            Error::BaseMissing { repo, branch } => write!(
+                f,
+                "origin of the repo {} has no branch {}, which default_ref of the repo names\nfix default_ref in workspace.yaml or push the branch",
+                quote(repo),
+                quote(&clip(branch, CLIP))
+            ),
+            Error::UnsavedWork {
+                dirty,
+                unpushed,
+                worktrees,
+                worktrees_removed,
+            } => {
+                let outcome = if *worktrees_removed {
+                    "the bares of them are not removed, although the worktrees of the instances that had no change are removed already"
+                } else {
+                    "they are not removed"
+                };
+                write!(
+                    f,
+                    "there is work that is not saved, or a worktree that wd does not remove, in repos that workspace.yaml does not have any more\n{outcome}\nsave the work or push it, remove the worktrees, and run wd up again"
+                )?;
+                let lines = dirty
+                    .iter()
+                    .map(|(repo, instance)| {
+                        format!(
+                            "the worktree of the repo {} in the instance {} has changes",
+                            quote(repo),
+                            quote(instance)
+                        )
+                    })
+                    .chain(unpushed.iter().map(|repo| {
+                        format!(
+                            "the repo {} has commits that origin does not have",
+                            quote(repo)
+                        )
+                    }))
+                    .chain(worktrees.iter().map(|(repo, path)| {
+                        format!(
+                            "the repo {} has the worktree {}",
+                            quote(repo),
+                            quote_path(path)
+                        )
+                    }));
+                let room = DETAIL_LINES - 2;
+                for line in lines.clone().take(room) {
+                    write!(f, "\n{line}")?;
+                }
+                let hidden = lines.count().saturating_sub(room);
+                if hidden > 0 {
+                    write!(f, "\n{}", more_lines(hidden))?;
+                }
+                Ok(())
+            }
+            Error::CommitMissing { sha } => write!(
+                f,
+                "origin and the control copy on the host differ\nthe commit {} is not in the bare of the control after the fetch\nrun wd up on the host again",
+                quote(sha)
+            ),
+            Error::FetchFailed { repo, url, stderr } => {
+                write!(
+                    f,
+                    "cannot reach origin of the repo {}\ncheck the network and the credentials; the URL is {}",
+                    quote(repo),
+                    quote(&clip(url, URL_CLIP))
+                )?;
+                git_lines_up_to(f, stderr, DETAIL_LINES - 1)
+            }
+            Error::BareGit {
+                command,
+                path,
+                status,
+                stderr,
+            } => {
+                write!(
+                    f,
+                    "git {command} failed with {status}\ncheck the repo and run wd up again\nit ran for {}",
+                    quote_path(path)
+                )?;
+                git_lines_up_to(f, stderr, DETAIL_LINES - 2)
+            }
+            Error::WorkspaceYamlUnreadable { sha, reason } => write!(
+                f,
+                "workspace.yaml at the commit {} of the control cannot be used\n{}\nfix it in the control, merge it, and run wd up on the host",
+                quote(sha),
+                clip(reason, REASON_CLIP)
+            ),
+            Error::WorkspaceInvalid { sha, problems } => {
+                write!(
+                    f,
+                    "workspace.yaml at the commit {} of the control is invalid\nfix workspace.yaml in the control, merge it, and run wd up on the host",
+                    quote(sha)
+                )?;
+                for problem in problems.iter().take(DETAIL_LINES - 1) {
+                    write!(f, "\n{problem}")?;
+                }
+                if problems.len() > DETAIL_LINES - 1 {
+                    write!(f, "\n{}", more_lines(problems.len() - (DETAIL_LINES - 1)))?;
+                }
+                Ok(())
+            }
+            Error::WorkspaceDiffers { sha, reason } => write!(
+                f,
+                "workspace.yaml at the commit {} of the control is not the one that wd internal up was given\n{}\nrun wd up on the host again",
+                quote(sha),
+                clip(reason, REASON_CLIP)
+            ),
+            Error::SocketGone { socket, reason } => write!(
+                f,
+                "the token socket is no longer valid\nit is {}: {}\nrun wd down and then wd up for this workspace on the host",
+                quote_path(socket),
+                clip(reason, REASON_CLIP)
             ),
             Error::Stdin(err) => write!(f, "cannot read standard input: {err}"),
             Error::ProtectedPush { remote, branch } => write!(
@@ -861,9 +1197,9 @@ impl fmt::Display for Error {
                     escape(name)
                 )
             }
-            Error::DevcontainerSpawn { reason } => write!(
+            Error::DevcontainerSpawn { command, reason } => write!(
                 f,
-                "cannot run devcontainer up: {reason}; check the installation of the devcontainer CLI"
+                "cannot run {command}: {reason}; check the installation of the devcontainer CLI"
             ),
             Error::DevcontainerUp {
                 name,
@@ -891,6 +1227,35 @@ impl fmt::Display for Error {
                 }
                 if !result.is_empty() {
                     write!(f, "\nits result:\n{}", block(result))?;
+                }
+                Ok(())
+            }
+            Error::InternalUp {
+                name,
+                status,
+                stderr,
+                stderr_cut,
+                stdout,
+            } => {
+                let shows = if stderr.is_empty() && stdout.is_empty() {
+                    ""
+                } else {
+                    " that its output below shows"
+                };
+                write!(
+                    f,
+                    "wd internal up failed with {status} in the container of the workspace {}, so the repos in it are not set up; the container keeps running, so fix the cause{shows} and run wd up {} again",
+                    quote(name),
+                    escape(name)
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, "\nits standard error:\n{}", block(stderr))?;
+                    if *stderr_cut {
+                        write!(f, "\n{TAIL_CUT}")?;
+                    }
+                }
+                if !stdout.is_empty() {
+                    write!(f, "\nits standard output:\n{}", block(stdout))?;
                 }
                 Ok(())
             }
@@ -1193,6 +1558,247 @@ mod tests {
         let text = err.to_string();
         let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines, ["fatal: 'x' \\u{1b}[31mred", "remote: done"]);
+    }
+
+    #[test]
+    fn the_detail_lines_of_an_error_of_internal_up_are_cut_to_fifteen_with_the_git_lines_after_its_own()
+     {
+        let many: String = (0..40).map(|n| format!("line {n}\n")).collect();
+        let fetch = |stderr: &str| Error::FetchFailed {
+            repo: "app".to_owned(),
+            url: "https://github.com/o/r".to_owned(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        let git = |stderr: &str| Error::BareGit {
+            command: "fetch",
+            path: PathBuf::from("/r"),
+            status: "exit status: 1".to_owned(),
+            stderr: stderr.as_bytes().to_vec(),
+        };
+        // Each has its own detail lines, which the git lines follow.
+        for own in [1, 2] {
+            let make = |stderr: &str| if own == 1 { fetch(stderr) } else { git(stderr) };
+            let room = DETAIL_LINES - own;
+            let text = make(&many).to_string();
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 1 + DETAIL_LINES + 1, "{text}");
+            assert_eq!(&lines[1 + own..3 + own], ["line 0", "line 1"]);
+            assert_eq!(
+                &lines[lines.len() - 2..],
+                [
+                    format!("line {}", room - 1),
+                    format!("and {} more", 40 - room)
+                ]
+            );
+            let fits: String = (0..room).map(|n| format!("line {n}\n")).collect();
+            let text = make(&fits).to_string();
+            assert_eq!(text.lines().count(), 1 + DETAIL_LINES, "{text}");
+            assert!(!text.contains("more"), "{text}");
+        }
+    }
+
+    /// The most characters of a line with the prefix that wd writes before it. The host cuts a line at 200, so this leaves a margin.
+    const MOST_LINE: usize = 190;
+
+    /// Checks that every line of the error of `wd internal up` fits within what the host shows, that the detail stays within its cap, and that the container names no workspace in its guidance.
+    fn assert_shows_whole(err: &Error) {
+        let text = err.to_string();
+        assert!(text.lines().count() <= DETAIL_LINES + 2, "{text}");
+        for line in text.lines() {
+            assert!(
+                "wd: error: ".len() + line.chars().count() <= MOST_LINE,
+                "{line}"
+            );
+        }
+        assert!(!text.contains("WD_WORKSPACE"), "{text}");
+    }
+
+    fn long_name() -> String {
+        "n".repeat(30)
+    }
+
+    fn long_identifier() -> String {
+        format!("github.com/{}/{}", "o".repeat(39), "r".repeat(100))
+    }
+
+    #[test]
+    fn the_errors_of_internal_up_that_the_host_quotes_fit_in_lines_that_it_shows_whole() {
+        let sha = "a".repeat(40);
+        let errors = [
+            Error::MissingArgument {
+                what: "<control URL>",
+            },
+            Error::BadArgument {
+                what: "<control URL>",
+                reason: "x".repeat(400),
+            },
+            Error::NameDiffers {
+                given: long_name(),
+                workspace: long_name(),
+            },
+            Error::ToolsMissing {
+                names: vec!["git", "gh", "tmux"],
+            },
+            Error::GitTooOld {
+                printed: "git version 2.35.0 ".repeat(20),
+                minimum: (2, 36),
+            },
+            Error::GitVersionUnreadable {
+                reason: format!("printed {}", quote(&clip(&"y".repeat(300), CLIP))),
+                minimum: (2, 36),
+            },
+            Error::ControlOriginDiffers {
+                repo: long_name(),
+                expected: long_identifier(),
+                found: quote(&long_identifier()),
+            },
+            Error::CommitMissing { sha: sha.clone() },
+            Error::FetchFailed {
+                repo: "app".to_owned(),
+                url: "https://github.com/o/r".to_owned(),
+                stderr: "line\n".repeat(40).into_bytes(),
+            },
+            Error::BareGit {
+                command: "worktree list",
+                path: PathBuf::from(format!("/workspaces/{0}/repos/{0}.git", long_name())),
+                status: "exit status: 128".to_owned(),
+                stderr: "fatal: no\n".repeat(40).into_bytes(),
+            },
+            Error::WorkspaceYamlUnreadable {
+                sha: sha.clone(),
+                reason: "it has no workspace.yaml".to_owned(),
+            },
+            Error::WorkspaceInvalid {
+                sha: sha.clone(),
+                problems: Vec::new(),
+            },
+            Error::WorkspaceDiffers {
+                sha,
+                reason: format!(
+                    "its name is {}, not {}",
+                    quote(&long_name()),
+                    quote(&long_name())
+                ),
+            },
+            Error::SocketGone {
+                socket: PathBuf::from("/wd/token.sock"),
+                reason: "cannot connect: Connection refused (os error 111)".to_owned(),
+            },
+        ];
+        for err in &errors {
+            assert_shows_whole(err);
+        }
+    }
+
+    fn long_path() -> PathBuf {
+        PathBuf::from(format!(
+            "/workspaces/{0}/instances/{0}/repos/{0}",
+            "w".repeat(20)
+        ))
+    }
+
+    #[test]
+    fn the_error_of_a_bare_with_another_origin_than_workspace_yaml_fits_in_lines_that_the_host_shows_whole()
+     {
+        assert_shows_whole(&Error::RepoOriginDiffers {
+            repo: long_name(),
+            expected: long_identifier(),
+            found: quote(&long_identifier()),
+        });
+    }
+
+    #[test]
+    fn the_errors_of_a_branch_and_a_worktree_of_internal_up_fit_in_lines_that_the_host_shows_whole()
+    {
+        let base = format!("origin/{}", "b".repeat(100));
+        let errors = [
+            Error::WorktreeInTheWay {
+                repo: long_name(),
+                path: long_path(),
+                reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+            },
+            Error::BaseMissing {
+                repo: long_name(),
+                branch: "b".repeat(100),
+            },
+            Error::BranchKept {
+                repo: long_name(),
+                branch: format!("wt/{}", long_name()),
+                base,
+            },
+        ];
+        for err in &errors {
+            assert_shows_whole(err);
+        }
+    }
+
+    #[test]
+    fn the_error_of_work_that_is_not_saved_fits_in_lines_that_the_host_shows_whole() {
+        for worktrees_removed in [false, true] {
+            let err = Error::UnsavedWork {
+                dirty: (0..9)
+                    .map(|n| (long_name(), format!("{n}{}", long_name())))
+                    .collect(),
+                unpushed: vec![long_name(), long_name()],
+                worktrees: (0..9).map(|_| (long_name(), long_path())).collect(),
+                worktrees_removed,
+            };
+            assert_shows_whole(&err);
+            let text = err.to_string();
+            assert!(
+                text.lines()
+                    .nth(2)
+                    .is_some_and(|line| line.contains("run wd up again")),
+                "{text}"
+            );
+            assert!(
+                text.lines()
+                    .last()
+                    .is_some_and(|line| line.starts_with("and ")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_errors_of_internal_up_that_ask_for_a_new_container_leave_the_call_name_to_the_host() {
+        let errors = [
+            Error::NameDiffers {
+                given: "one".to_owned(),
+                workspace: "two".to_owned(),
+            },
+            Error::ToolsMissing {
+                names: vec!["tmux"],
+            },
+            Error::GitTooOld {
+                printed: "git version 2.35.0".to_owned(),
+                minimum: (2, 36),
+            },
+            Error::GitVersionUnreadable {
+                reason: "failed with exit status: 1".to_owned(),
+                minimum: (2, 36),
+            },
+            Error::SocketGone {
+                socket: PathBuf::from("/wd/token.sock"),
+                reason: "cannot connect".to_owned(),
+            },
+        ];
+        for err in &errors {
+            let text = err.to_string();
+            let last = text.lines().last().unwrap_or_default();
+            assert_eq!(
+                last.rsplit(", then ")
+                    .next()
+                    .unwrap_or(last)
+                    .trim_start_matches("run "),
+                "wd down and then wd up for this workspace on the host",
+                "{text}"
+            );
+            assert!(
+                !text.contains("wd down one") && !text.contains("wd down two"),
+                "{text}"
+            );
+        }
     }
 
     #[test]
