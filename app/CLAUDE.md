@@ -81,13 +81,13 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/open/session.rs` — instanceのtmuxのセッション`wd-<instance>`。手順ごとに`exec`で`tmux`を1回呼ぶ。`has-session`で動いていれば「既に起動済み」と接続のコマンド行を標準エラーに出して終わる。無ければ`/workspaces/<記録のname>/instances/<instance>`で`claude --remote-control --name <name>/<instance>`を`new-session -d -x 250 -y 50`で起こし（広い画面にして、instanceのディレクトリとURLが折り返されないようにする）、1秒おきに30回まで`capture-pane`で画面を見る。画面が消えて`has-session`も失敗なら止まり、フォルダ信頼のダイアログと初回画面には`send-keys`で、1回の確認につきキー1つだけで答える。接続した画面で終わるが、URLが無ければ5回までさらに見て待つ。待ちが尽きても接続していなければ、画面の末尾と接続のコマンド行を見せて止まる。tmuxの呼び出しが失敗したときは、`new-session`なら「tmuxがimageにあり動くことを確かめて`wd open`をやり直す」、他ならセッションに入るコマンド行と終えるコマンド行（`tmux kill-session`）を添える。画面は行の折り返しをつなぐ`capture-pane -J`で読む。接続URLだけを標準出力に出し、接続のコマンド行を標準エラーに出す。debugビルドだけが、テストのために`WD_TEST_POLL_MS`で待つ時間を替えられる
 - `src/commands/open/screen.rs` — claudeの画面の読み取り。`https://claude.ai/code/`に続くIDの文字だけをURLとして取り出し、フォルダ信頼のダイアログは、「Accessing workspace:」の次の行から続く行をつないだものがinstanceのディレクトリ（`/workspaces/<name>/instances/<instance>`）そのものであり（claudeが画面の幅で折り返しても読める）、その次の空でない行が「Quick safety check」で始まり（claude自身の段落なので、より長いパスがディレクトリに見えることはない。claudeがこの段落の文を変えると、承認されず`TrustNotApproved`で止まる）、「Yes, I trust this folder」の選択肢があるときだけ読む。選択肢は枠線と`❯`と`<n>. `の番号があってもよく、「Yes, I trust this folder」の行と同じ桁から文が始まる続きの行を選択肢の塊とし、塊の中の`❯`が1つだけで、その行が「Yes, I trust this folder」そのものであるときだけ承認の対象にし、塊の他の行にあるときだけ`Down`の対象にする。ディレクトリが違うか無いダイアログには何も送らない。既定のまま進める初回画面を、claudeの画面に合わせた1つの定数の文字列で見分け、答えていない画面だけを返すので、答えた画面が残っていても次の画面を見落とさない。知らない画面には答えない。画面にはコンテナが出す文字も混ざるので、一致で取り出すものだけを使う
 - `src/commands/up.rs` — `up`サブコマンド
-- `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
+- `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除。生成物の置き場の`devcontainer-lock.json`は読まず比べず、自分のrootのコンテナが1つも無いときだけ、controlのlockの内容とgitのmode（0644か0755）で書き直すか、controlに無ければ消し、コンテナがあるときは触らない
 - `src/commands/up/containers.rs` — 手順7と10。自分のrootのコンテナを選び、別の場所のものがあれば止める。通ったコンテナが、生成物のハッシュと名義に合うかを判定する
 - `src/commands/up/start.rs` — 手順11。`devcontainer up`を、ホストが書いた`.devcontainer/`を作業ディレクトリにして、明示のパスで実行する。実行前にホストの1行を出し、成功では何も見せない。失敗のときだけ、標準エラーの最後の20行と、標準出力のJSONの`outcome`、`message`、`description`を引用ブロックで見せる
 - `src/commands/up/internal_up.rs` — 手順12。`exec`で、コンテナの`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を、`up`と同じ`--workspace-folder`と`--config`で実行する。実行前にホストの1行を出す。コンテナが書いたものは、成功でも失敗でも引用ブロックで見せ、失敗では終了1で止まる
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すkitとエージェントのfeatureの参照と、controlがそれを挙げていないかの判定
-- `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
+- `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。controlの`devcontainer-lock.json`は、書くかどうかによらず写したファイルの列に入れてハッシュの対象にし、`Generated.lock`に分けて持つ。同じ入力から同じバイト列を作る
 - `src/commands/up/inspect.rs` — controlのdevcontainer.jsonの検査。wdが決める項目に触れないこと
 - `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
 - `src/commands/up/sha256.rs` — SHA-256。生成物のハッシュに使う
@@ -121,8 +121,8 @@ CIで検査しないものは、レビューで見る。
 - `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成（`<リポ名>.git.making`に作ってoriginを足してから改名する）、originの識別子の照合（無いか違うとき、bareのworktreeが無ければ付け替えてリポ名と両方の識別子を知らせ、あれば直さず止まる）、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成（ローカルのブランチの検査と、検査したcommitのときだけ動かす`update-ref`）と一覧と除去、そのパスのstaleなentryの検査と忘却、dirty（`git status`と、`.gitignore`だけを規則にした`git ls-files --others`のどちらかが1行でも出すこと）と未pushの判定。gitは`process::container_git`で打つ
 - `src/instance.rs` — `instances/<instance>/`の列挙と、instance.lockの読み書き。`port_base`は、割り当てるtaskが入るまでlockに無くてよく、あれば100の倍数にする。新しいlockの作成（`created_at`はUTCで自前に書式化する）もここにある。名前が正準形でないエントリと、lockが読めないエントリは、名前と理由を添えて飛ばす。名前で探すときも、`instances/`がsymlinkなら止まる
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
-- `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くこと（`remote.origin.url`が無い途中のコピーは無いものとして作り直す）と、コピーの`remote.origin.url`の読み出しと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
-- `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限
+- `src/control.rs` — controlのコピーの作成と、既にあるコピーを開くこと（`remote.origin.url`が無い途中のコピーは無いものとして作り直す）と、コピーの`remote.origin.url`の読み出しと、fetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し（`devcontainer-lock.json`は写すファイルと分けて`Devcontainer.lock`に持つ）。名義の型で、gitへの資格情報の渡し方を決める
+- `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査と、`cat-file --batch`の出力の分割。mode、パス名、個数と大きさの上限。controlの`.devcontainer/devcontainer-lock.json`も他の写すファイルと同じ表で検査し、個数と合計に数える。`devcontainer-lock.json/`の下のパスは止める（`devcontainer-lock.json`というファイルそのものは写す）
 - `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む。コンテナの中では、`/wd/token.sock`に`WD_IDENTITY`と`WD_TOKEN_REPOS`で頼む。debugビルドだけが、テストのために`WD_TEST_TOKEN_SOCKET`でソケットを替えられる
 - `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査と、controlのdevcontainer.jsonの`image`と`build`の文字列と、発行ソケットのパスが使う
 - `src/workspace.rs` — workspace.yamlのキー表と値の書式の検査、`control`の参照と一意性の検査

@@ -2,12 +2,12 @@
 
 pub const DIR: &str = ".devcontainer";
 pub const JSON: &str = "devcontainer.json";
-const LOCK: &str = "devcontainer-lock.json";
+pub const LOCK: &str = "devcontainer-lock.json";
 const COMPOSE: &str = "compose.yaml";
 
-/// The most files that are copied, devcontainer.json included.
+/// The most files that are copied, devcontainer.json and the lock file included.
 pub const MAX_FILES: usize = 1024;
-/// The most bytes of all files together, devcontainer.json included.
+/// The most bytes of all files together, devcontainer.json and the lock file included.
 pub const MAX_TOTAL: u64 = 16 << 20;
 pub const MAX_JSON: u64 = 1 << 20;
 
@@ -53,11 +53,12 @@ pub struct File {
     pub content: Vec<u8>,
 }
 
-/// The files that wd copies and the devcontainer.json that it rewrites.
+/// The files that wd copies, the devcontainer.json that it rewrites and the lock file that it copies only when the container is made.
 #[derive(Debug)]
 pub struct Devcontainer {
     pub json: Vec<u8>,
-    /// In the order of `ls-tree`, which is by path.
+    pub lock: Option<File>,
+    /// Without the lock file, in the order of `ls-tree`, which is by path.
     pub files: Vec<File>,
 }
 
@@ -90,7 +91,7 @@ pub enum Problem {
     ComposeYaml {
         path: String,
     },
-    /// Something is under a directory named like the lock file, which only the devcontainer CLI writes.
+    /// Something is under a directory named like the lock file, which wd and the devcontainer CLI write.
     LockDirectory {
         path: String,
     },
@@ -161,9 +162,6 @@ fn check(records: Vec<Record>) -> Result<Vec<Entry>, Problem> {
                 reason: "it is not under .devcontainer/",
             });
         };
-        if path == LOCK.as_bytes() {
-            continue;
-        }
         if path.starts_with(LOCK.as_bytes()) && path.get(LOCK.len()) == Some(&b'/') {
             return Err(Problem::LockDirectory { path: shown });
         }
@@ -275,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn files_are_listed_with_their_modes_without_the_lock() {
+    fn files_are_listed_with_their_modes_the_lock_included() {
         let entries = parse(&listing(&[
             line("100755", ".devcontainer/bin/setup.sh", 5),
             line("100644", ".devcontainer/devcontainer-lock.json", 9),
@@ -289,12 +287,13 @@ mod tests {
             shown,
             [
                 ("bin/setup.sh", Mode::Executable),
+                ("devcontainer-lock.json", Mode::Regular),
                 ("devcontainer.json", Mode::Regular),
                 ("日本/a b", Mode::Regular),
             ]
         );
-        assert_eq!(entries[1].object, "0123abcd");
-        assert_eq!(entries[1].size, 10);
+        assert_eq!(entries[2].object, "0123abcd");
+        assert_eq!(entries[2].size, 10);
     }
 
     #[test]
@@ -335,13 +334,28 @@ mod tests {
     }
 
     #[test]
-    fn the_lock_is_not_checked() {
+    fn the_lock_is_checked_like_the_other_files() {
+        for mode in ["120000", "160000", "100664"] {
+            assert_eq!(
+                problem(&[
+                    json(),
+                    line(mode, ".devcontainer/devcontainer-lock.json", 1)
+                ]),
+                Problem::Mode {
+                    path: ".devcontainer/devcontainer-lock.json".into(),
+                    mode: mode.into()
+                },
+                "{mode}"
+            );
+        }
         let entries = parse(&listing(&[
             json(),
-            line("120000", ".devcontainer/devcontainer-lock.json", 1),
+            line("100755", ".devcontainer/devcontainer-lock.json", 1),
         ]))
+        .unwrap()
         .unwrap();
-        assert!(entries.is_ok());
+        let lock = entries.iter().find(|e| e.path == LOCK).unwrap();
+        assert_eq!(lock.mode, Mode::Executable);
     }
 
     #[test]
@@ -477,12 +491,12 @@ mod tests {
     }
 
     #[test]
-    fn the_count_includes_devcontainer_json_and_excludes_the_lock() {
+    fn the_count_includes_devcontainer_json_and_the_lock() {
         let mut lines = vec![
             json(),
             line("100644", ".devcontainer/devcontainer-lock.json", 1),
         ];
-        for index in 0..MAX_FILES - 1 {
+        for index in 0..MAX_FILES - 2 {
             lines.push(line("100644", &format!(".devcontainer/f{index:04}"), 1));
         }
         assert!(parse(&listing(&lines)).unwrap().is_ok());
@@ -496,12 +510,12 @@ mod tests {
     }
 
     #[test]
-    fn the_total_includes_devcontainer_json_and_excludes_the_lock() {
+    fn the_total_includes_devcontainer_json_and_the_lock() {
         let big = MAX_TOTAL - 10;
         let lines = vec![
             json(),
-            line("100644", ".devcontainer/devcontainer-lock.json", 1 << 30),
-            line("100644", ".devcontainer/big", big),
+            line("100644", ".devcontainer/devcontainer-lock.json", 5),
+            line("100644", ".devcontainer/big", big - 5),
         ];
         assert!(parse(&listing(&lines)).unwrap().is_ok());
         let mut over = lines.clone();
@@ -511,6 +525,17 @@ mod tests {
             Problem::TooLarge {
                 path: ".devcontainer/zzz".into(),
                 total: MAX_TOTAL + 1
+            }
+        );
+        let huge = vec![
+            json(),
+            line("100644", ".devcontainer/devcontainer-lock.json", MAX_TOTAL),
+        ];
+        assert_eq!(
+            problem(&huge),
+            Problem::TooLarge {
+                path: ".devcontainer/devcontainer-lock.json".into(),
+                total: MAX_TOTAL + 10
             }
         );
     }

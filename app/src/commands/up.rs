@@ -194,8 +194,14 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         socket,
         workdir,
     };
-    let generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
-    materialize::run(&workspace_dir, &generated)?;
+    let generated = generate::run(
+        &workspace,
+        &resolved,
+        &checked,
+        &devcontainer.files,
+        devcontainer.lock.as_ref(),
+    )?;
+    materialize::run(&workspace_dir, &generated, own.is_empty())?;
     containers::match_generated(
         &own,
         &containers::Generated {
