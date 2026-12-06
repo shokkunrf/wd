@@ -74,6 +74,9 @@ CIで検査しないものは、レビューで見る。
 - `src/main.rs` — 引数の解析とコマンドのdispatch
 - `src/commands.rs` — サブコマンドのモジュールの宣言。各コマンドは`src/commands/`に置く
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
+- `src/commands/open.rs` — `open <呼び名> <instance名>`。第1引数が呼び名であること（URLは「呼び名で指す」で止める）と、第2引数が正準形の名前1つであること（`<リポ名>#<N>`は今は止める）を確かめてから、workspaceの実体化、記録、自分のrootの稼働中のコンテナ（状態と作業ディレクトリのラベルだけを見て、記録のラベルは見ない）、`claude auth status`を順に確かめ（失敗なら出力の最後を見せ、execそのものが動かなかった出力はログインしていないこととは分けて言う）、`exec`でコンテナの`internal open <instance名> <instance名>`を呼ぶ。コンテナを起こすことはしない。`internal open`が終了1なら、標準エラーの最後の20行と標準出力を引用ブロックで見せて止まる。成功なら`open/session.rs`でセッションを起こす
+- `src/commands/open/session.rs` — instanceのtmuxのセッション`wd-<instance>`。手順ごとに`exec`で`tmux`を1回呼ぶ。`has-session`で動いていれば「既に起動済み」と接続のコマンド行を標準エラーに出して終わる。無ければ`/workspaces/<記録のname>/instances/<instance>`で`claude --remote-control --name <name>/<instance>`を`new-session -d -x 250 -y 50`で起こし（広い画面にして、instanceのディレクトリとURLが折り返されないようにする）、1秒おきに30回まで`capture-pane`で画面を見る。画面が消えて`has-session`も失敗なら止まり、フォルダ信頼のダイアログと初回画面には`send-keys`で、1回の確認につきキー1つだけで答える。接続した画面で終わるが、URLが無ければ5回までさらに見て待つ。待ちが尽きても接続していなければ、画面の末尾と接続のコマンド行を見せて止まる。tmuxの呼び出しが失敗したときは、`new-session`なら「tmuxがimageにあり動くことを確かめて`wd open`をやり直す」、他ならセッションに入るコマンド行と終えるコマンド行（`tmux kill-session`）を添える。画面は行の折り返しをつなぐ`capture-pane -J`で読む。接続URLだけを標準出力に出し、接続のコマンド行を標準エラーに出す。debugビルドだけが、テストのために`WD_TEST_POLL_MS`で待つ時間を替えられる
+- `src/commands/open/screen.rs` — claudeの画面の読み取り。`https://claude.ai/code/`に続くIDの文字だけをURLとして取り出し、フォルダ信頼のダイアログは、「Accessing workspace:」の次の行から続く行をつないだものがinstanceのディレクトリ（`/workspaces/<name>/instances/<instance>`）そのものであり（claudeが画面の幅で折り返しても読める）、その次の空でない行が「Quick safety check」で始まり（claude自身の段落なので、より長いパスがディレクトリに見えることはない。claudeがこの段落の文を変えると、承認されず`TrustNotApproved`で止まる）、「Yes, I trust this folder」の選択肢があるときだけ読む。選択肢は枠線と`❯`と`<n>. `の番号があってもよく、「Yes, I trust this folder」の行と同じ桁から文が始まる続きの行を選択肢の塊とし、塊の中の`❯`が1つだけで、その行が「Yes, I trust this folder」そのものであるときだけ承認の対象にし、塊の他の行にあるときだけ`Down`の対象にする。ディレクトリが違うか無いダイアログには何も送らない。既定のまま進める初回画面を、claudeの画面に合わせた1つの定数の文字列で見分け、答えていない画面だけを返すので、答えた画面が残っていても次の画面を見落とさない。知らない画面には答えない。画面にはコンテナが出す文字も混ざるので、一致で取り出すものだけを使う
 - `src/commands/up.rs` — `up`サブコマンド
 - `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
 - `src/commands/up/containers.rs` — 手順7と10。自分のrootのコンテナを選び、別の場所のものがあれば止める。通ったコンテナが、生成物のハッシュと名義に合うかを判定する
@@ -99,7 +102,7 @@ CIで検査しないものは、レビューで見る。
 - `src/containers.rs` — compose projectのコンテナを、`com.docker.compose.project.working_dir`が自分のrootの`.devcontainer/`と一致するものと、別の場所のものに分ける。自分のrootのコンテナのラベルを記録として検査し、壊れたものがあれば止める。`up`と、呼び名で指すコマンドが使う
 - `src/fs.rs` — ファイルシステムへの操作のラッパー
 - `src/process.rs` — 外部コマンドの実行のラッパー。wdを別の実行ファイルに置き換える`replace_with`もここに置く。wdの環境の`GIT_`で始まる環境変数はgitにもdockerとdevcontainerにも渡さず、gitにはwdが置くものだけを渡す。コンテナの中のgit（`container_git`）だけは、生成composeが資格情報のhelperと`git@github.com:`の書き換えに使う`GIT_CONFIG_COUNT`と`GIT_CONFIG_KEY_<n>`と`GIT_CONFIG_VALUE_<n>`を残し、他の`GIT_`の変数は渡さない。端末では問わせない。devcontainerとdocker composeを呼ぶ実行は`compose_tool`を通し、環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`に固定する。環境や、コンテナが書ける`.env`で変えられないためである。`PATH`は絶対パスのエントリだけにし、残らなければ外す。CLIが、コンテナが書ける作業ディレクトリで実行ファイルを探さないためである。`capture`（devcontainerとdockerとloginctlの呼び出し）も、作業ディレクトリを`/`にして`PATH`を同じように絞る。devcontainerの出力は流さず、標準出力の先頭と標準エラーの最後の行だけを持つ（空行に見える行は数えない）
-- `src/exec.rs` — `devcontainer`に渡す`--workspace-folder`と`--config`のパスと、`devcontainer exec`の実行。コマンドは引数のまま渡し、シェルの文字列にしない。`/usr/local/wd/wd`の絶対パスもここにある
+- `src/exec.rs` — `devcontainer`に渡す`--workspace-folder`と`--config`のパスと、`devcontainer exec`の実行。コマンドは引数のまま渡し、シェルの文字列にしない。人が打つ`devcontainer exec`の1行も、ここでシェルの語に引用して作る。`/usr/local/wd/wd`の絶対パスもここにある
 - `src/executable.rs` — `PATH`から実行ファイルを、順に全部挙げる。絶対パスでないエントリと、指定したディレクトリ（`gh`のshimの`/usr/local/wd`）にあるものは、別のパスやsymlinkで指していても挙げない。実行できるかは、所有者ならownerのビット、他人ならgroupかotherのビットで決める。groupはunsafeなしでは分からないので近似で、実際に実行できなければ呼び手が次を試す
 - `src/location.rs` — コマンドが動いてよい場所の検査。`WD_WORKSPACE`の有無で判定する。コンテナのコマンドは、値が正準形であることも確かめる。コンテナの中の根`/workspaces/<name>`もここで決め、debugビルドだけが、テストのために`WD_TEST_WORKSPACES`で`/workspaces`を替えられる。kitの`/usr/local/wd`もここで決め、同じく`WD_TEST_KIT`で替えられる
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
@@ -107,6 +110,7 @@ CIで検査しないものは、レビューで見る。
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
 - `src/record.rs` — 生成物の記録のラベルの名前と、compose.yamlからの記録の読み取りと、5つの値の検査
 - `src/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける。`up`と、呼び名で指すコマンドが使う
+- `src/args.rs` — 引数の読み取りのうち、workspaceを指すコマンドが共有するもの。引数がURLか呼び名かの判定（URLを受けないコマンドは、URLを「呼び名で指す」で止める）と、UTF-8の検査
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う

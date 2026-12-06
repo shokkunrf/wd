@@ -11,8 +11,7 @@ mod precheck;
 mod sha256;
 mod start;
 
-use std::ffi::OsString;
-
+use crate::args::{self, Target, utf8};
 use crate::control::ControlCopy;
 use crate::error::Error;
 use crate::exec::Place;
@@ -54,7 +53,7 @@ struct Entry {
 /// `parser` has consumed the command name.
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
-    let target = target(&args.target)?;
+    let target = args::target(&args.target)?;
     if matches!(target, Target::Name(_)) && args.name.is_some() {
         return Err(Error::NameWithName);
     }
@@ -291,31 +290,4 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
         identity,
         name,
     })
-}
-
-fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
-    value
-        .into_string()
-        .map_err(|value| Error::NotUtf8 { what, value })
-}
-
-/// What `wd up` was given to point at the workspace.
-enum Target {
-    Url(RepoUrl),
-    Name(Name),
-}
-
-fn target(arg: &str) -> Result<Target, Error> {
-    let url_reason = match RepoUrl::parse(arg) {
-        Ok(url) => return Ok(Target::Url(url)),
-        Err(reason) => reason,
-    };
-    match Name::parse(arg) {
-        Ok(name) => Ok(Target::Name(name)),
-        Err(name_reason) => Err(Error::NeitherUrlNorName {
-            arg: arg.to_owned(),
-            url_reason,
-            name_reason,
-        }),
-    }
 }
