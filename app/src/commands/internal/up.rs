@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::bare::{Bare, Origin, same_path};
+use crate::bare::{Bare, Listed, Origin, same_path};
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::executable;
@@ -29,6 +29,9 @@ const COPY_MODE: u32 = 0o644;
 const TOOLS: [&str; 3] = ["git", "gh", "tmux"];
 /// The oldest git that has `git worktree list --porcelain -z`, as (major, minor).
 const MIN_GIT: (u32, u32) = (2, 36);
+
+/// The command that the user runs again after a stop.
+const RETRY: &str = "wd up";
 
 /// The four arguments, each checked in its format.
 struct Args {
@@ -74,7 +77,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
 
 /// Steps 4 to 6: the bare of the control is there with the origin that the host gave, is fetched, and has the commit that the host read.
 fn control_bare(root: &Path, args: &Args) -> Result<Bare, Error> {
-    let bare = Bare::new(root, &args.control);
+    let bare = Bare::new(root, &args.control, RETRY);
     if let Origin::Differs(found) = bare.ensure(&args.control_url)? {
         return Err(Error::ControlOriginDiffers {
             repo: args.control.as_str().to_owned(),
@@ -156,7 +159,7 @@ fn look_for_unsaved(
     instances: &[Instance],
     found: &mut Unsaved,
 ) -> Result<(), Error> {
-    let bare = Bare::new(root, repo);
+    let bare = Bare::new(root, repo, RETRY);
     let mut known = Vec::new();
     for instance in instances {
         let worktree = instance.worktree(root, repo);
@@ -216,11 +219,12 @@ fn add_worktrees(
             if instance.lock.has_sha(repo.name()) {
                 continue;
             }
-            let bare = Bare::new(root, repo.name());
+            let bare = Bare::new(root, repo.name(), RETRY);
             let base = format!("refs/remotes/origin/{}", repo.default_branch());
             let sha = bare.resolve(&base)?.ok_or_else(|| Error::BaseMissing {
                 repo: repo.name().as_str().to_owned(),
                 branch: repo.default_branch().to_owned(),
+                open: false,
             })?;
             let branch = format!("wt/{}", instance.name().as_str());
             let path = instance.worktree(root, repo.name());
@@ -228,23 +232,22 @@ fn add_worktrees(
                 repo: repo.name().as_str().to_owned(),
                 path: path.clone(),
                 reason,
+                retry: RETRY,
             };
-            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again. Only that entry is forgotten, since the other stale entries of the bare are not the business of wd. A branch keeps the commits of the entry, and a detached one keeps them only when origin has them.
-            let mut listed = bare.worktree_at(&path)?;
-            if let Some(stale) = listed.as_ref().filter(|worktree| worktree.prunable) {
-                if stale.branch.is_none()
-                    && let Some(head) = &stale.head
-                    && !bare.is_ancestor(head.as_str(), &base)?
-                {
-                    return Err(in_the_way(format!(
-                        "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit",
-                        quote(head.as_str()),
-                        quote(&clip(&format!("origin/{}", repo.default_branch()), CLIP))
-                    )));
+            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again.
+            let listed = match bare.forget_stale_at(&path, &base)? {
+                Listed::StaleDetached(head) => {
+                    return Err(Error::stale_detached(
+                        repo.name().as_str(),
+                        &path,
+                        head.as_str(),
+                        &format!("origin/{}", repo.default_branch()),
+                        RETRY,
+                    ));
                 }
-                bare.forget_worktree(&stale.path)?;
-                listed = None;
-            }
+                Listed::Live(worktree) => Some(worktree),
+                Listed::Free => None,
+            };
             let sha = match listed {
                 Some(worktree) => {
                     if fs::check_dir(&path).is_err() {
@@ -276,7 +279,12 @@ fn add_worktrees(
                             "something that is not a worktree of the repo is there".to_owned(),
                         ));
                     }
-                    bare.add_worktree(&path, &branch, &base)?;
+                    bare.add_worktree(
+                        &path,
+                        &branch,
+                        &sha,
+                        &format!("origin/{}", repo.default_branch()),
+                    )?;
                     sha
                 }
             };
@@ -300,7 +308,7 @@ fn remove_leftovers(root: &Path) -> Result<(), Error> {
                 quote(&entry.to_string_lossy()),
                 quote(repo.as_str())
             ));
-            Bare::new(root, &repo).remove_leftover()?;
+            Bare::new(root, &repo, RETRY).remove_leftover()?;
         }
     }
     Ok(())
@@ -309,7 +317,7 @@ fn remove_leftovers(root: &Path) -> Result<(), Error> {
 /// Step 11, the second part: the worktrees of the removed repos are taken out of every instance, then the bare is removed and the repo is taken out of every instance.lock. What step 8 checked is checked again before anything of the repo is removed and again before its bare is, since fetching and the other repos take time. The lock keeps the commit that each worktree was made from until the last check has passed, since a stop there must leave those commits counted as saved.
 fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Result<(), Error> {
     for repo in removed {
-        let bare = Bare::new(root, repo);
+        let bare = Bare::new(root, repo, RETRY);
         let mut found = Unsaved::default();
         look_for_unsaved(root, repo, instances, &mut found)?;
         found.stop(false)?;
@@ -367,7 +375,7 @@ fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(),
             control.set_hooks_path(HOOKS)?;
             continue;
         }
-        let bare = Bare::new(root, repo.name());
+        let bare = Bare::new(root, repo.name(), RETRY);
         if let Origin::Differs(found) = bare.ensure(repo.url())? {
             return Err(Error::RepoOriginDiffers {
                 repo: repo.name().as_str().to_owned(),

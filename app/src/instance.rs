@@ -1,6 +1,7 @@
 //! The instances of a workspace in the container, `instances/<instance>/`, and their instance.lock.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::commit_id::CommitId;
 use crate::error::Error;
@@ -20,7 +21,8 @@ const FILE_MODE: u32 = 0o644;
 #[derive(Debug, Clone)]
 pub struct Lock {
     created_at: String,
-    port_base: i64,
+    /// Absent until a port band is assigned to the instance.
+    port_base: Option<i64>,
     /// The `pr:<N>` of each repo that an instance points to a pull request.
     refs: Vec<(Name, String)>,
     /// The commit that each repo's worktree was made from.
@@ -31,6 +33,25 @@ impl Lock {
     /// Reads the bytes of instance.lock, with the first problem as the reason.
     pub fn parse(bytes: &[u8]) -> Result<Lock, String> {
         read(bytes).map_err(|error| error.to_string())
+    }
+
+    /// The lock of an instance that is made now, from the commit of each repo that its worktree starts at. It has no `refs` and no port band.
+    pub fn create(sha: Vec<(Name, CommitId)>) -> Result<Lock, Error> {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| Error::ClockUnusable)?
+            .as_secs();
+        Ok(Lock {
+            created_at: timestamp(secs).ok_or(Error::ClockUnusable)?,
+            port_base: None,
+            refs: Vec::new(),
+            sha,
+        })
+    }
+
+    /// The `pr:<N>` of each repo that the instance points to a pull request.
+    pub fn refs(&self) -> &[(Name, String)] {
+        &self.refs
     }
 
     pub fn has_sha(&self, repo: &Name) -> bool {
@@ -58,11 +79,10 @@ impl Lock {
 
     /// The text of the file, in the format that `set` writes. `sha` always has an entry, since every instance has a worktree of each repo.
     fn render(&self) -> String {
-        let mut text = format!(
-            "created_at: {}\nport_base: {}\n",
-            yaml::write_scalar(&self.created_at),
-            self.port_base
-        );
+        let mut text = format!("created_at: {}\n", yaml::write_scalar(&self.created_at));
+        if let Some(port_base) = self.port_base {
+            text.push_str(&format!("port_base: {port_base}\n"));
+        }
         if !self.refs.is_empty() {
             text.push_str("refs:\n");
             for (name, value) in &self.refs {
@@ -172,7 +192,7 @@ fn read(bytes: &[u8]) -> Result<Lock, yaml::Error> {
     let missing = |key: &str| yaml::Error::new(root.pos(), format!("missing key `{key}`"));
     Ok(Lock {
         created_at: created_at.ok_or_else(|| missing(KEYS[0]))?,
-        port_base: port_base.ok_or_else(|| missing(KEYS[1]))?,
+        port_base,
         refs,
         sha: if sha.is_empty() {
             return Err(missing(KEYS[3]));
@@ -180,6 +200,36 @@ fn read(bytes: &[u8]) -> Result<Lock, yaml::Error> {
             sha
         },
     })
+}
+
+/// The UTC time `secs` seconds after the epoch as `YYYY-MM-DDTHH:MM:SSZ`, or None when the year has more than four digits.
+fn timestamp(secs: u64) -> Option<String> {
+    const DAY: u64 = 86_400;
+    let (days, rest) = (i64::try_from(secs / DAY).ok()?, secs % DAY);
+    // The days since 0000-03-01 are counted in eras of 400 years.
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    if year > 9999 {
+        return None;
+    }
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    ))
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ`.
@@ -212,6 +262,10 @@ pub struct Instance {
 }
 
 impl Instance {
+    pub fn new(name: Name, lock: Lock) -> Instance {
+        Instance { name, lock }
+    }
+
     pub fn name(&self) -> &Name {
         &self.name
     }
@@ -222,7 +276,7 @@ impl Instance {
     }
 
     fn dir(&self, root: &Path) -> PathBuf {
-        root.join("instances").join(self.name.as_str())
+        dir(root, &self.name)
     }
 
     /// Writes instance.lock whole, so that no reader sees half of it.
@@ -230,6 +284,61 @@ impl Instance {
         let path = self.dir(root).join(FILE);
         fs::write_replace(&path, self.lock.render().as_bytes(), FILE_MODE)
             .map_err(|err| Error::write(&path, err))
+    }
+}
+
+/// `instances/<instance>/`.
+pub fn dir(root: &Path, name: &Name) -> PathBuf {
+    root.join("instances").join(name.as_str())
+}
+
+/// The instance `name`, or None when `instances/<instance>/` is not there. Anything there that is not an instance with an instance.lock that reads is an error, with the instance named.
+pub fn find(root: &Path, name: &Name) -> Result<Option<Instance>, Error> {
+    // `instances/` is checked like `list` does, so that a symlink there does not lead to an instance of another place.
+    let instances = root.join("instances");
+    let present = match fs::check_dir(&instances) {
+        Ok(()) => true,
+        Err(DirError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(err) => return Err(Error::dir("open", &instances, err)),
+    };
+    if !present {
+        return Ok(None);
+    }
+    let dir = dir(root, name);
+    let present = fs::entry_exists(&dir).map_err(|err| Error::Filesystem {
+        action: "check",
+        path: dir.clone(),
+        reason: err.to_string(),
+    })?;
+    if !present {
+        return Ok(None);
+    }
+    let unreadable = |reason: String| Error::InstanceUnreadable {
+        instance: name.as_str().to_owned(),
+        path: dir.join(FILE),
+        reason,
+    };
+    fs::check_dir(&dir).map_err(|err| match err {
+        DirError::Io(err) => unreadable(err.to_string()),
+        DirError::Symlink => unreadable("instances/<instance> is a symlink".to_owned()),
+        DirError::NotDir => unreadable("it is not a directory".to_owned()),
+    })?;
+    read_lock(&dir.join(FILE))
+        .map(|lock| {
+            Some(Instance {
+                name: name.clone(),
+                lock,
+            })
+        })
+        .map_err(unreadable)
+}
+
+/// The lock in the file at `path`, with why it cannot be had as the error.
+fn read_lock(path: &Path) -> Result<Lock, String> {
+    match fs::read_nofollow(path, MAX_BYTES as u64) {
+        Ok(Some(bytes)) => Lock::parse(&bytes),
+        Ok(None) => Err("it has no instance.lock".to_owned()),
+        Err(err) => Err(format!("its instance.lock cannot be read: {err}")),
     }
 }
 
@@ -276,13 +385,7 @@ pub fn list(root: &Path) -> Result<Listing, Error> {
                 .push(skip("it is not a directory".to_owned()));
             continue;
         }
-        let path = dir.join(&entry).join(FILE);
-        let read = match fs::read_nofollow(&path, MAX_BYTES as u64) {
-            Ok(Some(bytes)) => Lock::parse(&bytes),
-            Ok(None) => Err("it has no instance.lock".to_owned()),
-            Err(err) => Err(format!("its instance.lock cannot be read: {err}")),
-        };
-        match read {
+        match read_lock(&dir.join(&entry).join(FILE)) {
             Ok(lock) => listing.instances.push(Instance { name, lock }),
             Err(reason) => listing.skipped.push(skip(reason)),
         }
@@ -319,6 +422,40 @@ mod tests {
     }
 
     #[test]
+    fn a_time_is_written_as_utc_to_the_second() {
+        for (secs, text) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (951_782_400, "2000-02-29T00:00:00Z"),
+            (1_000_000_000, "2001-09-09T01:46:40Z"),
+            (1_798_675_199, "2026-12-30T23:59:59Z"),
+            (4_107_542_399, "2100-02-28T23:59:59Z"),
+            (253_402_300_799, "9999-12-31T23:59:59Z"),
+        ] {
+            assert_eq!(timestamp(secs).as_deref(), Some(text));
+            assert!(is_timestamp(text));
+        }
+        assert_eq!(timestamp(253_402_300_800), None);
+    }
+
+    #[test]
+    fn a_lock_that_is_made_now_has_the_time_the_shas_and_no_refs_or_port_base() {
+        let wd = Name::parse("wd").unwrap();
+        let made = Lock::create(vec![(wd.clone(), CommitId::parse(SHA).unwrap())]).unwrap();
+        let text = made.render();
+        assert!(text.ends_with(&format!("sha:\n  wd: {SHA}\n")), "{text}");
+        assert!(!text.contains("refs") && !text.contains("port_base"));
+        let read = lock(&text).unwrap();
+        assert!(read.refs().is_empty());
+        assert_eq!(read.sha(&wd).map(CommitId::as_str), Some(SHA));
+    }
+
+    #[test]
+    fn a_lock_without_port_base_is_read_and_written_back_without_it() {
+        let text = format!("created_at: 2026-09-30T12:34:56Z\nsha:\n  wd: {SHA}\n");
+        assert_eq!(lock(&text).unwrap().render(), text);
+    }
+
+    #[test]
     fn adding_and_removing_repos_changes_sha_and_refs() {
         let mut lock = lock(&format!(
             "created_at: 2026-09-30T12:34:56Z\nport_base: 10000\nrefs:\n  wd: pr:1\nsha:\n  wd: {SHA}\n  app: {SHA}\n"
@@ -345,7 +482,6 @@ mod tests {
         assert!(lock(&good).is_ok());
         for (from, to) in [
             ("created_at: 2026-09-30T12:34:56Z\n", ""),
-            ("port_base: 10000\n", ""),
             ("2026-09-30T12:34:56Z", "yesterday"),
             ("port_base: 10000", "port_base: 9999"),
             ("port_base: 10000", "port_base: 32700"),

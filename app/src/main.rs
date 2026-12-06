@@ -100,6 +100,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             commands::internal::gh::RUNS,
             commands::internal::gh::run,
         ),
+        Some("open") => (
+            "internal open",
+            commands::internal::open::RUNS,
+            commands::internal::open::run,
+        ),
         Some("pre-push") => (
             "internal pre-push",
             commands::internal::pre_push::RUNS,
