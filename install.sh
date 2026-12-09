@@ -4,7 +4,7 @@ set -eu
 
 VERSION=""
 INSTALL_DIR="${WD_INSTALL_DIR:-/usr/local/bin}"
-TARGET=x86_64-unknown-linux-musl
+ARCHIVE=wd-linux-x86_64
 
 die() {
   echo "install: error: $*" >&2
@@ -31,7 +31,7 @@ main() {
   done
   [ -d "$INSTALL_DIR" ] || die "install directory does not exist: $INSTALL_DIR"
 
-  name="wd-$VERSION-$TARGET"
+  name="$ARCHIVE"
   url="https://github.com/shokkunrf/wd/releases/download/v$VERSION"
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
