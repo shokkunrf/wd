@@ -93,6 +93,8 @@ jobs:
           cargo about generate --locked --fail about.hbs -o "$notices/THIRD-PARTY-NOTICES.txt"
           printf '\n%s\nmusl %s (MIT)\n%s\n\n' '================================================================================' "$MUSL_VERSION" '--------------------------------------------------------------------------------' >>"$notices/THIRD-PARTY-NOTICES.txt"
           cat "$RUNNER_TEMP/musl-$MUSL_VERSION/COPYRIGHT" >>"$notices/THIRD-PARTY-NOTICES.txt"
+          printf '\n%s\nthe text of the grilling skill from mattpocock/skills (MIT), embedded in the executable\n%s\n\n' '================================================================================' '--------------------------------------------------------------------------------' >>"$notices/THIRD-PARTY-NOTICES.txt"
+          cat ../skills/grill/upstream-LICENSE >>"$notices/THIRD-PARTY-NOTICES.txt"
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$notices/COPYRIGHT-rust-library.html"
           ../scripts/package-release.sh "target/$TARGET/release/wd" "$notices" "$VERSION" "$RUNNER_TEMP/dist"
       - name: Create the draft pre-release

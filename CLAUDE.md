@@ -69,7 +69,7 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 - `app/` — 実行ファイルのcrate
 - `service/` — shellの発行サービス。wd#24で置き換えるまで使う
 - `install.sh` — Releaseのインストーラ。引数が無ければホストに`wd`だけを入れ、`--container`ならコンテナの`/usr/local/wd/`に、実行ファイルと`gh`と`hooks/pre-push`のshimとライセンスの表示を、入れ替えで置く。shimは判定を持たず`/usr/local/wd/wd internal <動詞>`に`exec`で渡すだけで、`install.sh`が書く。Releaseにアップロードするときにバージョンを埋め込む
-- `skills/` — `internal open`がinstanceの`.claude/skills/`にコピーするスキル。`skills/grill/upstream-*`は本家mattpocock/skillsの原文とライセンスで、`scripts/update-vendored-skills.sh`が書く
+- `skills/` — `internal open`がinstanceの`.claude/skills/`に書くスキル。実行ファイルに`include_str!`で入れ、一覧は`app/src/commands/internal/open/claude.rs`にある。ファイルを足したら一覧にも足し、テストが一覧と中身を比べる。`skills/grill/upstream-*`は本家mattpocock/skillsの原文とライセンスで、`scripts/update-vendored-skills.sh`が書く
 - `scripts/package-release.sh` — `wd-linux-x86_64.tar.gz`と`SHA256SUMS`とバージョンを埋め込んだ`install.sh`を作るスクリプト。リリースのworkflowとCIが同じものを使う
 - `scripts/test-install.sh` — CIがコンテナの中で走らせる、`install.sh`のホストとコンテナのインストールの試験。偽のcurlとwgetで、`package-release.sh`が作ったファイルを取らせる
 - `scripts/update-vendored-skills.sh` — `skills/grill/upstream-*`を本家のmainの先頭のcommitから取り直すスクリプト
