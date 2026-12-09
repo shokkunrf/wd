@@ -76,8 +76,8 @@ jobs:
           install -D -m 0755 "$RUNNER_TEMP/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
           install -D -m 0755 "$RUNNER_TEMP/shfmt" "$RUNNER_TEMP/bin/shfmt"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: shellcheck install.sh service/install service/wd-token-issuer scripts/package-release.sh
-      - run: shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer scripts/package-release.sh
+      - run: shellcheck install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh
+      - run: shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh
 
   docker-tests:
     runs-on: ubuntu-24.04
@@ -129,4 +129,46 @@ jobs:
         run: |
           for image in debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a; do
             docker run --rm --network none -v "$PWD/target/x86_64-unknown-linux-musl/release/wd:/usr/local/bin/wd:ro" "$image" wd --version
+          done
+      - name: Install the packaged release in containers without network
+        run: |
+          notices="$RUNNER_TEMP/notices"
+          releases="$RUNNER_TEMP/releases"
+          mkdir -p "$notices"
+          cp ../LICENSE "$notices/LICENSE"
+          echo placeholder >"$notices/THIRD-PARTY-NOTICES.txt"
+          echo placeholder >"$notices/COPYRIGHT-rust-library.html"
+          version="$("target/x86_64-unknown-linux-musl/release/wd" --version)"
+          ci_version=0.0.0-ci.1
+          stub() {
+            mkdir -p "$RUNNER_TEMP/stub-$1"
+            cat >"$RUNNER_TEMP/stub-$1/wd" <<'EOF'
+          #!/bin/sh
+          if [ "${1:-}" = --version ]; then
+            echo STUB_VERSION
+            exit 0
+          fi
+          printf 'args:'
+          for arg in "$@"; do printf ' [%s]' "$arg"; done
+          printf '\nenv:%s\nstdin:' "$WD_PROBE"
+          cat
+          exit "${WD_EXIT:-0}"
+          EOF
+            sed -i "s/STUB_VERSION/$1/" "$RUNNER_TEMP/stub-$1/wd"
+            chmod 0755 "$RUNNER_TEMP/stub-$1/wd"
+          }
+          stub "$ci_version"
+          stub 0.0.0-ci.2
+          ../scripts/package-release.sh "target/x86_64-unknown-linux-musl/release/wd" "$notices" "$version" "$releases/release"
+          ../scripts/package-release.sh "$RUNNER_TEMP/stub-$ci_version/wd" "$notices" "$ci_version" "$releases/release-ci"
+          ../scripts/package-release.sh "$RUNNER_TEMP/stub-0.0.0-ci.2/wd" "$notices" "$ci_version" "$releases/release-wrong"
+          for image in debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a; do
+            echo "Installing in $image"
+            for user in root nonroot; do
+              case $user in
+                root) uid=0 ;;
+                nonroot) uid=1000 ;;
+              esac
+              docker run --rm --network none --user "$uid:$uid" -e "VERSION=$version" -e "CI_VERSION=$ci_version" -v "$releases:/releases:ro" -v "$GITHUB_WORKSPACE/scripts/test-install.sh:/test-install.sh:ro" "$image" sh /test-install.sh "$user"
+            done
           done
