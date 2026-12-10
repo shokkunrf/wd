@@ -41,6 +41,70 @@ pub struct ControlCopy {
 }
 
 impl ControlCopy {
+    /// Whether anything is at the identifier's place, which is not looked into.
+    fn exists(root: &Root, url: &RepoUrl) -> Result<bool, Error> {
+        let path = copy_path(root, url);
+        fs::entry_exists(&path).map_err(|err| Error::Filesystem {
+            action: "check",
+            path,
+            reason: err.to_string(),
+        })
+    }
+
+    /// Whether the copy at the identifier's place is complete, which the leftover of a run that was killed before it added origin is not.
+    pub fn is_made(root: &Root, url: &RepoUrl) -> Result<bool, Error> {
+        Ok(ControlCopy::origin_url(root, url)?.is_some())
+    }
+
+    /// The `remote.origin.url` of the copy at the identifier's place, as the first `wd up` gave it. It is None when the place holds no copy of this control: nothing is there, or what is there is not a repository, or has no origin, or has the origin of another repo.
+    pub fn origin_url(root: &Root, url: &RepoUrl) -> Result<Option<RepoUrl>, Error> {
+        if !ControlCopy::exists(root, url)? {
+            return Ok(None);
+        }
+        let cwd = root.controls();
+        let host_dir = cwd.join(url.host());
+        let owner_dir = host_dir.join(url.owner());
+        let path = copy_path(root, url);
+        for dir in [&cwd, &host_dir, &owner_dir, &path] {
+            fs::check_dir(dir).map_err(|err| Error::dir("open", dir, err))?;
+        }
+        let mut git_dir = OsString::from("--git-dir=");
+        git_dir.push(&path);
+        let args = [
+            git_dir.as_os_str(),
+            OsStr::new("config"),
+            OsStr::new("--local"),
+            OsStr::new("--get"),
+            OsStr::new("remote.origin.url"),
+        ];
+        let out = process::git(&cwd, &args, &[], Stdin::Null).map_err(|err| Error::GitSpawn {
+            reason: err.to_string(),
+        })?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(RepoUrl::parse(String::from_utf8_lossy(&out.stdout).trim())
+            .ok()
+            .filter(|origin| origin.identifier() == url.identifier()))
+    }
+
+    /// Takes the copy at the identifier's place as it is, so `remote.origin.url` stays what the first `wd up` gave.
+    pub fn open(root: &Root, url: RepoUrl, auth: Auth) -> Result<ControlCopy, Error> {
+        let cwd = root.controls();
+        let host_dir = cwd.join(url.host());
+        let owner_dir = host_dir.join(url.owner());
+        let path = owner_dir.join(format!("{}.git", url.repo()));
+        for dir in [&cwd, &host_dir, &owner_dir, &path] {
+            fs::check_dir(dir).map_err(|err| Error::dir("open", dir, err))?;
+        }
+        Ok(ControlCopy {
+            path,
+            cwd,
+            url,
+            auth,
+        })
+    }
+
     /// Creates the copy afresh, removing one that an earlier run left at the identifier's place.
     pub fn create(root: &Root, url: RepoUrl, auth: Auth) -> Result<ControlCopy, Error> {
         let cwd = root.controls();
@@ -49,7 +113,7 @@ impl ControlCopy {
         for dir in [&cwd, &host_dir, &owner_dir] {
             fs::ensure_dir(dir).map_err(|err| Error::dir("create", dir, err))?;
         }
-        let path = owner_dir.join(format!("{}.git", url.repo()));
+        let path = copy_path(root, &url);
         fs::remove_dir_tree(&path).map_err(|err| Error::dir("remove", &path, err))?;
         let copy = ControlCopy {
             path,
@@ -147,6 +211,7 @@ impl ControlCopy {
                 url: url(),
                 head_resolved: head.is_some(),
                 branches: having,
+                brought_up_as: None,
             });
         };
         if entry.mode != REGULAR_MODE {
@@ -350,6 +415,13 @@ impl ControlCopy {
             })
         }
     }
+}
+
+fn copy_path(root: &Root, url: &RepoUrl) -> PathBuf {
+    root.controls()
+        .join(url.host())
+        .join(url.owner())
+        .join(format!("{}.git", url.repo()))
 }
 
 /// What origin/HEAD leads to.

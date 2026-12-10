@@ -184,6 +184,19 @@ pub fn ensure_dir(path: &Path) -> Result<(), DirError> {
     }
 }
 
+/// Checks that what is at `path` is a directory and not a symlink.
+#[allow(clippy::disallowed_methods)]
+pub fn check_dir(path: &Path) -> Result<(), DirError> {
+    let meta = std::fs::symlink_metadata(path).map_err(DirError::Io)?;
+    if meta.file_type().is_symlink() {
+        Err(DirError::Symlink)
+    } else if meta.is_dir() {
+        Ok(())
+    } else {
+        Err(DirError::NotDir)
+    }
+}
+
 /// Removes a directory tree that is absent or a real directory; a symlink or a file is left in place.
 #[allow(clippy::disallowed_methods)]
 pub fn remove_dir_tree(path: &Path) -> Result<(), DirError> {
@@ -291,7 +304,13 @@ pub fn list_tree(dir: &Path) -> Result<Vec<TreeEntry>, TreeError> {
 }
 
 fn walk(root: &Path, rel: &Path, found: &mut Vec<TreeEntry>) -> Result<(), TreeError> {
-    let entries = list_dir(&root.join(rel)).map_err(|err| match err {
+    // Joining an empty path would put a slash after the root, which makes a symlink there look like a directory.
+    let here = if rel.as_os_str().is_empty() {
+        root.to_owned()
+    } else {
+        root.join(rel)
+    };
+    let entries = list_dir(&here).map_err(|err| match err {
         DirError::Io(err) => TreeError::Io(err),
         err => TreeError::Dir(err),
     })?;
