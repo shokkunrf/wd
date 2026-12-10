@@ -2798,7 +2798,7 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
     );
 }
 
-const WORKDIR_FORMAT: &str = "ps -a --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{.State}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}} {{urlquery (.Label \"wd.control\")}} {{urlquery (.Label \"wd.name\")}} {{urlquery (.Label \"wd.identity\")}} {{urlquery (.Label \"wd.repos\")}} {{urlquery (.Label \"wd.hash\")}}";
+const WORKDIR_FORMAT: &str = "ps -a --no-trunc --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{.State}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}} {{urlquery (.Label \"wd.control\")}} {{urlquery (.Label \"wd.name\")}} {{urlquery (.Label \"wd.identity\")}} {{urlquery (.Label \"wd.repos\")}} {{urlquery (.Label \"wd.hash\")}}";
 
 fn workdir_of(host: &Host, name: &str) -> String {
     format!("{}/workspaces/{name}/.devcontainer", host.root().display())
@@ -3894,10 +3894,7 @@ fn real_docker_lists_the_containers_of_the_project_and_up_judges_them() {
     let out = run(&[&name]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr(&out).contains(&format!(
-            "> {} /other root/\u{fc}n\u{ef}\n",
-            &elsewhere[..12]
-        )),
+        stderr(&out).contains(&format!("> {} /other root/\u{fc}n\u{ef}\n", elsewhere)),
         "{}",
         stderr(&out)
     );
