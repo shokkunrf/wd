@@ -274,10 +274,17 @@ impl ControlCopy {
             })?;
         let blobs = self.blobs(&entries)?;
         let mut json = None;
+        let mut lock = None;
         let mut files = Vec::new();
         for (entry, content) in entries.into_iter().zip(blobs) {
             if entry.path == devcontainer::JSON {
                 json = Some(content);
+            } else if entry.path == devcontainer::LOCK {
+                lock = Some(File {
+                    path: entry.path,
+                    mode: entry.mode,
+                    content,
+                });
             } else {
                 files.push(File {
                     path: entry.path,
@@ -291,7 +298,7 @@ impl ControlCopy {
             url: url(),
             problem: devcontainer::Problem::Missing,
         })?;
-        Ok(Devcontainer { json, files })
+        Ok(Devcontainer { json, lock, files })
     }
 
     /// The content of the blob of each entry, read by one `git cat-file --batch`.
