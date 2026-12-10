@@ -43,20 +43,22 @@ botが書いたworkflowはマージの前のブランチでも動くので、影
 
 ## リリース
 
-Releaseは人がGitHubで、`develop`のcommitから作る。botとセッションは、Releaseもタグも作らない。タグは`v<app/Cargo.tomlのバージョン>`にし、その前に`app/Cargo.toml`の`version`を上げるPRをマージしておく。
+Releaseは人がGitHubのActionsタブから作る。`app/Cargo.toml`の`version`を上げるPRを`develop`にマージし、`Release`のworkflowを、ブランチ（通常は`develop`）を選んで手で走らせる。botとセッションは、workflowを走らせず、Releaseもタグも作らない。
 
-Releaseを公開すると`.github/workflows/release.yml`が走り、muslで静的リンクした実行ファイルを作って、`wd-<バージョン>-x86_64-unknown-linux-musl.tar.gz`、`SHA256SUMS`、バージョンを埋め込んだ`install.sh`をそのReleaseにアップロードする。タグと`app/Cargo.toml`のバージョンが違えば止まる。
+workflowは`app/Cargo.toml`のバージョンから`v<バージョン>`を決め、そのタグか、`v<バージョン>`という名前のRelease（draftを含む）が既にあれば止まる。muslで静的リンクした実行ファイルを作り、`wd-linux-x86_64.tar.gz`、`SHA256SUMS`、バージョンを埋め込んだ`install.sh`を、ビルドしたcommitを対象にしたdraftのpre-releaseとして作る。tar.gzの最上位のディレクトリは`wd-linux-x86_64/`である。タグはdraftを公開したときに作られる。人はdraftの中身を確かめて公開する。draftが誤っていれば、draftを消してworkflowをもう一度走らせる。
 
-wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして出す。pre-releaseでないReleaseは`latest`になり、shellのwdの`wd update`と、`ghcr.io/shokkunrf/devcontainer-features/wd`のfeatureの既定は、`latest`のReleaseからwdをインストールするためである。`install.sh`をReleaseにアップロードするのは、これらが`releases/latest/download/install.sh`と`releases/download/<タグ>/install.sh`から取得するためである。
+Releaseは公開するとファイルとタグが変更不能になる。リポの設定で変更不能なReleaseを有効にしておく。公開した後に誤りが見つかれば、タグを動かさず、`app/Cargo.toml`のバージョンを上げて次のバージョンで出す。pre-releaseのバージョン（`0.5.0-rc.1`）も同じで、同じタグを出し直さず、識別子を変えて出す。
+
+wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして出す。pre-releaseでないReleaseは`latest`になり、shellのwdの`wd update`は、`latest`のReleaseの`install.sh`からwdをインストールするためである。コンテナにwdを入れる共用のfeatureは、別のリポにあり、`releases/download/<タグ>/install.sh`を`--container`付きで実行する。wdのリポはfeatureもレジストリのパッケージも公開しない。
 
 ## コマンド
 
 ```sh
-prettier --write "**/*.md"                                                      # Markdownの整形
-gh extension install github/gh-actions-lock --pin v0.4.0                        # gh-actions-lockのインストール
-gh actions-lock                                                                 # `actions.lock`の作り直し
-shellcheck install.sh service/install service/wd-token-issuer                   # shellのlint。CIと同じ
-shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer  # shellの整形の検査。CIと同じ
+prettier --write "**/*.md"                                                                                                         # Markdownの整形
+gh extension install github/gh-actions-lock --pin v0.4.0                                                                           # gh-actions-lockのインストール
+gh actions-lock                                                                                                                    # `actions.lock`の作り直し
+shellcheck install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh                   # shellのlint。CIと同じ
+shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer scripts/package-release.sh scripts/test-install.sh  # shellの整形の検査。CIと同じ
 ```
 
 CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じバージョン（0.10.0と3.8.0）にする。shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile`も、同じくDebian trixieのaptでインストールする。
@@ -65,7 +67,9 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 
 - `app/` — 実行ファイルのcrate
 - `service/` — shellの発行サービス。wd#24で置き換えるまで使う
-- `install.sh` — Releaseのtar.gzからwdをインストールするスクリプト。Releaseにアップロードするときにバージョンを埋め込む
+- `install.sh` — Releaseのインストーラ。引数が無ければホストに`wd`だけを入れ、`--container`ならコンテナの`/usr/local/wd/`に、実行ファイルと`gh`と`hooks/pre-push`のshimとライセンスの表示を、入れ替えで置く。shimは判定を持たず`/usr/local/wd/wd internal <動詞>`に`exec`で渡すだけで、`install.sh`が書く。Releaseにアップロードするときにバージョンを埋め込む
+- `scripts/package-release.sh` — `wd-linux-x86_64.tar.gz`と`SHA256SUMS`とバージョンを埋め込んだ`install.sh`を作るスクリプト。リリースのworkflowとCIが同じものを使う
+- `scripts/test-install.sh` — CIがコンテナの中で走らせる、`install.sh`のホストとコンテナのインストールの試験。偽のcurlとwgetで、`package-release.sh`が作ったファイルを取らせる
 - `README.md`、`docs/` — shellのwdの説明。wd#30で書き直す
 - `.devcontainer/` — 開発コンテナ。Rustのtoolchainは`rust` featureで、musl-tools、shellcheck、shfmt、cargo-denyはDockerfileでインストールする
 - `.github/workflows/` — CIとリリースと、使うactionのcommitを固定する`actions.lock`

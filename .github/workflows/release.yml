@@ -1,10 +1,13 @@
 name: Release
 
+# The tag is created only when the draft release is published
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
 
 permissions: {}
+
+concurrency:
+  group: release
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,33 +17,41 @@ defaults:
     working-directory: app
 
 jobs:
-  release:
+  draft:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      TAG: ${{ github.event.release.tag_name }}
       TARGET: x86_64-unknown-linux-musl
       MUSL_VERSION: 1.2.5
       MUSL_SHA256: a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Install musl-tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
       - run: rustup toolchain install
-      - name: Check that the tag matches the version in Cargo.toml
+      - name: Resolve the tag from Cargo.toml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           version="$(cargo pkgid)"
           version="${version##*[#@]}"
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::the tag $TAG does not match the version $version in app/Cargo.toml"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::the tag v$version already exists; bump the version in app/Cargo.toml first"
+            exit 1
+          fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::a release named v$version already exists, a draft has no tag; delete the draft first"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Install cargo-about
         env:
           CARGO_ABOUT_VERSION: 0.9.3
@@ -63,6 +74,12 @@ jobs:
               exit 1
               ;;
           esac
+      - name: Check that the binary prints the version
+        run: |
+          if [ "$("target/$TARGET/release/wd" --version)" != "$VERSION" ]; then
+            echo "::error::the binary does not print the version $VERSION"
+            exit 1
+          fi
       - name: Download musl's COPYRIGHT
         run: |
           curl -fsSL -o "$RUNNER_TEMP/musl.tar.gz" "https://musl.libc.org/releases/musl-$MUSL_VERSION.tar.gz"
@@ -70,24 +87,18 @@ jobs:
           tar -xzf "$RUNNER_TEMP/musl.tar.gz" -C "$RUNNER_TEMP" "musl-$MUSL_VERSION/COPYRIGHT"
       - name: Package the binary with the notices
         run: |
-          name="wd-$VERSION-$TARGET"
-          dir="$RUNNER_TEMP/dist/$name"
-          mkdir -p "$dir"
-          install -m 0755 "target/$TARGET/release/wd" "$dir/wd"
-          cp ../LICENSE "$dir/LICENSE"
-          cargo about generate --locked --fail about.hbs -o "$dir/THIRD-PARTY-NOTICES.txt"
-          printf '\n%s\nmusl %s (MIT)\n%s\n\n' '================================================================================' "$MUSL_VERSION" '--------------------------------------------------------------------------------' >>"$dir/THIRD-PARTY-NOTICES.txt"
-          cat "$RUNNER_TEMP/musl-$MUSL_VERSION/COPYRIGHT" >>"$dir/THIRD-PARTY-NOTICES.txt"
-          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$dir/COPYRIGHT-rust-library.html"
-          cd "$RUNNER_TEMP/dist"
-          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" >SHA256SUMS
-          sed "s/^VERSION=\"\"\$/VERSION=\"$VERSION\"/" "$GITHUB_WORKSPACE/install.sh" >install.sh
-          grep -qx "VERSION=\"$VERSION\"" install.sh
-      - name: Upload the files to the release
+          notices="$RUNNER_TEMP/notices"
+          mkdir -p "$notices"
+          cp ../LICENSE "$notices/LICENSE"
+          cargo about generate --locked --fail about.hbs -o "$notices/THIRD-PARTY-NOTICES.txt"
+          printf '\n%s\nmusl %s (MIT)\n%s\n\n' '================================================================================' "$MUSL_VERSION" '--------------------------------------------------------------------------------' >>"$notices/THIRD-PARTY-NOTICES.txt"
+          cat "$RUNNER_TEMP/musl-$MUSL_VERSION/COPYRIGHT" >>"$notices/THIRD-PARTY-NOTICES.txt"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$notices/COPYRIGHT-rust-library.html"
+          ../scripts/package-release.sh "target/$TARGET/release/wd" "$notices" "$VERSION" "$RUNNER_TEMP/dist"
+      - name: Create the draft pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           cd "$RUNNER_TEMP/dist"
-          gh release upload "$TAG" "wd-$VERSION-$TARGET.tar.gz" SHA256SUMS install.sh
+          gh release create "v$VERSION" --draft --prerelease --target "$SHA" --title "v$VERSION" --generate-notes wd-linux-x86_64.tar.gz SHA256SUMS install.sh
