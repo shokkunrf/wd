@@ -50,6 +50,11 @@ pub enum Error {
         value: String,
         found: char,
     },
+    RootDotDot {
+        from: root::Source,
+        value: String,
+        resolved: PathBuf,
+    },
     RootInGit {
         root: PathBuf,
         found: PathBuf,
@@ -71,6 +76,7 @@ pub enum Error {
         config: PathBuf,
         recorded: String,
         given: String,
+        resolved: Option<String>,
     },
     RootUndecided {
         config: PathBuf,
@@ -84,9 +90,6 @@ pub enum Error {
         arg: String,
         url_reason: String,
         name_reason: String,
-    },
-    UpByName {
-        name: String,
     },
     IdentityRequired {
         url: String,
@@ -139,6 +142,23 @@ pub enum Error {
     },
     BadName {
         reason: String,
+    },
+    /// `--name` was given with a workspace name instead of a URL.
+    NameWithName,
+    /// `wd up <name>` found no workspace directory of that name.
+    NotMaterialized {
+        name: String,
+    },
+    /// The directory of the workspace has no record that passes.
+    NoRecord {
+        name: String,
+        reason: String,
+    },
+    /// `wd up <name>` found that the control copy of the record is not there.
+    ControlCopyMissing {
+        name: String,
+        /// `<host>/<owner>/<repo>` of the control.
+        control: String,
     },
     /// `--name` differs from the name that the workspace already has.
     AlreadyMaterialized {
@@ -263,6 +283,23 @@ fn quote_path(path: &Path) -> String {
     quote(&path.to_string_lossy())
 }
 
+/// The line for a workspace directory that has no record that passes.
+fn no_record(name: &str, reason: &str) -> String {
+    format!(
+        "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
+        quote(name),
+        escape(name)
+    )
+}
+
+/// How to close a workspace whose control no longer says what it was brought up from, for the workspace named `name`.
+fn closing_guidance(name: &str) -> String {
+    let name = escape(name);
+    format!(
+        "while its container is running, run wd close {name} <instance> for each instance, then wd down {name}, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked)"
+    )
+}
+
 /// The lines of git's stderr with control characters escaped, since a remote can put any byte in them.
 fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
     for line in String::from_utf8_lossy(stderr).lines() {
@@ -329,6 +366,16 @@ impl fmt::Display for Error {
                 quote(value),
                 u32::from(*found)
             ),
+            Error::RootDotDot {
+                from,
+                value,
+                resolved,
+            } => write!(
+                f,
+                "the root {} from {from} must not contain \"..\"; set it to the resolved path {} in WD_ROOT or `root` of config.yaml",
+                quote(value),
+                quote_path(resolved)
+            ),
             Error::RootInGit { root, found } => write!(
                 f,
                 "the root {} is inside a git working tree, since {} exists; remove that .git or choose a root outside any git working tree",
@@ -358,14 +405,24 @@ impl fmt::Display for Error {
                 config,
                 recorded,
                 given,
-            } => write!(
-                f,
-                "{} records the root {}, but --root gives {}; nothing was written; to change the root, edit {} yourself",
-                quote_path(config),
-                quote(recorded),
-                quote(given),
-                quote_path(config)
-            ),
+                resolved,
+            } => {
+                write!(
+                    f,
+                    "{} records the root {}, but --root gives {}",
+                    quote_path(config),
+                    quote(recorded),
+                    quote(given)
+                )?;
+                if let Some(resolved) = resolved {
+                    write!(f, ", which resolves to {}", quote(resolved))?;
+                }
+                write!(
+                    f,
+                    "; nothing was written; to change the root, edit {} yourself",
+                    quote_path(config)
+                )
+            }
             Error::RootUndecided { config } => write!(
                 f,
                 "the root is not decided: WD_ROOT is not set and {} does not exist; run wd init --root <dir>",
@@ -389,11 +446,6 @@ impl fmt::Display for Error {
                 f,
                 "{} is neither the URL of a control nor the name of a workspace\nas a URL: {url_reason}\nas a name: {name_reason}",
                 quote(arg)
-            ),
-            Error::UpByName { name } => write!(
-                f,
-                "wd up {} names a workspace, which this version of wd cannot bring up yet; give the control's URL: wd up <URL> --identity <key>",
-                quote(name)
             ),
             Error::IdentityRequired { url } => write!(
                 f,
@@ -467,10 +519,9 @@ impl fmt::Display for Error {
                 if let Some(workspace) = brought_up_as {
                     write!(
                         f,
-                        "\nto close the workspace {} that was brought up from this control instead, run wd close {} <instance> for each instance and then wd down {} without --force while its container is running, and remove the workspace directory by hand; once its container is gone, remove the directory by hand",
+                        "\nto close the workspace {} that was brought up from this control instead: {}",
                         quote(workspace),
-                        escape(workspace),
-                        escape(workspace)
+                        closing_guidance(workspace)
                     )?;
                 }
                 Ok(())
@@ -496,12 +547,7 @@ impl fmt::Display for Error {
             }
             Error::WorkspaceScan { broken, bad_names } => {
                 for (name, reason) in broken {
-                    writeln!(
-                        f,
-                        "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
-                        quote(name),
-                        escape(name)
-                    )?;
+                    writeln!(f, "{}", no_record(name, reason))?;
                 }
                 for name in bad_names {
                     writeln!(
@@ -516,6 +562,22 @@ impl fmt::Display for Error {
                 )
             }
             Error::BadName { reason } => write!(f, "--name is invalid: {reason}"),
+            Error::NameWithName => write!(
+                f,
+                "--name is only for wd up with a URL, since a workspace that wd up names already has its name; remove --name"
+            ),
+            Error::NotMaterialized { name } => write!(
+                f,
+                "the workspace {} is not brought up on this host; run wd up <URL> --identity <key> first",
+                quote(name)
+            ),
+            Error::NoRecord { name, reason } => write!(f, "{}", no_record(name, reason)),
+            Error::ControlCopyMissing { name, control } => write!(
+                f,
+                "the control copy of the workspace {} is missing, so wd up cannot fetch the control {}; give the control's URL again: wd up <URL>",
+                quote(name),
+                quote(control)
+            ),
             Error::AlreadyMaterialized { name } => write!(
                 f,
                 "the control is already brought up as {}; run wd up without --name, or with --name {}",
@@ -528,11 +590,11 @@ impl fmt::Display for Error {
                 current,
             } => write!(
                 f,
-                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or close the workspace and bring it up again: {}, and then run wd up <URL> --identity <key>",
                 quote(current),
                 quote(name),
                 quote(recorded),
-                escape(name)
+                closing_guidance(name)
             ),
             Error::NameTaken { name, control } => write!(
                 f,
@@ -623,13 +685,14 @@ impl fmt::Display for Error {
                         ".devcontainer/devcontainer.json at origin/HEAD of the control {url} is {size} bytes, over the limit of {} bytes (1 MiB); reduce it",
                         devcontainer::MAX_JSON
                     ),
-                    Problem::ComposeYaml => write!(
+                    Problem::ComposeYaml { path } => write!(
                         f,
-                        ".devcontainer/compose.yaml at origin/HEAD of the control {url} overlaps with the file that wd writes; remove it or rename it"
+                        "{} at origin/HEAD of the control {url} overlaps with .devcontainer/compose.yaml, the file that wd writes; remove it or rename it",
+                        quote(path)
                     ),
                     Problem::LockDirectory { path } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; rename the directory",
+                        "{} at origin/HEAD of the control {url} is under a directory named devcontainer-lock.json, but that name is for the file that the devcontainer CLI writes; remove the directory or rename it",
                         quote(path)
                     ),
                 }
@@ -672,5 +735,24 @@ mod tests {
         let text = err.to_string();
         let lines: Vec<&str> = text.lines().skip(1).collect();
         assert_eq!(lines, ["fatal: 'x' \\u{1b}[31mred", "remote: done"]);
+    }
+
+    #[test]
+    fn the_two_messages_that_say_how_to_close_a_workspace_give_the_same_steps() {
+        let steps = closing_guidance("demo");
+        let renamed = Error::NameChanged {
+            name: "demo".to_owned(),
+            recorded: "other-name".to_owned(),
+            current: "other".to_owned(),
+        };
+        let no_yaml = Error::NoWorkspaceYaml {
+            url: "https://github.com/o/r".to_owned(),
+            head_resolved: true,
+            branches: Vec::new(),
+            brought_up_as: Some("demo".to_owned()),
+        };
+        for err in [renamed, no_yaml] {
+            assert!(err.to_string().contains(&steps), "{err}");
+        }
     }
 }
