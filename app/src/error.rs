@@ -26,6 +26,16 @@ pub struct Recreate {
     pub config: String,
 }
 
+/// A worktree that `wd internal open` made and could not remove again.
+#[derive(Debug)]
+pub struct LeftWorktree {
+    /// The bare that the worktree is registered in.
+    pub bare: PathBuf,
+    pub path: PathBuf,
+    /// Why git did not remove it, in one line.
+    pub reason: String,
+}
+
 #[derive(Debug)]
 pub enum Error {
     NoCommand,
@@ -132,19 +142,111 @@ pub enum Error {
     BranchKept {
         repo: String,
         branch: String,
-        /// The default branch as `origin/<branch>`.
+        /// The base as `origin/<branch>`.
         base: String,
+        /// Whether pushing the branch to origin makes it the base, which is so when the base is the instance's own branch of origin and not the default branch.
+        push_makes_base: bool,
+        /// The command that the user runs again once the branch is dealt with.
+        retry: &'static str,
+    },
+    /// The local branch of an instance could not be moved to the base, since it is not at the commit that was checked.
+    BranchMoved {
+        repo: String,
+        branch: String,
+        /// What git said, which tells it apart from another failure.
+        stderr: Vec<u8>,
+        retry: &'static str,
+    },
+    /// The local branch of an instance is checked out in a worktree somewhere else.
+    BranchCheckedOut {
+        repo: String,
+        branch: String,
+        path: PathBuf,
+        retry: &'static str,
     },
     /// The path for the worktree of a repo in an instance is taken by something that wd cannot take over.
     WorktreeInTheWay {
         repo: String,
         path: PathBuf,
         reason: String,
+        /// The command that the user runs again once the path is clear.
+        retry: &'static str,
     },
     /// The branch that `default_ref` names is not in origin.
     BaseMissing {
         repo: String,
         branch: String,
+        /// Whether `wd internal open` stops, which reads the workspace.yaml that `wd up` applied.
+        open: bool,
+    },
+    /// An argument of `wd internal open` is missing.
+    MissingOpenArgument {
+        what: &'static str,
+    },
+    /// An argument of `wd internal open` is not in its format.
+    BadOpenArgument {
+        what: &'static str,
+        /// Says what is wrong with the value, without the value when it may be long.
+        reason: String,
+    },
+    /// `.wd/workspace.yaml`, which the last `wd internal up` copies, is not there.
+    WorkspaceCopyMissing {
+        path: PathBuf,
+    },
+    /// `.wd/workspace.yaml` does not pass validate. One line per problem.
+    WorkspaceCopyInvalid {
+        path: PathBuf,
+        problems: Vec<yaml::Error>,
+    },
+    /// The repo of a `<repo>=pr:<N>` argument is not in repos[] of workspace.yaml.
+    RefRepoUnknown {
+        repo: String,
+    },
+    /// An instance cannot be opened at a pull request yet.
+    RefsUnsupported {
+        refs: Vec<String>,
+    },
+    /// `instances/<instance>/` is there, but its instance.lock cannot be had.
+    InstanceUnreadable {
+        instance: String,
+        path: PathBuf,
+        reason: String,
+    },
+    /// The instance is open, with other refs than the ones that were asked for.
+    RefsDiffer {
+        instance: String,
+        /// Each as `<repo>=pr:<N>`.
+        requested: Vec<String>,
+        recorded: Vec<String>,
+    },
+    /// `instances/<instance>/` was made by another run between the check and the claim.
+    InstanceClaimed {
+        instance: String,
+        path: PathBuf,
+    },
+    /// The bare of a repo of workspace.yaml is not there.
+    BareMissing {
+        repo: String,
+        path: PathBuf,
+    },
+    /// Several repos stop `wd internal open` before anything is made, each with a message of one line.
+    OpenBlocked {
+        instance: String,
+        problems: Vec<Error>,
+    },
+    /// The system clock gives no time that instance.lock can hold.
+    ClockUnusable,
+    /// `wd internal open` stopped and could not take everything it made back.
+    RollbackFailed {
+        cause: Box<Error>,
+        /// The workspace directory, from which the printed commands are run.
+        root: PathBuf,
+        /// The worktrees of this run that stay, the last made first.
+        worktrees: Vec<LeftWorktree>,
+        /// `instances/<instance>/`, which stays while a worktree is in it, and when it could not be removed.
+        dir: PathBuf,
+        /// Why the directory could not be removed, when it was tried.
+        dir_failure: Option<String>,
     },
     /// The repos that workspace.yaml no longer has hold work that is not saved.
     UnsavedWork {
@@ -173,6 +275,8 @@ pub enum Error {
         path: PathBuf,
         status: String,
         stderr: Vec<u8>,
+        /// The command that the user runs again, which is the one that ran git.
+        retry: &'static str,
     },
     /// workspace.yaml of the commit cannot be read.
     WorkspaceYamlUnreadable {
@@ -484,6 +588,48 @@ impl Error {
         }
     }
 
+    /// The first line of the message.
+    pub fn first_line(&self) -> String {
+        self.to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Why a git call failed, in one line: the first line of its standard error, trimmed, and for another error the first line of the message.
+    pub fn reason(&self) -> String {
+        if let Error::BareGit { stderr, status, .. } = self {
+            let line = String::from_utf8_lossy(stderr)
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| line.chars().take(REASON_CHARS).collect::<String>());
+            return line.unwrap_or_else(|| status.clone());
+        }
+        self.first_line()
+    }
+
+    /// The stop for a stale entry of a worktree at `path` that is detached at `head`, which `base` does not have.
+    pub fn stale_detached(
+        repo: &str,
+        path: &Path,
+        head: &str,
+        base: &str,
+        retry: &'static str,
+    ) -> Error {
+        Error::WorktreeInTheWay {
+            repo: repo.to_owned(),
+            path: path.to_owned(),
+            reason: format!(
+                "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit",
+                quote(head),
+                quote(&clip(base, CLIP))
+            ),
+            retry,
+        }
+    }
+
     /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
     pub fn brought_up_as(self, workspace: &str) -> Error {
         match self {
@@ -593,15 +739,21 @@ fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
 /// The most detail lines that an error of `wd internal` has after its first line. The host shows the last 20 lines of what the container wrote, so the first line stays within them.
 const DETAIL_LINES: usize = 15;
 
-/// The line that says how many detail lines were left out.
-fn more_lines(hidden: usize) -> String {
-    format!("and {hidden} more")
-}
-
+/// The lines of the stop that a failed rollback follows, apart from the line that says how many were left out.
+const CAUSE_LINES: usize = 4;
+/// The worktrees that a failed rollback lists, which the rest are counted after.
+const LEFT_SHOWN: usize = 3;
+/// The most characters of the line of git that says why it failed.
+const REASON_CHARS: usize = 160;
 /// The most characters of a URL that a line of an error of `wd internal` holds.
 const URL_CLIP: usize = 100;
 /// The most characters of a reason that a line of an error of `wd internal` holds.
 const REASON_CLIP: usize = 150;
+
+/// The line that says how many detail lines were left out.
+fn more_lines(hidden: usize) -> String {
+    format!("and {hidden} more")
+}
 
 /// Like `git_lines`, with at most `limit` lines and a line after them for the rest.
 fn git_lines_up_to(f: &mut fmt::Formatter<'_>, stderr: &[u8], limit: usize) -> fmt::Result {
@@ -757,27 +909,268 @@ impl fmt::Display for Error {
                 fit("  ", &quote(expected)),
                 escape(repo)
             ),
-            Error::BranchKept { repo, branch, base } => write!(
+            Error::BranchKept {
+                repo,
+                branch,
+                base,
+                push_makes_base,
+                retry,
+            } => {
+                write!(
+                    f,
+                    "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\n",
+                    quote(&clip(branch, CLIP)),
+                    quote(repo),
+                    quote(&clip(base, CLIP))
+                )?;
+                if *push_makes_base {
+                    write!(
+                        f,
+                        "push the branch to origin, where it becomes the base, or rename it in repos/{}.git",
+                        escape(repo)
+                    )?;
+                } else {
+                    write!(
+                        f,
+                        "merge them into the base through a pull request, or rename the branch with git branch -m in repos/{}.git",
+                        escape(repo)
+                    )?;
+                }
+                write!(
+                    f,
+                    ", and run {retry} again\ndo not remove the branch while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good"
+                )
+            }
+            Error::BranchMoved {
+                repo,
+                branch,
+                stderr,
+                retry,
+            } => {
+                write!(
+                    f,
+                    "the branch {} of the repo {} moved while {retry} ran, so it was not moved to the base\nrun {retry} again",
+                    quote(&clip(branch, CLIP)),
+                    quote(repo)
+                )?;
+                git_lines_up_to(f, stderr, DETAIL_LINES - 1)
+            }
+            Error::BranchCheckedOut {
+                repo,
+                branch,
+                path,
+                retry,
+            } => write!(
                 f,
-                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\nmerge it there, or rename or remove it in repos/{}.git, and run wd up again",
+                "the branch {} of the repo {} is checked out in another worktree, so the new worktree cannot take it\nthe other worktree is {}\nremove or move it with git worktree remove or git worktree move on repos/{}.git, and run {retry} again",
                 quote(&clip(branch, CLIP)),
-                quote(repo),
-                quote(&clip(base, CLIP)),
-                escape(repo)
-            ),
-            Error::WorktreeInTheWay { repo, path, reason } => write!(
-                f,
-                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run wd up again",
                 quote(repo),
                 quote_path(path),
                 escape(repo)
             ),
-            Error::BaseMissing { repo, branch } => write!(
+            Error::WorktreeInTheWay {
+                repo,
+                path,
+                reason,
+                retry,
+            } => write!(
                 f,
-                "origin of the repo {} has no branch {}, which default_ref of the repo names\nfix default_ref in workspace.yaml or push the branch",
+                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run {retry} again",
                 quote(repo),
-                quote(&clip(branch, CLIP))
+                quote_path(path),
+                escape(repo)
             ),
+            Error::BaseMissing { repo, branch, open } => write!(
+                f,
+                "origin of the repo {} has no branch {}, which default_ref of the repo names\n{}",
+                quote(repo),
+                quote(&clip(branch, CLIP)),
+                if *open {
+                    "fix default_ref in workspace.yaml and run wd up on the host, or push the branch, and run wd open again"
+                } else {
+                    "fix default_ref in workspace.yaml or push the branch"
+                }
+            ),
+            Error::MissingOpenArgument { what } => write!(
+                f,
+                "wd internal open is missing {what}\nit takes <instance> <purpose> [<repo>=pr:<N>...], which wd open on the host gives"
+            ),
+            Error::BadOpenArgument { what, reason } => write!(
+                f,
+                "the argument {what} of wd internal open is invalid\n{}\nwd open on the host gives it, so run wd open again with a valid one",
+                fit_lines("", reason)
+            ),
+            Error::WorkspaceCopyMissing { path } => write!(
+                f,
+                "wd up has not finished, since the copy of workspace.yaml is not there\n{}\nrun wd up on the host",
+                fit("the file: ", &quote_path(path))
+            ),
+            Error::WorkspaceCopyInvalid { path, problems } => {
+                write!(
+                    f,
+                    "the copy of workspace.yaml does not pass validate\n{}",
+                    fit("the file: ", &quote_path(path))
+                )?;
+                for problem in problems.iter().take(DETAIL_LINES - 3) {
+                    write!(f, "\n{}", fit("", &problem.to_string()))?;
+                }
+                if problems.len() > DETAIL_LINES - 3 {
+                    write!(f, "\n{}", more_lines(problems.len() - (DETAIL_LINES - 3)))?;
+                }
+                write!(f, "\nrun wd up on the host to write it again")
+            }
+            Error::RefRepoUnknown { repo } => write!(
+                f,
+                "the repo {} of a <repo>=pr:<N> argument is not in repos of workspace.yaml\ngive a repo of the workspace",
+                quote(repo)
+            ),
+            Error::RefsUnsupported { refs } => {
+                write!(
+                    f,
+                    "opening an instance at a pull request is not supported yet, but these were given:"
+                )?;
+                for text in refs.iter().take(DETAIL_LINES - 2) {
+                    write!(f, "\n{}", fit("", &quote(text)))?;
+                }
+                if refs.len() > DETAIL_LINES - 2 {
+                    write!(f, "\n{}", more_lines(refs.len() - (DETAIL_LINES - 2)))?;
+                }
+                write!(f, "\nopen the instance by its name alone")
+            }
+            Error::InstanceUnreadable {
+                instance,
+                path,
+                reason,
+            } => write!(
+                f,
+                "the instance {} is there, but its instance.lock cannot be used\n{}\n{}\nnothing was changed, so check the instance by hand: a wd open of it may still be running\na stopped one leaves worktrees, which git worktree remove takes back on each repos/<repo>.git\nthen remove instances/{} when it holds nothing that you need",
+                quote(instance),
+                fit("the file: ", &quote_path(path)),
+                fit("the reason: ", reason),
+                escape(instance)
+            ),
+            Error::RefsDiffer {
+                instance,
+                requested,
+                recorded,
+            } => {
+                let show = |refs: &[String]| {
+                    if refs.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        refs.iter()
+                            .take(DETAIL_LINES)
+                            .map(|text| quote(text))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                };
+                write!(
+                    f,
+                    "the instance {} is open with other refs than the ones that were asked for\n{}\n{}\nopen it with the recorded refs, or close it first",
+                    quote(instance),
+                    fit("asked for: ", &show(requested)),
+                    fit("recorded in instance.lock: ", &show(recorded))
+                )
+            }
+            Error::InstanceClaimed { instance, path } => write!(
+                f,
+                "the directory of the instance was made by another run while this one began, so nothing was changed\n{}\nif no other wd open of the instance {} is running, check what is there and run wd open again",
+                fit("the directory: ", &quote_path(path)),
+                quote(instance)
+            ),
+            Error::BareMissing { repo, path } => write!(
+                f,
+                "the bare of the repo {} is not there\n{}\nrun wd up on the host",
+                quote(repo),
+                fit("it does not exist: ", &quote_path(path))
+            ),
+            Error::OpenBlocked { instance, problems } => {
+                write!(
+                    f,
+                    "{} repos stop opening the instance {}, so nothing was made:",
+                    problems.len(),
+                    quote(instance)
+                )?;
+                // Each problem is its own lines, the first at the margin and the rest set in.
+                let lines: Vec<String> = problems
+                    .iter()
+                    .flat_map(|problem| {
+                        problem
+                            .to_string()
+                            .lines()
+                            .enumerate()
+                            .map(|(at, line)| {
+                                if at == 0 {
+                                    line.to_owned()
+                                } else {
+                                    format!("  {line}")
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                for line in lines.iter().take(DETAIL_LINES) {
+                    write!(f, "\n{line}")?;
+                }
+                if lines.len() > DETAIL_LINES {
+                    write!(f, "\n{}", more_lines(lines.len() - DETAIL_LINES))?;
+                }
+                Ok(())
+            }
+            Error::ClockUnusable => write!(
+                f,
+                "the clock of the container gives no time between 1970 and 9999 for instance.lock; set the clock"
+            ),
+            Error::RollbackFailed {
+                cause,
+                root,
+                worktrees,
+                dir,
+                dir_failure,
+            } => {
+                let text = cause.to_string();
+                let lines: Vec<&str> = text.lines().collect();
+                let shown: Vec<&str> = lines.iter().take(CAUSE_LINES).copied().collect();
+                write!(f, "{}", shown.join("\n"))?;
+                if lines.len() > CAUSE_LINES {
+                    write!(f, "\n{}", more_lines(lines.len() - CAUSE_LINES))?;
+                }
+                let inside = |path: &Path| {
+                    let path = path.strip_prefix(root).unwrap_or(path);
+                    shell_word(&path.to_string_lossy())
+                };
+                write!(
+                    f,
+                    "\nthe instance could not be taken back completely, so remove what is left by hand:\ncd {}",
+                    shell_word(&root.to_string_lossy())
+                )?;
+                for left in worktrees.iter().take(LEFT_SHOWN) {
+                    write!(
+                        f,
+                        "\ngit -C {} worktree remove --force {}\n{}",
+                        inside(&left.bare),
+                        inside(&left.path),
+                        fit("  # it failed: ", &escape(&left.reason))
+                    )?;
+                }
+                if worktrees.len() > LEFT_SHOWN {
+                    write!(f, "\n{}", more_lines(worktrees.len() - LEFT_SHOWN))?;
+                }
+                write!(
+                    f,
+                    "\nthen, when nothing in it is needed, rm -r {}",
+                    inside(dir)
+                )?;
+                if let Some(reason) = dir_failure {
+                    write!(
+                        f,
+                        "\n{}",
+                        fit("  # it could not be removed: ", &escape(reason))
+                    )?;
+                }
+                Ok(())
+            }
             Error::UnsavedWork {
                 dirty,
                 unpushed,
@@ -844,10 +1237,11 @@ impl fmt::Display for Error {
                 path,
                 status,
                 stderr,
+                retry,
             } => {
                 write!(
                     f,
-                    "git {command} failed with {status}\ncheck the repo and run wd up again\nit ran for {}",
+                    "git {command} failed with {status}\ncheck the repo and run {retry} again\nit ran for {}",
                     quote_path(path)
                 )?;
                 git_lines_up_to(f, stderr, DETAIL_LINES - 2)
@@ -1574,6 +1968,7 @@ mod tests {
             path: PathBuf::from("/r"),
             status: "exit status: 1".to_owned(),
             stderr: stderr.as_bytes().to_vec(),
+            retry: "wd up",
         };
         // Each has its own detail lines, which the git lines follow.
         for own in [1, 2] {
@@ -1653,16 +2048,13 @@ mod tests {
                 found: quote(&long_identifier()),
             },
             Error::CommitMissing { sha: sha.clone() },
-            Error::FetchFailed {
-                repo: "app".to_owned(),
-                url: "https://github.com/o/r".to_owned(),
-                stderr: "line\n".repeat(40).into_bytes(),
-            },
+            fetch_failure(40),
             Error::BareGit {
                 command: "worktree list",
                 path: PathBuf::from(format!("/workspaces/{0}/repos/{0}.git", long_name())),
                 status: "exit status: 128".to_owned(),
                 stderr: "fatal: no\n".repeat(40).into_bytes(),
+                retry: "wd up",
             },
             Error::WorkspaceYamlUnreadable {
                 sha: sha.clone(),
@@ -1711,22 +2103,29 @@ mod tests {
     fn the_errors_of_a_branch_and_a_worktree_of_internal_up_fit_in_lines_that_the_host_shows_whole()
     {
         let base = format!("origin/{}", "b".repeat(100));
-        let errors = [
+        let mut errors = vec![
             Error::WorktreeInTheWay {
                 repo: long_name(),
                 path: long_path(),
                 reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+                retry: "wd up",
             },
+            Error::stale_detached(&long_name(), &long_path(), &"a".repeat(40), &base, "wd up"),
             Error::BaseMissing {
                 repo: long_name(),
                 branch: "b".repeat(100),
-            },
-            Error::BranchKept {
-                repo: long_name(),
-                branch: format!("wt/{}", long_name()),
-                base,
+                open: true,
             },
         ];
+        for push_makes_base in [false, true] {
+            errors.push(Error::BranchKept {
+                repo: long_name(),
+                branch: format!("wt/{}", long_name()),
+                base: base.clone(),
+                push_makes_base,
+                retry: "wd up",
+            });
+        }
         for err in &errors {
             assert_shows_whole(err);
         }
@@ -1758,6 +2157,128 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn the_errors_of_internal_open_about_a_branch_fit_in_lines_that_the_host_shows_whole() {
+        let moved = Error::BranchMoved {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            stderr: "fatal: no\n".repeat(40).into_bytes(),
+            retry: "wd open",
+        };
+        let checked_out = Error::BranchCheckedOut {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            path: long_path(),
+            retry: "wd open",
+        };
+        for err in [moved, checked_out] {
+            assert_shows_whole(&err);
+            assert!(err.to_string().contains("run wd open again"), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_errors_of_internal_open_about_the_instance_fit_in_lines_that_the_host_shows_whole() {
+        let instance_lock = long_path().join("instance.lock");
+        let errors = [
+            Error::MissingOpenArgument { what: "<instance>" },
+            Error::BadOpenArgument {
+                what: "<instance>",
+                reason: "x".repeat(400),
+            },
+            Error::WorkspaceCopyMissing {
+                path: long_path().join(".wd/workspace.yaml"),
+            },
+            Error::RefRepoUnknown {
+                repo: clip(&"r".repeat(150), CLIP),
+            },
+            Error::InstanceUnreadable {
+                instance: long_name(),
+                path: instance_lock.clone(),
+                reason: "it has no instance.lock".to_owned(),
+            },
+            Error::InstanceUnreadable {
+                instance: long_name(),
+                path: instance_lock.clone(),
+                reason: format!("its instance.lock cannot be read: {}", "x".repeat(300)),
+            },
+            Error::InstanceClaimed {
+                instance: long_name(),
+                path: long_path(),
+            },
+            Error::BareMissing {
+                repo: long_name(),
+                path: long_path(),
+            },
+            Error::ClockUnusable,
+            Error::WorkspaceCopyInvalid {
+                path: long_path().join(".wd/workspace.yaml"),
+                problems: (0..20)
+                    .map(|n| {
+                        yaml::Error::new(
+                            yaml::Pos {
+                                line: n + 1,
+                                column: 1,
+                            },
+                            "x".repeat(300),
+                        )
+                    })
+                    .collect(),
+            },
+            Error::RefsUnsupported {
+                refs: (0..20).map(|n| format!("{}=pr:{n}", long_name())).collect(),
+            },
+            Error::RefsDiffer {
+                instance: long_name(),
+                requested: (0..20).map(|n| format!("{}=pr:{n}", long_name())).collect(),
+                recorded: Vec::new(),
+            },
+            Error::RefsDiffer {
+                instance: long_name(),
+                requested: Vec::new(),
+                recorded: (0..20).map(|n| format!("{}=pr:{n}", long_name())).collect(),
+            },
+        ];
+        for err in &errors {
+            assert_shows_whole(err);
+        }
+    }
+
+    #[test]
+    fn the_errors_of_internal_open_about_the_instance_end_with_the_next_step_on_a_line_of_its_own()
+    {
+        let path = long_path().join("instance.lock");
+        let unreadable = Error::InstanceUnreadable {
+            instance: "work".to_owned(),
+            path,
+            reason: "it has no instance.lock".to_owned(),
+        };
+        let text = unreadable.to_string();
+        assert_eq!(text.lines().count(), 6, "{text}");
+        assert_eq!(
+            text.lines().next(),
+            Some("the instance \"work\" is there, but its instance.lock cannot be used")
+        );
+        assert!(
+            text.lines()
+                .last()
+                .is_some_and(|line| line.starts_with("then remove instances/work")),
+            "{text}"
+        );
+        let claimed = Error::InstanceClaimed {
+            instance: "work".to_owned(),
+            path: PathBuf::from("/workspaces/demo/instances/work"),
+        }
+        .to_string();
+        assert!(
+            claimed
+                .lines()
+                .last()
+                .is_some_and(|line| line.ends_with("run wd open again")),
+            "{claimed}"
+        );
     }
 
     #[test]
@@ -1799,6 +2320,148 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    fn left(repo: &str, reason: &str) -> LeftWorktree {
+        LeftWorktree {
+            bare: PathBuf::from(format!("/ws/repos/{repo}.git")),
+            path: PathBuf::from(format!("/ws/instances/work/repos/{repo}")),
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn fetch_failure(lines: usize) -> Error {
+        let stderr: String = (0..lines).map(|n| format!("line {n}\n")).collect();
+        Error::FetchFailed {
+            repo: "app".to_owned(),
+            url: "https://github.com/o/r".to_owned(),
+            stderr: stderr.into_bytes(),
+        }
+    }
+
+    #[test]
+    fn a_stop_of_internal_open_that_could_not_be_taken_back_stays_well_within_the_detail_lines() {
+        let err = Error::RollbackFailed {
+            cause: Box::new(fetch_failure(40)),
+            root: PathBuf::from("/ws"),
+            worktrees: (0..9)
+                .map(|n| left(&format!("r{n}"), "fatal: no"))
+                .collect(),
+            dir: PathBuf::from("/ws/instances/work"),
+            dir_failure: None,
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() <= DETAIL_LINES + 1, "{text}");
+        assert!(lines[0].starts_with("cannot reach origin of the repo"));
+        assert!(lines[1].starts_with("check the network"), "{text}");
+        assert_eq!(&lines[2..4], ["line 0", "line 1"]);
+        assert_eq!(lines[4], "and 13 more");
+        assert!(lines[5].contains("taken back"), "{text}");
+        assert_eq!(lines[6], "cd /ws");
+        assert_eq!(
+            &lines[7..9],
+            [
+                "git -C repos/r0.git worktree remove --force instances/work/repos/r0",
+                "  # it failed: fatal: no"
+            ]
+        );
+        assert_eq!(
+            &lines[11..13],
+            [
+                "git -C repos/r2.git worktree remove --force instances/work/repos/r2",
+                "  # it failed: fatal: no"
+            ]
+        );
+        assert_eq!(
+            &lines[13..],
+            [
+                "and 6 more",
+                "then, when nothing in it is needed, rm -r instances/work"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_that_could_only_not_remove_the_directory_says_why_and_how() {
+        let err = Error::RollbackFailed {
+            cause: Box::new(Error::ClockUnusable),
+            root: PathBuf::from("/ws"),
+            worktrees: Vec::new(),
+            dir: PathBuf::from("/ws/instances/my work"),
+            dir_failure: Some("permission denied".to_owned()),
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 5, "{text}");
+        assert_eq!(
+            lines[3],
+            "then, when nothing in it is needed, rm -r 'instances/my work'"
+        );
+        assert_eq!(lines[4], "  # it could not be removed: permission denied");
+    }
+
+    #[test]
+    fn the_commands_of_a_failed_rollback_fit_in_the_lines_that_the_host_shows_with_long_names() {
+        let name = long_name();
+        let root = PathBuf::from(format!("/workspaces/{name}"));
+        let err = Error::RollbackFailed {
+            cause: Box::new(Error::ClockUnusable),
+            root: root.clone(),
+            worktrees: (0..4)
+                .map(|n| LeftWorktree {
+                    bare: root.join("repos").join(format!("{}{n}.git", &name[..29])),
+                    path: root
+                        .join("instances")
+                        .join(&name)
+                        .join("repos")
+                        .join(format!("{}{n}", &name[..29])),
+                    reason: "f".repeat(400),
+                })
+                .collect(),
+            dir: root.join("instances").join(&name),
+            dir_failure: Some("d".repeat(400)),
+        };
+        assert_shows_whole(&err);
+        let text = err.to_string();
+        assert!(
+            text.contains(&format!("\ncd /workspaces/{name}\n")),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_reason_of_a_failed_git_call_is_its_first_line_trimmed() {
+        let git = |stderr: &str| Error::BareGit {
+            command: "worktree remove",
+            path: PathBuf::from("/r"),
+            status: "exit status: 128".to_owned(),
+            stderr: stderr.as_bytes().to_vec(),
+            retry: "wd open",
+        };
+        assert_eq!(git("\n  fatal: locked  \nmore\n").reason(), "fatal: locked");
+        assert_eq!(git("").reason(), "exit status: 128");
+        assert!(Error::ClockUnusable.reason().starts_with("the clock"));
+    }
+
+    #[test]
+    fn several_repos_that_stop_an_open_are_named_one_per_line_and_counted_after_fifteen() {
+        let problem = |n: usize| Error::BaseMissing {
+            repo: format!("r{n}"),
+            branch: "gone".to_owned(),
+            open: true,
+        };
+        let err = Error::OpenBlocked {
+            instance: "work".to_owned(),
+            problems: (0..20).map(problem).collect(),
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 17, "{text}");
+        assert!(lines[0].starts_with("20 repos stop opening the instance \"work\""));
+        assert!(lines[1].contains("\"r0\""));
+        assert!(lines[2].starts_with("  fix default_ref"), "{text}");
+        assert_eq!(lines[16], "and 25 more");
     }
 
     #[test]

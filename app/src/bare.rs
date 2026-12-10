@@ -52,24 +52,53 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
         )
 }
 
+/// What `Bare::forget_stale_at` finds at a path among the worktrees of the bare.
+#[derive(Debug)]
+pub enum Listed {
+    /// No entry is there, or the stale one that was is forgotten now.
+    Free,
+    /// An entry that git does not prune.
+    Live(Worktree),
+    /// A stale entry that is detached at a commit that the base lacks, which is kept since forgetting it would leave the commit without a ref.
+    StaleDetached(CommitId),
+}
+
+/// What `Bare::local_branch` finds of the local branch of an instance, against the base of a new worktree.
+#[derive(Debug)]
+pub enum Local {
+    /// There is no such branch.
+    Absent,
+    /// The branch is at this commit, which the base has, so the branch can be moved to the base.
+    Contained(CommitId),
+    /// The branch has commits that the base lacks.
+    Kept,
+}
+
 pub struct Bare {
     /// The root of the workspace, where every git call runs.
     root: PathBuf,
     path: PathBuf,
     repo: Name,
+    /// The command that the user runs again after an error of git, as in `run wd open again`.
+    retry: &'static str,
 }
 
 impl Bare {
-    pub fn new(root: &Path, repo: &Name) -> Bare {
+    pub fn new(root: &Path, repo: &Name, retry: &'static str) -> Bare {
         Bare {
             root: root.to_owned(),
             path: root.join("repos").join(format!("{}.git", repo.as_str())),
             repo: repo.clone(),
+            retry,
         }
     }
 
-    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`. A new bare is made under another name and renamed into place with its origin set, so that a stop in the middle leaves no bare without an origin. A bare with another origin, or none, gets `url` when no worktree uses it.
-    pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the bare is there, which must then be a directory and not a symlink.
+    pub fn is_present(&self) -> Result<bool, Error> {
         let present = fs::entry_exists(&self.path).map_err(|err| Error::Filesystem {
             action: "check",
             path: self.path.clone(),
@@ -77,6 +106,13 @@ impl Bare {
         })?;
         if present {
             fs::check_dir(&self.path).map_err(|err| Error::dir("open", &self.path, err))?;
+        }
+        Ok(present)
+    }
+
+    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`. A new bare is made under another name and renamed into place with its origin set, so that a stop in the middle leaves no bare without an origin. A bare with another origin, or none, gets `url` when no worktree uses it.
+    pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
+        if self.is_present()? {
             return self.check_origin(url);
         }
         let repos = self.root.join("repos");
@@ -163,6 +199,12 @@ impl Bare {
 
     /// Fetches origin and points `origin/HEAD` at its default branch. A failure to find that branch is no failure, since origin may have none yet.
     pub fn fetch(&self, url: &RepoUrl) -> Result<(), Error> {
+        self.fetch_only(url)?;
+        self.set_origin_head()
+    }
+
+    /// Fetches origin and prunes what it dropped, and leaves `origin/HEAD`, which the pre-push hook reads, as it is.
+    pub fn fetch_only(&self, url: &RepoUrl) -> Result<(), Error> {
         let out = self.git(&[
             OsStr::new("fetch"),
             OsStr::new("--prune"),
@@ -175,6 +217,10 @@ impl Bare {
                 stderr: out.stderr,
             });
         }
+        Ok(())
+    }
+
+    fn set_origin_head(&self) -> Result<(), Error> {
         self.git(&[
             OsStr::new("remote"),
             OsStr::new("set-head"),
@@ -291,6 +337,7 @@ impl Bare {
                     path: worktree.to_owned(),
                     status: out.status.to_string(),
                     stderr: out.stderr,
+                    retry: self.retry,
                 });
             }
             if !out.stdout.is_empty() {
@@ -315,42 +362,123 @@ impl Bare {
         Ok(!out.stdout.is_empty())
     }
 
-    /// Makes the worktree at `path` on the local branch `branch` at `base`, which has no upstream. A branch that is there already is moved to `base` when `base` has all of its commits, and kept with an error when it has commits that `base` does not.
-    pub fn add_worktree(&self, path: &Path, branch: &str, base: &str) -> Result<(), Error> {
-        let local = format!("refs/heads/{branch}");
-        let out = self.git(&[
-            OsStr::new("show-ref"),
-            OsStr::new("--verify"),
-            OsStr::new("--quiet"),
-            OsStr::new(&local),
-        ])?;
-        let flag = match out.status.code() {
-            Some(1) => "-b",
-            Some(0) => {
-                if !self.is_ancestor(&local, base)? {
-                    return Err(Error::BranchKept {
+    /// Makes the worktree at `path` on the local branch `branch` at `base`, the commit that was read, which has no upstream. A branch that is there already is moved to `base` when `base` has all of its commits, and kept with an error when it has commits that `base` does not. `base_name` is how the error names the base, as `origin/<branch>`.
+    pub fn add_worktree(
+        &self,
+        path: &Path,
+        branch: &str,
+        base: &CommitId,
+        base_name: &str,
+    ) -> Result<(), Error> {
+        let tip = match self.local_branch(branch, base.as_str())? {
+            Local::Absent => None,
+            Local::Contained(tip) => Some(tip),
+            Local::Kept => {
+                return Err(Error::BranchKept {
+                    repo: self.repo.as_str().to_owned(),
+                    branch: branch.to_owned(),
+                    base: base_name.to_owned(),
+                    push_makes_base: false,
+                    retry: self.retry,
+                });
+            }
+        };
+        self.add_worktree_over(path, branch, base.as_str(), tip.as_ref())
+    }
+
+    /// The local branch `branch` of the bare, and whether `base`, a rev, has all of its commits.
+    pub fn local_branch(&self, branch: &str, base: &str) -> Result<Local, Error> {
+        let Some(tip) = self.resolve(&format!("refs/heads/{branch}"))? else {
+            return Ok(Local::Absent);
+        };
+        if self.is_ancestor(tip.as_str(), base)? {
+            Ok(Local::Contained(tip))
+        } else {
+            Ok(Local::Kept)
+        }
+    }
+
+    /// A worktree that has `branch` checked out, apart from the stale entry at `path`, which is forgotten before a worktree is made there. git refuses to check a branch out twice.
+    pub fn branch_worktree(&self, branch: &str, path: &Path) -> Result<Option<Worktree>, Error> {
+        let full = format!("refs/heads/{branch}");
+        Ok(self.worktrees()?.into_iter().find(|worktree| {
+            worktree.branch.as_deref() == Some(full.as_str())
+                && !(worktree.prunable && same_path(&worktree.path, path))
+        }))
+    }
+
+    /// Makes the worktree at `path` on `branch` at `base`. `tip` is the commit that `local_branch` found the branch at, or None when it found none. The branch is moved only if it is still at `tip`, which `git update-ref` checks, and made only if it is still absent, which `-b` checks, so that a commit that something adds to the branch after the check is not dropped.
+    pub fn add_worktree_over(
+        &self,
+        path: &Path,
+        branch: &str,
+        base: &str,
+        tip: Option<&CommitId>,
+    ) -> Result<(), Error> {
+        if let Some(other) = self.branch_worktree(branch, path)? {
+            return Err(Error::BranchCheckedOut {
+                repo: self.repo.as_str().to_owned(),
+                branch: branch.to_owned(),
+                path: other.path,
+                retry: self.retry,
+            });
+        }
+        let out = match tip {
+            None => self.git(&[
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                OsStr::new("--no-track"),
+                OsStr::new("-b"),
+                OsStr::new(branch),
+                path.as_os_str(),
+                OsStr::new(base),
+            ])?,
+            Some(tip) => {
+                let full = format!("refs/heads/{branch}");
+                let moved = self.git(&[
+                    OsStr::new("update-ref"),
+                    OsStr::new(&full),
+                    OsStr::new(base),
+                    OsStr::new(tip.as_str()),
+                ])?;
+                if !moved.status.success() {
+                    if self.resolve(&full)?.as_ref() == Some(tip) {
+                        return Err(self.failed("update-ref", &moved));
+                    }
+                    return Err(Error::BranchMoved {
                         repo: self.repo.as_str().to_owned(),
                         branch: branch.to_owned(),
-                        base: base
-                            .strip_prefix("refs/remotes/")
-                            .unwrap_or(base)
-                            .to_owned(),
+                        stderr: moved.stderr,
+                        retry: self.retry,
                     });
                 }
-                "-B"
+                self.clear_upstream(branch)?;
+                self.git(&[
+                    OsStr::new("worktree"),
+                    OsStr::new("add"),
+                    path.as_os_str(),
+                    OsStr::new(branch),
+                ])?
             }
-            _ => return Err(self.failed("show-ref", &out)),
         };
-        let out = self.git(&[
-            OsStr::new("worktree"),
-            OsStr::new("add"),
-            OsStr::new("--no-track"),
-            OsStr::new(flag),
-            OsStr::new(branch),
-            path.as_os_str(),
-            OsStr::new(base),
-        ])?;
         self.succeeded("worktree add", &out)
+    }
+
+    /// Takes the upstream off the local branch, which a branch that was made from a remote ref may have, so that it never tracks the default branch.
+    fn clear_upstream(&self, branch: &str) -> Result<(), Error> {
+        for key in ["remote", "merge"] {
+            let name = format!("branch.{branch}.{key}");
+            let out = self.git(&[
+                OsStr::new("config"),
+                OsStr::new("--unset-all"),
+                OsStr::new(&name),
+            ])?;
+            // Exit 5 says that the key was not set.
+            if out.status.code() != Some(5) {
+                self.succeeded("config", &out)?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether every commit of `ancestor` is in `descendant`, which are both revs.
@@ -374,6 +502,37 @@ impl Bare {
             .worktrees()?
             .into_iter()
             .find(|worktree| same_path(&worktree.path, path)))
+    }
+
+    /// Forgets the entry at `path` when its directory is gone, and no other entry. A branch keeps the commits of the entry, and a detached entry keeps them only when `base`, a rev, has them.
+    pub fn forget_stale_at(&self, path: &Path, base: &str) -> Result<Listed, Error> {
+        let (listed, stale) = self.inspect_at(path, base)?;
+        if let Some(stale) = stale {
+            self.forget_worktree(&stale)?;
+        }
+        Ok(listed)
+    }
+
+    /// What `forget_stale_at` finds, without forgetting anything: `Free` also stands for a stale entry that it would forget.
+    pub fn check_stale_at(&self, path: &Path, base: &str) -> Result<Listed, Error> {
+        Ok(self.inspect_at(path, base)?.0)
+    }
+
+    /// What is at `path`, and the stale entry that may be forgotten when that is `Free`.
+    fn inspect_at(&self, path: &Path, base: &str) -> Result<(Listed, Option<PathBuf>), Error> {
+        let Some(worktree) = self.worktree_at(path)? else {
+            return Ok((Listed::Free, None));
+        };
+        if !worktree.prunable {
+            return Ok((Listed::Live(worktree), None));
+        }
+        if worktree.branch.is_none()
+            && let Some(head) = &worktree.head
+            && !self.is_ancestor(head.as_str(), base)?
+        {
+            return Ok((Listed::StaleDetached(head.clone()), None));
+        }
+        Ok((Listed::Free, Some(worktree.path)))
     }
 
     /// The worktrees that git lists for the bare, apart from the bare itself.
@@ -423,6 +582,17 @@ impl Bare {
         ])?;
         self.succeeded("worktree remove", &out)?;
         Ok(true)
+    }
+
+    /// Removes the worktree at `path` with whatever it holds, which the caller made a moment ago and has not let anyone change.
+    pub fn remove_new_worktree(&self, path: &Path) -> Result<(), Error> {
+        let out = self.git(&[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            path.as_os_str(),
+        ])?;
+        self.succeeded("worktree remove", &out)
     }
 
     /// Forgets the one worktree of the bare at `path`, whose directory is gone, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
@@ -519,6 +689,7 @@ impl Bare {
             path: self.path.clone(),
             status: out.status.to_string(),
             stderr: out.stderr.clone(),
+            retry: self.retry,
         }
     }
 }
