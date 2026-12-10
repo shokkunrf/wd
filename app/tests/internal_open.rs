@@ -1431,10 +1431,31 @@ fn claude_md_comes_from_the_template_of_the_executable_with_every_placeholder_fi
     assert_eq!(fs::read(dir.join("NOTES.md")).unwrap(), b"");
 }
 
+/// The files under `dir` with their paths relative to it, and the directories apart from `dir` itself.
+#[allow(clippy::unwrap_used)]
+fn tree(dir: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    let mut pending = vec![PathBuf::new()];
+    while let Some(rel) = pending.pop() {
+        for entry in fs::read_dir(dir.join(&rel)).unwrap() {
+            let path = rel.join(entry.unwrap().file_name());
+            let name = path.to_str().unwrap().to_owned();
+            if dir.join(&path).is_dir() {
+                dirs.push(name);
+                pending.push(path);
+            } else {
+                files.push((name, fs::read(dir.join(&path)).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    dirs.sort();
+    (files, dirs)
+}
+
 #[test]
-fn the_claude_directory_and_its_skills_directory_are_made_empty_when_the_executable_carries_no_skills()
- {
-    let container = ready("claude_dir");
+fn the_skills_of_the_repo_are_written_to_the_claude_directory_as_they_are() {
+    let container = ready("skills");
     assert_passes(&container.open(&["work", "p"]));
     let dir = container.instance_dir("work");
     assert_eq!(
@@ -1449,11 +1470,17 @@ fn the_claude_directory_and_its_skills_directory_are_made_empty_when_the_executa
         ]
     );
     assert_eq!(names(&dir.join(".claude")), ["skills"]);
-    assert!(names(&dir.join(".claude/skills")).is_empty());
-    for dir in [dir.join(".claude"), dir.join(".claude/skills")] {
-        assert_eq!(
-            fs::metadata(dir).unwrap().permissions().mode() & 0o777,
-            0o755
-        );
+    let repo_skills = tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills"));
+    assert!(!repo_skills.0.is_empty());
+    assert_eq!(tree(&dir.join(".claude/skills")), repo_skills);
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for path in [".claude", ".claude/skills", ".claude/skills/grill"] {
+        assert_eq!(mode(dir.join(path)), 0o755, "{path}");
+    }
+    for path in [
+        ".claude/skills/grill/SKILL.md",
+        ".claude/skills/adr/SKILL.md",
+    ] {
+        assert_eq!(mode(dir.join(path)), 0o644, "{path}");
     }
 }

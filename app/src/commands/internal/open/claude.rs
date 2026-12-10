@@ -1,4 +1,4 @@
-//! The files of an instance that the executable carries: CLAUDE.md from its template, and the empty `.claude/` and `.claude/skills/`.
+//! The files of an instance that the executable carries: CLAUDE.md from its template, and `.claude/skills/` with the skills.
 
 use std::path::Path;
 
@@ -9,14 +9,63 @@ use super::{DIR_MODE, FILE_MODE};
 
 const CLAUDE_MD: &str = include_str!("../../../../templates/CLAUDE.md");
 
-/// Writes CLAUDE.md, with the placeholders of the template filled from `values`, and `.claude/` with its `skills/` into the instance directory `dir`. The directories are made even when nothing goes in them, since CLAUDE.md says where the skills are.
+/// The files of `skills/` of the repo, each with its path below `.claude/skills/`, which is `<skill>/<file>` and sorted. A test checks the list against the directory.
+const SKILLS: [(&str, &str); 8] = [
+    (
+        "adr/SKILL.md",
+        include_str!("../../../../../skills/adr/SKILL.md"),
+    ),
+    (
+        "conclude/SKILL.md",
+        include_str!("../../../../../skills/conclude/SKILL.md"),
+    ),
+    (
+        "grill/SKILL.md",
+        include_str!("../../../../../skills/grill/SKILL.md"),
+    ),
+    (
+        "grill/upstream-LICENSE",
+        include_str!("../../../../../skills/grill/upstream-LICENSE"),
+    ),
+    (
+        "grill/upstream-grilling.md",
+        include_str!("../../../../../skills/grill/upstream-grilling.md"),
+    ),
+    (
+        "handoff/SKILL.md",
+        include_str!("../../../../../skills/handoff/SKILL.md"),
+    ),
+    (
+        "task/SKILL.md",
+        include_str!("../../../../../skills/task/SKILL.md"),
+    ),
+    (
+        "topic/SKILL.md",
+        include_str!("../../../../../skills/topic/SKILL.md"),
+    ),
+];
+
+/// Writes CLAUDE.md, with the placeholders of the template filled from `values`, and `.claude/skills/` with the skills as they are into the instance directory `dir`. The directories are made even when nothing goes in them, since CLAUDE.md says where the skills are.
 pub fn write(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
     let path = dir.join("CLAUDE.md");
     fs::write_replace(&path, &substitute(CLAUDE_MD.as_bytes(), values), FILE_MODE)
         .map_err(|err| Error::write(&path, err))?;
     let claude = dir.join(".claude");
     make_dir(&claude)?;
-    make_dir(&claude.join("skills"))
+    let skills = claude.join("skills");
+    make_dir(&skills)?;
+    let mut made = "";
+    for (path, content) in SKILLS {
+        let (skill, _) = path.split_once('/').unwrap_or_default();
+        if skill != made {
+            make_dir(&skills.join(skill))?;
+            made = skill;
+        }
+        let file = skills.join(path);
+        fs::write_replace(&file, content.as_bytes(), FILE_MODE)
+            .map_err(|err| Error::write(&file, err))?;
+    }
+    Ok(())
 }
 
 fn make_dir(path: &Path) -> Result<(), Error> {
@@ -105,5 +154,43 @@ mod tests {
     fn bytes_that_are_not_utf8_pass_through() {
         let out = substitute(b"\xff{{instance}}\xfe", &values());
         assert_eq!(out, b"\xffwork\xfe");
+    }
+
+    #[test]
+    fn the_embedded_skills_are_the_files_of_the_skills_directory_of_the_repo() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+        let mut on_disk = Vec::new();
+        for entry in fs::list_tree(&root).unwrap() {
+            if !entry.is_dir {
+                let path = entry.path.to_str().unwrap().to_owned();
+                let bytes = fs::read_limited(&root.join(&entry.path), 1 << 20).unwrap();
+                let mode = fs::regular_mode(&root.join(&entry.path)).unwrap().unwrap();
+                assert_eq!(
+                    mode & 0o111,
+                    0,
+                    "{path} is executable, but the skills are written as 0644"
+                );
+                on_disk.push((path, bytes));
+            }
+        }
+        on_disk.sort();
+        let embedded: Vec<(String, Vec<u8>)> = SKILLS
+            .iter()
+            .map(|(path, content)| ((*path).to_owned(), content.as_bytes().to_vec()))
+            .collect();
+        assert!(!embedded.is_empty());
+        assert_eq!(embedded, on_disk);
+    }
+
+    #[test]
+    fn the_embedded_skills_are_sorted_and_one_directory_deep() {
+        let paths: Vec<&str> = SKILLS.iter().map(|(path, _)| *path).collect();
+        let mut sorted = paths.clone();
+        sorted.sort_unstable();
+        assert_eq!(paths, sorted);
+        for path in paths {
+            assert_eq!(path.split('/').count(), 2, "{path}");
+            assert!(path.split('/').all(|part| !part.is_empty()), "{path}");
+        }
     }
 }
