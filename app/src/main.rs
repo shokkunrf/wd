@@ -8,6 +8,7 @@ mod location;
 mod name;
 mod output;
 mod process;
+mod record;
 mod repo_url;
 mod root;
 mod token;

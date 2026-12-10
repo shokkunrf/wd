@@ -5,7 +5,7 @@ use crate::output::quote;
 const HOST: &str = "github.com";
 
 /// A `url` in an accepted form, identified by lowercase `github.com/<owner>/<repo>` without `.git`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RepoUrl {
     url: String,
     owner: String,

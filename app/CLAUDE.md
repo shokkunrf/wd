@@ -37,6 +37,7 @@ CIは`RUSTFLAGS=-D warnings`で走る。`wd --version`が出すバージョン�
 - モジュールの置き場は使い手で決め、使い手は今のコードだけでなく、仕様が定める先のコマンドも含めて数える。1つのコマンドだけが使うモジュールは、そのコマンドの下の`src/commands/<コマンド>/`に置く。複数のコマンド、`issuer`、他の共有モジュールが使うモジュールと、`fs`と`process`のラッパーは、`src/`直下に`error`や`output`のように機能の名前で平らに置く。同じ領域のモジュールが増えたときだけ、その領域の名前のディレクトリにまとめる。`common`や`util`のような寄せ集めのモジュールは作らない。`mod.rs`は使わず、`commands.rs`と`commands/`のように置く
 - 外部コマンドの呼び出しとファイルシステムへの操作はそれぞれ1か所のラッパーに集め、それ以外での直接の呼び出しを`disallowed-methods`で禁じる。開くことに限らず、`metadata`、`read_dir`、`remove_dir_all`、`canonicalize`のようにsymlinkを辿る操作も対象にする
 - 発行サービスの秘密鍵を使う処理は、処理の時間が鍵に依らない実装で行い、タイミング攻撃について未修正のadvisoryがある実装は使わない。コンテナは要求を繰り返して応答の時間を測れるからである。暗号はringを使う。rsaはタイミング攻撃のadvisoryが未修正、aws-lc-rsは起動の最初に走るCの初期化を持つので使わない。JWTは自前で組む。HTTPSはureq v3とrustlsで、暗号の実装はring。ルート証明書はwebpki-rootsを埋め込み、その更新をリリースのきっかけにする
+- 生成物の変更検知のハッシュは、ringを足すtaskが`ring::digest`に置き換えるまで、リポ内のSHA-256で計算する
 - 他のcrateはlexopt、serde、serde_json、libc、base64。libcは`O_NOFOLLOW`のような定数だけに使う。時刻の書式は自前で書き、ログのcrateは使わない。YAMLはsaphyr-parserのeventを読み、構造体へ手で移す。serde-saphyrは使わない。`deserialize`のfeatureが入れるencoding_rsが、x86_64でインラインアセンブリ（`asm!`）をコンパイルするからである。saphyr-parserの依存のthiserrorは入るが、wdのエラーには使わない
 - Cやアセンブリを含む依存はringだけ。build scriptを持つcrateは個別に許可する。ctor、linkme、inventoryを禁じる
 - 単体テストは同じファイルの`mod tests`。結合テストは`tests/`で実際のgitを使う。dockerが要るテストは`#[ignore]`にしてCIの別のジョブで走らせる。dev-dependenciesも許可リストの対象
@@ -74,10 +75,13 @@ CIで検査しないものは、レビューで見る。
 - `src/commands.rs` — サブコマンドのモジュールの宣言。各コマンドは`src/commands/`に置く
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
 - `src/commands/up.rs` — `up`サブコマンド
+- `src/commands/up/materialize.rs` — 生成物の書き込み。workspaceのディレクトリの検査、違うファイルだけの書き込み、計算した生成物に無いファイルと空のディレクトリの削除
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
 - `src/commands/up/features.rs` — wdがdevcontainer.jsonに足すwdのfeatureとエージェントのfeatureの、バージョンの表と参照と、controlがそれを挙げていないかの判定
+- `src/commands/up/generate.rs` — 生成物の計算。compose.yaml、devcontainer.json、写すファイル、ハッシュ。同じ入力から同じバイト列を作る
 - `src/commands/up/inspect.rs` — controlのdevcontainer.jsonの検査。wdが決める項目に触れないこと
 - `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
+- `src/commands/up/sha256.rs` — SHA-256。生成物のハッシュに使う
 - `src/commands/validate.rs` — `validate`サブコマンド
 - `src/error.rs` — エラーの型
 - `src/output.rs` — 標準出力と標準エラーへの書き込み
@@ -87,13 +91,14 @@ CIで検査しないものは、レビューで見る。
 - `src/config.rs` — `~/.config/wd/`の場所と、`config.yaml`の`root:`の読み書き
 - `src/root.rs` — rootの解決と検査。`WD_ROOT`、`config.yaml`の順に決め、絶対パスで、文字列のままのパスとrealpathの祖先に`.git`が無いこと
 - `src/yaml.rs` — YAMLの共通の読み取り。1文書を、所有する木に読む
+- `src/record.rs` — 生成物の記録のラベルの名前
 - `src/name.rs` — 正準形の名前の検証済みの型
 - `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
 - `src/ledger.rs` — 名義台帳の読み込みと、選んだエントリの検査。ファイルは開かず、中身を受け取る
 - `src/control.rs` — controlのコピーの作成とfetchと、`origin/HEAD`のworkspace.yamlと`.devcontainer/`の読み出し。名義の型で、gitへの資格情報の渡し方を決める
 - `src/control/devcontainer.rs` — `.devcontainer/`の`ls-tree`の出力の検査。mode、パス名、個数と大きさの上限
 - `src/token.rs` — 発行ソケットに発行を頼むクライアント。トークンは表示しない型に包む
-- `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査と、controlのdevcontainer.jsonの`image`と`build`の文字列が使う
+- `src/unwritable.rs` — compose.yamlの二重引用符の中に書けない文字の判定（制御文字、U+2028、U+2029、U+FFFE、U+FFFF）。rootの検査と、controlのdevcontainer.jsonの`image`と`build`の文字列と、発行ソケットのパスが使う
 - `src/workspace.rs` — workspace.yamlのキー表と値の書式の検査、`control`の参照と一意性の検査
 - `tests/` — 実行ファイルを子プロセスとして実行する結合テスト
 - `about.toml`、`about.hbs` — リリースに同梱する依存の著作権表示の設定とテンプレート

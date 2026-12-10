@@ -128,6 +128,19 @@ pub enum Error {
         url: String,
         problems: Vec<yaml::Error>,
     },
+    /// `.devcontainer/` of a workspace directory, or something under it, is not a real directory or a regular file.
+    DevcontainerEntry {
+        /// The name of the workspace directory.
+        workspace: String,
+        path: PathBuf,
+        what: String,
+    },
+    /// The path of the token socket cannot be written to compose.yaml.
+    SocketPath {
+        path: String,
+        /// The first character that compose.yaml cannot hold, or none when the path is not UTF-8.
+        found: Option<char>,
+    },
     /// devcontainer.json of the control breaks the rules for the items that wd decides. One line per problem.
     ControlDevcontainerJson {
         url: String,
@@ -422,6 +435,36 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "fix workspace.yaml in your clone of the control, then commit and push it"
+                )
+            }
+            Error::DevcontainerEntry {
+                workspace,
+                path,
+                what,
+            } => write!(
+                f,
+                "{} is {what}, so wd neither reads nor writes under .devcontainer/ of the workspace {}; check what is in it, run wd down {}, remove the workspace directory by hand and run wd up <URL> --identity <key> again",
+                quote_path(path),
+                quote(workspace),
+                escape(workspace)
+            ),
+            Error::SocketPath { path, found } => {
+                write!(f, "the token socket path {} ", quote(path))?;
+                match found {
+                    Some(':') => write!(
+                        f,
+                        "has a colon, which compose.yaml cannot hold in the source of a volume"
+                    )?,
+                    Some(c) => write!(
+                        f,
+                        "has the character U+{:04X}, which compose.yaml cannot hold",
+                        u32::from(*c)
+                    )?,
+                    None => write!(f, "is not valid UTF-8, which compose.yaml cannot hold")?,
+                }
+                write!(
+                    f,
+                    "; set XDG_RUNTIME_DIR to a directory whose path has no such character"
                 )
             }
             Error::ControlDevcontainerJson { url, problems } => {
