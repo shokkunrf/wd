@@ -1,5 +1,7 @@
 //! `wd up <URL> --identity <key>`: brings a workspace up on the host.
 
+mod features;
+mod inspect;
 #[cfg_attr(not(test), expect(dead_code))]
 mod jsonc;
 mod precheck;
@@ -36,8 +38,14 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let auth = precheck::run(&identity, &url)?;
     let copy = ControlCopy::create(&root, url, auth)?;
     copy.fetch()?;
-    let bytes = copy.workspace_yaml()?;
-    let workspace = read_workspace(copy.url(), &bytes)?;
+    let head = copy.workspace_yaml()?;
+    let devcontainer = copy.devcontainer(&head.sha)?;
+    let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
+    let _checked =
+        inspect::check(&devcontainer.json).map_err(|problems| Error::ControlDevcontainerJson {
+            url: copy.url().as_str().to_owned(),
+            problems,
+        })?;
     same_control(copy.url(), &workspace)
 }
 
