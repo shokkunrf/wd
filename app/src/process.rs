@@ -37,6 +37,23 @@ pub fn capture(program: &str, args: &[&str]) -> io::Result<Output> {
     command.output()
 }
 
+/// Replaces wd with `program` named `name`, which keeps the environment, the working directory and the standard streams of wd and gets `env` on top. It returns only when that failed.
+#[allow(clippy::disallowed_methods)]
+pub fn replace_with(
+    program: &Path,
+    name: &str,
+    args: &[OsString],
+    env: &[(&str, &str)],
+) -> io::Error {
+    use std::os::unix::process::CommandExt;
+
+    Command::new(program)
+        .arg0(name)
+        .args(args)
+        .envs(env.iter().copied())
+        .exec()
+}
+
 /// The end of a `devcontainer` run, with what it wrote.
 #[derive(Debug)]
 pub struct Logged {
