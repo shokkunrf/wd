@@ -1,5 +1,6 @@
 //! `wd up <URL | name>`: brings a workspace up on the host.
 
+mod containers;
 mod features;
 mod generate;
 mod inspect;
@@ -7,11 +8,13 @@ mod jsonc;
 mod materialize;
 mod precheck;
 mod sha256;
+mod start;
 
 use std::ffi::OsString;
 
 use crate::control::ControlCopy;
 use crate::error::Error;
+use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
@@ -132,8 +135,14 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         identity,
     } = entry;
     let (auth, entry) = precheck::run(&identity, &url)?;
-    let brought_up = matches!(existing, Existing::Found(_));
-    let copy = if brought_up && ControlCopy::is_made(root, &url)? {
+    let new = matches!(existing, Existing::No { .. });
+    let changed_from = match &existing {
+        Existing::Found(found) if *found.record().identity() != identity => {
+            Some(found.record().identity().clone())
+        }
+        _ => None,
+    };
+    let copy = if !new && ControlCopy::is_made(root, &url)? {
         ControlCopy::open(root, url, auth)?
     } else {
         ControlCopy::create(root, url, auth)?
@@ -168,17 +177,19 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             name
         }
     };
+    let own = containers::of_this_root(root, &call_name, new)?;
     let workspace_dir = root.workspaces().join(call_name.as_str());
     let workdir = root.workdir(&call_name);
+    let place = Place::of(root, &call_name);
     let socket = token::socket_path().map_err(|reason| Error::Filesystem {
         action: "find",
         path: "$XDG_RUNTIME_DIR/wd/token.sock".into(),
         reason,
     })?;
     let resolved = generate::Resolved {
-        call_name,
+        call_name: call_name.clone(),
         control: copy.url().identifier().to_owned(),
-        identity,
+        identity: identity.clone(),
         login: entry.login().to_owned(),
         email: entry.email().to_owned(),
         socket,
@@ -186,7 +197,18 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     };
     let generated = generate::run(&workspace, &resolved, &checked, &devcontainer.files)?;
     materialize::run(&workspace_dir, &generated)?;
-    Ok(())
+    containers::match_generated(
+        &own,
+        &containers::Generated {
+            name: call_name.clone(),
+            hash: generated.hash.clone(),
+            changed_from: changed_from.clone(),
+            identity: identity.clone(),
+            folder: place.folder.to_string_lossy().into_owned(),
+            config: place.config.to_string_lossy().into_owned(),
+        },
+    )?;
+    start::run(&call_name, &place)
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.

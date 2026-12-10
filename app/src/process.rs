@@ -1,11 +1,22 @@
 //! The only place that runs external commands.
 
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
+
+use crate::output::Untrusted;
 
 const GIT_PREFIX: &[u8] = b"GIT_";
+/// The most bytes of one read of a line, so that a line without an end cannot fill the memory.
+const LINE_LIMIT: u64 = 64 << 10;
+/// The most bytes of standard output that `devcontainer` keeps.
+const STDOUT_LIMIT: u64 = 64 << 10;
+/// The most lines of standard error that `devcontainer` keeps, the last ones.
+const STDERR_LINES: usize = 20;
+/// The variable that sets the compose project of the devcontainer CLI and of docker compose before any `.env` file and any `name:`.
+const PROJECT_VARIABLE: &str = "COMPOSE_PROJECT_NAME";
 
 #[derive(Debug, Clone)]
 pub enum Stdin {
@@ -16,13 +27,43 @@ pub enum Stdin {
     Bytes(Vec<u8>),
 }
 
-/// Runs `program` in `/` with nothing on its standard input and its output captured, without the empty and relative entries of PATH, so that a file in a directory the container can write is never run.
+/// Runs `program` in `/` with nothing on its standard input and its output captured, in the environment of wd without its GIT_ variables and without the empty and relative entries of PATH, so that a file in a directory the container can write is never run.
 #[allow(clippy::disallowed_methods)]
 pub fn capture(program: &str, args: &[&str]) -> io::Result<Output> {
     let mut command = Command::new(program);
     command.args(args).current_dir("/").stdin(Stdio::null());
+    remove_git_variables(&mut command);
     absolute_path_entries(&mut command);
     command.output()
+}
+
+/// The end of a `devcontainer` run, with what it wrote.
+#[derive(Debug)]
+pub struct Logged {
+    pub status: ExitStatus,
+    /// The start of what it wrote to its standard output.
+    pub stdout: Vec<u8>,
+    /// The last non-blank lines of its standard error, at most `STDERR_LINES`, where a carriage return also ends a line.
+    pub stderr: Vec<String>,
+    /// Whether it wrote more lines than `stderr` holds.
+    pub stderr_cut: bool,
+}
+
+/// The command for a tool that reads the compose project, in `cwd`, with nothing on its standard input and with its output piped. Every such run goes through here, so that the project is `project` whatever the environment of wd or a `.env` file of the workspace says.
+#[allow(clippy::disallowed_methods)]
+fn compose_tool(program: &str, project: &str, args: &[&OsStr], cwd: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    remove_git_variables(&mut command);
+    // A non-empty dockerComposeFile and this project name keep the CLI from reading the `.env` of the workspace, which the container can write.
+    command.env(PROJECT_VARIABLE, project);
+    absolute_path_entries(&mut command);
+    command
 }
 
 /// Drops the empty and relative entries of PATH, which mean directories that the container can write, such as the workspace folder where the devcontainer CLI runs docker, compose and `initializeCommand`.
@@ -49,6 +90,75 @@ fn only_absolute(path: &OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it.
+pub fn devcontainer(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Logged> {
+    let mut child = compose_tool("devcontainer", project, args, cwd).spawn()?;
+    // Read from another thread, so that neither pipe filling up can block the tool.
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
+        let Some(mut pipe) = stdout else {
+            return Ok(Vec::new());
+        };
+        let mut kept = Vec::new();
+        (&mut pipe).take(STDOUT_LIMIT).read_to_end(&mut kept)?;
+        io::copy(&mut pipe, &mut io::sink())?;
+        Ok(kept)
+    });
+    let tail = match child.stderr.take() {
+        Some(pipe) => last_lines(BufReader::new(pipe)),
+        None => Ok((Vec::new(), false)),
+    };
+    let status = child.wait()?;
+    let stdout = reader
+        .join()
+        .map_err(|_| io::Error::other("the thread that reads the output panicked"))??;
+    let (stderr, stderr_cut) = tail?;
+    Ok(Logged {
+        status,
+        stdout,
+        stderr,
+        stderr_cut,
+    })
+}
+
+/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them.
+fn last_lines(mut pipe: BufReader<std::process::ChildStderr>) -> io::Result<(Vec<String>, bool)> {
+    let mut kept = VecDeque::new();
+    let mut cut = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (&mut pipe).take(LINE_LIMIT).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok((kept.into(), cut));
+        }
+        for part in line.split(|byte| matches!(byte, b'\n' | b'\r')) {
+            let text = String::from_utf8_lossy(part);
+            // What is shown is sanitized, so a line that sanitizes to nothing is blank.
+            if Untrusted::new(text.to_string())
+                .sanitized()
+                .trim()
+                .is_empty()
+            {
+                continue;
+            }
+            if kept.len() == STDERR_LINES {
+                kept.pop_front();
+                cut = true;
+            }
+            kept.push_back(text.into_owned());
+        }
+    }
+}
+
+fn remove_git_variables(command: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(GIT_PREFIX) {
+            command.env_remove(key);
+        }
+    }
+}
+
 /// Runs git in `cwd` with `env` and without any other GIT_ variable of wd's environment.
 #[allow(clippy::disallowed_methods)]
 pub fn git(
@@ -59,11 +169,7 @@ pub fn git(
 ) -> io::Result<Output> {
     let mut command = Command::new("git");
     command.args(args).current_dir(cwd);
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(GIT_PREFIX) {
-            command.env_remove(key);
-        }
-    }
+    remove_git_variables(&mut command);
     command.envs(env.iter().map(|(key, value)| (key, value)));
     let input = match stdin {
         Stdin::Null => {
