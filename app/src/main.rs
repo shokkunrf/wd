@@ -1,0 +1,154 @@
+mod args;
+mod bare;
+mod commands;
+mod commit_id;
+mod config;
+mod containers;
+mod control;
+mod docker;
+mod error;
+mod exec;
+mod executable;
+mod fs;
+mod git_version;
+mod instance;
+mod ledger;
+mod location;
+mod name;
+mod output;
+mod process;
+mod record;
+mod repo_url;
+mod root;
+mod scan;
+mod token;
+mod unwritable;
+mod workspace;
+mod yaml;
+
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::process::ExitCode;
+
+use error::Error;
+use location::Runs;
+
+type RunCommand = fn(&mut lexopt::Parser) -> Result<(), Error>;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn main() -> ExitCode {
+    match run(std::env::args_os().skip(1).collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        // The reader closed stdout early, as in `wd --version | head -c0`.
+        Err(Error::Stdout(err)) if err.kind() == ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(err) => {
+            output::report(&err);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `args` excludes the program name.
+fn run(args: Vec<OsString>) -> Result<(), Error> {
+    use lexopt::prelude::*;
+
+    let mut parser = lexopt::Parser::from_args(args);
+    match parser.next()? {
+        Some(Long("version")) => {
+            if let Some(extra) = parser.raw_args()?.next() {
+                return Err(Value(extra).unexpected().into());
+            }
+            output::line(VERSION)
+        }
+        Some(Value(command)) => {
+            let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
+                Some("down") => ("down", commands::down::RUNS, commands::down::run),
+                Some("init") => ("init", commands::init::RUNS, commands::init::run),
+                Some("internal") => return internal(&mut parser),
+                Some("open") => ("open", commands::open::RUNS, commands::open::run),
+                Some("up") => ("up", commands::up::RUNS, commands::up::run),
+                Some("validate") => (
+                    "validate",
+                    commands::validate::RUNS,
+                    commands::validate::run,
+                ),
+                _ => return Err(Error::UnknownCommand(command)),
+            };
+            location::check(name, runs)?;
+            run(&mut parser)
+        }
+        Some(arg) => Err(arg.unexpected().into()),
+        None => Err(Error::NoCommand),
+    }
+}
+
+/// `parser` has consumed `internal`.
+fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
+    use lexopt::prelude::*;
+
+    let verb = match parser.next()? {
+        Some(Value(verb)) => verb,
+        Some(arg) => return Err(arg.unexpected().into()),
+        None => return Err(Error::NoVerb),
+    };
+    let (name, runs, run): (&'static str, Runs, RunCommand) = match verb.to_str() {
+        Some("credential") => (
+            "internal credential",
+            commands::internal::credential::RUNS,
+            commands::internal::credential::run,
+        ),
+        Some("gh") => (
+            "internal gh",
+            commands::internal::gh::RUNS,
+            commands::internal::gh::run,
+        ),
+        Some("open") => (
+            "internal open",
+            commands::internal::open::RUNS,
+            commands::internal::open::run,
+        ),
+        Some("pre-push") => (
+            "internal pre-push",
+            commands::internal::pre_push::RUNS,
+            commands::internal::pre_push::run,
+        ),
+        Some("up") => (
+            "internal up",
+            commands::internal::up::RUNS,
+            commands::internal::up::run,
+        ),
+        _ => return Err(Error::UnknownVerb(verb)),
+    };
+    location::check(name, runs)?;
+    run(parser)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_of(args: &[&str]) -> String {
+        run(args.iter().map(OsString::from).collect())
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn version_rejects_extra_arguments() {
+        for extra in ["extra", "--version", "-v", "-vx"] {
+            assert_eq!(
+                error_of(&["--version", extra]),
+                format!("unexpected argument \"{extra}\"")
+            );
+        }
+    }
+
+    #[test]
+    fn version_rejects_a_value() {
+        assert_eq!(
+            error_of(&["--version=1"]),
+            "unexpected argument for option '--version': \"1\""
+        );
+    }
+}
