@@ -75,6 +75,7 @@ CIで検査しないものは、レビューで見る。
 - `src/commands/init.rs` — `init`サブコマンド。名義台帳の雛形を持つ
 - `src/commands/up.rs` — `up`サブコマンド
 - `src/commands/up/precheck.rs` — `up`の前提検査。全件を集めてから、欠けたものを1件1行で報告する
+- `src/commands/up/jsonc.rs` — JSONCの読み取りと書き出し。位置とキーの順と数の表記を保って木に読み、固定の書式で書く
 - `src/commands/validate.rs` — `validate`サブコマンド
 - `src/error.rs` — エラーの型
 - `src/output.rs` — 標準出力と標準エラーへの書き込み
