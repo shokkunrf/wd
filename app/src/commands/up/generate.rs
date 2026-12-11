@@ -359,7 +359,7 @@ repos:
     const DOCKERFILE: &str = "ARG UBUNTU_VERSION
 FROM ubuntu:${UBUNTU_VERSION}
 RUN apt-get update \\
-    && apt-get install -y --no-install-recommends ca-certificates git gh tmux \\
+    && apt-get install -y --no-install-recommends ca-certificates curl git gh tmux \\
     && userdel --remove ubuntu && useradd --create-home dev
 ";
 
