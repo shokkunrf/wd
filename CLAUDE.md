@@ -49,7 +49,7 @@ workflowは`app/Cargo.toml`のバージョンから`v<バージョン>`を決め
 
 Releaseは公開するとファイルとタグが変更不能になる。リポの設定で変更不能なReleaseを有効にしておく。公開した後に誤りが見つかれば、タグを動かさず、`app/Cargo.toml`のバージョンを上げて次のバージョンで出す。pre-releaseのバージョン（`0.5.0-rc.1`）も同じで、同じタグを出し直さず、識別子を変えて出す。
 
-wd#25でホストをRustのwdに切り替えるまでは、pre-releaseとして出す。pre-releaseでないReleaseは`latest`になり、shellのwdの`wd update`は、`latest`のReleaseの`install.sh`からwdをインストールするためである。コンテナにwdを入れる共用のfeatureは、別のリポにあり、`releases/download/<タグ>/install.sh`を`--container`付きで実行する。wdのリポはfeatureもレジストリのパッケージも公開しない。
+pre-releaseのバージョンでなければ、人はdraftを公開するときにpre-releaseを外し、`latest`にする。コンテナにwdを入れる共用のfeatureは、別のリポにあり、`releases/download/<タグ>/install.sh`を`--container`付きで実行する。wdのリポはfeatureもレジストリのパッケージも公開しない。
 
 ## コマンド
 
