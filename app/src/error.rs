@@ -54,6 +54,17 @@ pub struct LabelDiff {
     pub record: String,
 }
 
+/// A workspace whose control no longer says what it was brought up from, which a message tells how to close by hand.
+#[derive(Debug)]
+pub struct Closing {
+    /// The call name, which `wd down` takes.
+    pub name: String,
+    /// The directory of the generated files, which compose records on the containers as their working directory.
+    pub workdir: String,
+    /// The command line that enters the container of the workspace.
+    pub enter: String,
+}
+
 #[derive(Debug)]
 pub enum Error {
     NoCommand,
@@ -417,8 +428,8 @@ pub enum Error {
         head_resolved: bool,
         /// The branches of origin that have workspace.yaml.
         branches: Vec<String>,
-        /// The name of the workspace that was brought up from the control, if there is one.
-        brought_up_as: Option<String>,
+        /// The workspace that was brought up from the control, if there is one.
+        brought_up_as: Option<Closing>,
     },
     WorkspaceYamlMode {
         url: String,
@@ -651,10 +662,9 @@ pub enum Error {
     },
     /// The name of workspace.yaml differs from the one in the record.
     NameChanged {
-        /// The call name, which the commands that close the workspace take.
-        name: String,
         recorded: String,
         current: String,
+        closing: Closing,
     },
     /// The name for the new workspace directory is used by the workspace of another control.
     NameTaken {
@@ -770,7 +780,7 @@ impl Error {
     }
 
     /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
-    pub fn brought_up_as(self, workspace: &str) -> Error {
+    pub fn brought_up_as(self, workspace: Closing) -> Error {
         match self {
             Error::NoWorkspaceYaml {
                 url,
@@ -781,7 +791,7 @@ impl Error {
                 url,
                 head_resolved,
                 branches,
-                brought_up_as: Some(workspace.to_owned()),
+                brought_up_as: Some(workspace),
             },
             err => err,
         }
@@ -847,6 +857,21 @@ impl Recreate {
     }
 }
 
+impl Closing {
+    /// The steps for a running, a stopped and a removed container, then the command line that enters a running one on a line of its own.
+    fn steps(&self) -> String {
+        let name = escape(&self.name);
+        let filter = shell_word(&format!(
+            "label=com.docker.compose.project.working_dir={}",
+            self.workdir
+        ));
+        format!(
+            "while its container is running, check inside it that the work of each instance is pushed, then run wd down {name} and remove the workspace directory by hand; docker ps -a --filter {filter} shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nto enter the running container: {}",
+            self.enter
+        )
+    }
+}
+
 /// What a command in the container wrote, as the quote blocks of its standard error and its standard output, each only when it wrote something.
 fn write_output(
     f: &mut fmt::Formatter<'_>,
@@ -878,14 +903,6 @@ fn no_record(name: &str, reason: &str) -> String {
         "the workspace directory {} has no usable record: {reason}; run wd down {}, remove the directory by hand, and run wd up <URL> --identity <key> again",
         quote(name),
         escape(name)
-    )
-}
-
-/// How to close a workspace whose control no longer says what it was brought up from, for the workspace named `name`.
-fn closing_guidance(name: &str) -> String {
-    let name = escape(name);
-    format!(
-        "while its container is running, run wd close {name} <instance> for each instance, then wd down {name}, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked)"
     )
 }
 
@@ -1225,11 +1242,20 @@ impl fmt::Display for Error {
                 };
                 write!(
                     f,
-                    "the instance {} is open with other refs than the ones that were asked for\n{}\n{}\nopen it with the recorded refs, or close it first",
+                    "the instance {} is open with other refs than the ones that were asked for\n{}\n{}",
                     quote(instance),
                     fit("asked for: ", &show(requested)),
                     fit("recorded in instance.lock: ", &show(recorded))
-                )
+                )?;
+                if recorded.is_empty() {
+                    write!(f, "\nopen it by its name alone")
+                } else {
+                    write!(
+                        f,
+                        "\nwd open opens an instance by its name alone, so close this one by hand: check that its work is pushed\nremove its worktrees with git worktree remove on each repos/<repo>.git\nthen remove instances/{} once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
+                        escape(instance)
+                    )
+                }
             }
             Error::InstanceClaimed { instance, path } => write!(
                 f,
@@ -1590,7 +1616,7 @@ impl fmt::Display for Error {
             }
             Error::OriginEmpty { url } => write!(
                 f,
-                "origin of the control {} has no branches; in your clone of the control, write workspace.yaml with wd set, then commit and push it",
+                "origin of the control {} has no branches; in your clone of the control, write workspace.yaml and .devcontainer/devcontainer.json at its top level, check workspace.yaml with wd validate, then commit and push them",
                 quote(url)
             ),
             Error::NoWorkspaceYaml {
@@ -1615,7 +1641,7 @@ impl fmt::Display for Error {
                 if branches.is_empty() {
                     write!(
                         f,
-                        ", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch"
+                        ", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch"
                     )?;
                 } else {
                     let names: Vec<String> = branches.iter().map(|b| quote(b)).collect();
@@ -1629,8 +1655,8 @@ impl fmt::Display for Error {
                     write!(
                         f,
                         "\nto close the workspace {} that was brought up from this control instead: {}",
-                        quote(workspace),
-                        closing_guidance(workspace)
+                        quote(&workspace.name),
+                        workspace.steps()
                     )?;
                 }
                 Ok(())
@@ -1874,8 +1900,9 @@ impl fmt::Display for Error {
                 } else {
                     write!(
                         f,
-                        "run wd down {} in the root of that workspace, and remove its directory by hand",
-                        escape(name)
+                        "check inside those containers that the work is saved, and remove them by their IDs with docker rm -f -v; if the network wd-{}_default does not have the label wd.workdir {} either, remove it with docker network rm once no container is connected to it; then run wd up again",
+                        escape(name),
+                        quote(expected)
                     )
                 }
             }
@@ -2147,16 +2174,16 @@ impl fmt::Display for Error {
                 escape(name)
             ),
             Error::NameChanged {
-                name,
                 recorded,
                 current,
+                closing,
             } => write!(
                 f,
-                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or close the workspace and bring it up again: {}, and then run wd up <URL> --identity <key>",
+                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: {}",
                 quote(current),
-                quote(name),
+                quote(&closing.name),
                 quote(recorded),
-                closing_guidance(name)
+                closing.steps()
             ),
             Error::NameTaken { name, control } => write!(
                 f,
@@ -2696,6 +2723,29 @@ mod tests {
                 .is_some_and(|line| line.starts_with("then remove instances/work")),
             "{text}"
         );
+        let differ = |requested: &[&str], recorded: &[&str]| {
+            let refs = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect();
+            Error::RefsDiffer {
+                instance: "work".to_owned(),
+                requested: refs(requested),
+                recorded: refs(recorded),
+            }
+            .to_string()
+        };
+        let reopen = differ(&[], &["app=pr:7"]);
+        assert_eq!(
+            reopen.lines().skip(3).collect::<Vec<_>>(),
+            [
+                "wd open opens an instance by its name alone, so close this one by hand: check that its work is pushed",
+                "remove its worktrees with git worktree remove on each repos/<repo>.git",
+                "then remove instances/work once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
+            ],
+            "{reopen}"
+        );
+        assert_eq!(
+            differ(&["app=pr:7"], &[]).lines().last(),
+            Some("open it by its name alone")
+        );
         let claimed = Error::InstanceClaimed {
             instance: "work".to_owned(),
             path: PathBuf::from("/workspaces/demo/instances/work"),
@@ -2895,17 +2945,22 @@ mod tests {
 
     #[test]
     fn the_two_messages_that_say_how_to_close_a_workspace_give_the_same_steps() {
-        let steps = closing_guidance("demo");
-        let renamed = Error::NameChanged {
+        let closing = || Closing {
             name: "demo".to_owned(),
+            workdir: "/root/workspaces/demo/.devcontainer".to_owned(),
+            enter: "enter demo".to_owned(),
+        };
+        let steps = closing().steps();
+        let renamed = Error::NameChanged {
             recorded: "other-name".to_owned(),
             current: "other".to_owned(),
+            closing: closing(),
         };
         let no_yaml = Error::NoWorkspaceYaml {
             url: "https://github.com/o/r".to_owned(),
             head_resolved: true,
             branches: Vec::new(),
-            brought_up_as: Some("demo".to_owned()),
+            brought_up_as: Some(closing()),
         };
         for err in [renamed, no_yaml] {
             assert!(err.to_string().contains(&steps), "{err}");

@@ -1713,7 +1713,7 @@ fn an_empty_origin_stops_up() {
     host.setup_git(&origin, &["init", "-q", "--bare"]);
     assert_fails(
         &host.up(&["https://github.com/me/control.git", "--identity", "me"]),
-        "wd: error: origin of the control \"https://github.com/me/control.git\" has no branches; in your clone of the control, write workspace.yaml with wd set, then commit and push it\n",
+        "wd: error: origin of the control \"https://github.com/me/control.git\" has no branches; in your clone of the control, write workspace.yaml and .devcontainer/devcontainer.json at its top level, check workspace.yaml with wd validate, then commit and push them\n",
     );
 }
 
@@ -1726,7 +1726,7 @@ fn workspace_yaml_only_on_another_branch_asks_to_merge_it() {
     assert_fails(
         &host.up(&[url, "--identity", "me"]),
         &format!(
-            "{missing}, and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch\n"
+            "{missing}, and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\n"
         ),
     );
     host.push(
@@ -2750,7 +2750,10 @@ fn a_renamed_workspace_stops_up_with_both_names() {
     );
     assert_fails(
         &host.up(&[URL]),
-        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or close the workspace and bring it up again: while its container is running, run wd close first <instance> for each instance, then wd down first, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked), and then run wd up <URL> --identity <key>\n",
+        &format!(
+            "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: while its container is running, check inside it that the work of each instance is pushed, then run wd down first and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={0}/workspaces/first/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {0}/workspaces/first --config {0}/workspaces/first/.devcontainer/devcontainer.json -- sh\n",
+            host.root().display()
+        ),
     );
 }
 
@@ -2836,7 +2839,8 @@ fn a_brought_up_workspace_whose_control_lost_workspace_yaml_gets_the_way_to_clos
     assert_fails(
         &host.up(&[URL]),
         &format!(
-            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml with wd set, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead: while its container is running, run wd close demo <instance> for each instance, then wd down demo, neither with --force, and remove the workspace directory by hand; once the container is gone, remove the directory by hand (unpushed work is then not checked)\n"
+            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead: while its container is running, check inside it that the work of each instance is pushed, then run wd down demo and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={root}/workspaces/demo/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {root}/workspaces/demo --config {root}/workspaces/demo/.devcontainer/devcontainer.json -- sh\n",
+            root = host.root().display()
         ),
     );
 }
@@ -3013,8 +3017,9 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
         stderr(&out)
     );
     assert!(
-        stderr(&out)
-            .contains("run wd close first <instance> for each instance, then wd down first,"),
+        stderr(&out).contains(
+            "check inside it that the work of each instance is pushed, then run wd down first and"
+        ),
         "{}",
         stderr(&out)
     );
@@ -3034,8 +3039,13 @@ fn other_place(host: &Host, containers: &str, advice: &str) -> String {
 }
 
 const NEW_ADVICE: &str = "choose another name for the new workspace with --name <name>";
-const NAMED_ADVICE: &str =
-    "run wd down demo in the root of that workspace, and remove its directory by hand";
+
+fn named_advice(host: &Host) -> String {
+    format!(
+        "check inside those containers that the work is saved, and remove them by their IDs with docker rm -f -v; if the network wd-demo_default does not have the label wd.workdir \"{}\" either, remove it with docker network rm once no container is connected to it; then run wd up again",
+        workdir_of(host, "demo")
+    )
+}
 
 #[test]
 fn up_lists_the_containers_of_the_project_with_stopped_ones_and_passes_with_none() {
@@ -3089,7 +3099,7 @@ fn a_container_of_another_place_stops_a_brought_up_workspace_by_url_or_by_name_a
     let expected = other_place(
         &host,
         "the containers and their working directories:\nwd: error: > abc123 /other/workspaces/demo/.devcontainer\nwd: error: the containers without the working directory label:\nwd: error: > def456\n",
-        NAMED_ADVICE,
+        &named_advice(&host),
     );
     assert_fails(&host.up(&[URL]), &expected);
     assert_fails(&host.up(&["demo"]), &expected);

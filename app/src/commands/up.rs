@@ -13,7 +13,7 @@ mod start;
 
 use crate::args::{self, Target, utf8};
 use crate::control::ControlCopy;
-use crate::error::Error;
+use crate::error::{Closing, Error};
 use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
@@ -148,7 +148,7 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     };
     copy.fetch()?;
     let head = copy.workspace_yaml().map_err(|err| match &existing {
-        Existing::Found(found) => err.brought_up_as(found.name().as_str()),
+        Existing::Found(found) => err.brought_up_as(closing(root, found.name())),
         Existing::No { .. } => err,
     })?;
     let devcontainer = copy.devcontainer(&head.sha)?;
@@ -163,9 +163,9 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
         Existing::Found(found) => {
             if found.record().name() != workspace.name() {
                 return Err(Error::NameChanged {
-                    name: found.name().as_str().to_owned(),
                     recorded: found.record().name().as_str().to_owned(),
                     current: workspace.name().as_str().to_owned(),
+                    closing: closing(root, found.name()),
                 });
             }
             found.name().clone()
@@ -224,6 +224,15 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
             control_url: workspace.control_url().clone(),
         },
     )
+}
+
+/// How the messages that stop up tell to close the workspace `name` by hand.
+fn closing(root: &Root, name: &Name) -> Closing {
+    Closing {
+        name: name.as_str().to_owned(),
+        workdir: root.workdir(name).to_string_lossy().into_owned(),
+        enter: Place::of(root, name).command_line(&["sh"]),
+    }
 }
 
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.

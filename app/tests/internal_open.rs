@@ -689,7 +689,7 @@ fn an_instance_whose_lock_has_the_refs_that_were_asked_for_is_open_and_other_ref
             "recorded in instance.lock: \"app=pr:7\", \"control=pr:3\"",
         ],
     );
-    assert_eq!(text.lines().count(), 4, "{text}");
+    assert_eq!(text.lines().count(), 6, "{text}");
     assert_stops(
         &container.open(&["work", "p", "app=pr:7"]),
         &[
