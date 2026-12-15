@@ -4,7 +4,7 @@
 
 この文書はwdのworkspace層の仕様である。workspace層とは、ホストの上にcontrolのコピーとworkspaceのディレクトリを置き、開発コンテナを起こし、instanceを開く入口までを指す。instanceの内部のうちゾーンと退避は`docs/design/instance-spec.md`が扱う。instanceの名前とブランチ、instance.lock、ポート帯はこの文書が扱う。ホスト準備、ホストの席の規約、新しいworkspaceの流れ、別のマシンでの実体化は`docs/runbook.md`が扱う。
 
-この文書は、コマンド名、フラグ名、workspace.yamlのキー名、パスの形で書く。ADRと食い違えばADRが正で、ADRに無い細部はこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`も、そのリポのIssueである。読むのはwdを実装するagentと人である。
+この文書は、コマンド名、フラグ名、workspace.yamlのキー名、パスの形で書く。ADRと食い違えばADRが正で、ADRに無い細部はこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`は、同じリポのIssueを指す。読むのはwdを実装するagentと人である。
 
 この文書が対象にするのは、ホストからもコンテナからもURLで届くcontrolと部品のリポだけである。次は対象外である。
 
@@ -1447,12 +1447,12 @@ instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どの�
 
 instanceの中のcheckoutは`instances/<instance名>/repos/<リポ名>/`で、controlも`repos/<controlのリポ名>/`である。スキルは`.wd/workspace.yaml`の`control:`でcontrolの書く先を知る。
 
-ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlは次の2つを持つ。無ければ、それを読むスキルは書かずにユーザーに確かめる。
+ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlが持つのは次の2つである。無ければ、それを読むスキルはADRやIssueを書かず、どうするかユーザーに確かめる。
 
 | パス | 中身 | 読むスキル |
 | --- | --- | --- |
 | `docs/adr/README.md` | ADRの規約とテンプレート | adr、conclude |
-| `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと付けるラベル。GitHubのIssueのテンプレートの形で書き、人がGitHubの画面から起票するときにも使う | topic、conclude |
+| `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと、Issueに付けるラベル。GitHubのIssueテンプレートの形式で書き、人がGitHubの画面から起票するときにも使う | topic、conclude |
 
 ### instance.lock
 

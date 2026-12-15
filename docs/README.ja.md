@@ -2,11 +2,11 @@
 
 [English](../README.md)
 
-これはwd 2である。git worktreeを扱うshellのスクリプトだったwd 1の説明は、[v1.2.0のREADME](https://github.com/shokkunrf/wd/blob/v1.2.0/docs/README.ja.md)にある。
+このREADMEはwd 2の説明である。git worktreeを扱うshellのスクリプトだったwd 1の説明は、[v1.2.0のREADME](https://github.com/shokkunrf/wd/blob/v1.2.0/docs/README.ja.md)にある。
 
-wdは、workspaceの開発コンテナを起こし、その中でinstanceを開く。workspaceは、controlのリポの`workspace.yaml`が定めるリポの組である。instanceは目的ごとの作業場で、workspaceの各リポのgit worktreeと、スマホやブラウザからつながるClaude Codeのセッションを持つ。
+wdは、workspaceの開発コンテナを起動し、その中でinstanceを開く。workspaceは、controlのリポの`workspace.yaml`が定めるリポの組である。instanceは目的ごとの作業場で、workspaceの各リポのgit worktreeと、スマホやブラウザからつながるClaude Codeのセッションを持つ。
 
-wdは、Linux x86_64向けの静的リンクの実行ファイル1つである。コンテナの中のgitと`gh`は、ホストのサービスが発行するGitHub Appのトークンで、pushとPRの作成を行う。
+wdは、静的リンクしたLinux x86_64向けの実行ファイル1つで動く。コンテナの中のgitと`gh`は、ホストのサービスが発行するGitHub Appのトークンで、pushとPRの作成を行う。
 
 ## インストール
 
@@ -14,18 +14,18 @@ wdは、Linux x86_64向けの静的リンクの実行ファイル1つである�
 curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.0.0/install.sh | sh
 ```
 
-`/usr/local/bin`の他に入れるときは、そのディレクトリを作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。ホストに他に要るものは、[runbook](runbook.md)にある。
+`/usr/local/bin`以外に入れるときは、そのディレクトリを作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。wdのほかにホストに要るものは、[runbook](runbook.md)にある。
 
 ## 使い方
 
 ```
-wd init --root <dir>                     rootと名義台帳の雛形を作る
+wd init --root <dir>                     rootを作り、名義台帳の雛形を書く
 wd validate [<file>]                     workspace.yamlを検査する
 wd up <URL> --identity <key> [--name <name>]
-                                         controlのリポのworkspaceを起こす
-wd up <name> [--identity <key>]          もう一度起こす
+                                         controlのリポのworkspaceを起動する
+wd up <name> [--identity <key>]          作ったworkspaceを、呼び名で起動し直す
 wd down <name> [--force]                 workspaceのコンテナとネットワークを消す
-wd open <name> <instance>                instanceを作るか開き、Claude Codeのセッションを始める
+wd open <name> <instance>                instanceを開き(無ければ作り)、Claude Codeのセッションを始める
 ```
 
 最初の`wd up`の前に、`wd init`を打ち、発行サービスを入れ、GitHub Appを作り、名義台帳を書く。`wd up`の後、`wd open`の前に、コンテナの中のClaude Codeにログインする。手順は[runbook](runbook.md)にある。

@@ -18,14 +18,14 @@ controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を�
 | docker | `docker`と`docker compose`(v2)が、sudoなしで実行できること |
 | devcontainer CLI | `devcontainer`が実行できること。Node.jsがあれば`npm install -g @devcontainers/cli`で入る |
 | git | 2.32以上 |
-| curl | wdのインストールと、発行サービスが使う |
+| curl | wdのインストールと発行サービスで使う |
 | openssl | 発行サービスが使う |
 
-`wd up`は、devcontainer CLI、docker、gitの版、名義台帳、発行サービスへの試し発行、Lingerを前提検査で確かめ、欠けているものを示してエラーで終了する。名義台帳のエントリが読めないときは、試し発行を行わない。
+`wd up`は、devcontainer CLI、docker、gitのバージョン、名義台帳、発行サービスへの試し発行、Lingerを前提検査で確かめる。欠けているものがあれば、それを示してエラーで終了する。名義台帳のエントリが読めないときは、試し発行を行わない。
 
 ### wdのインストール
 
-wdはshokkunrf/wdのReleaseから入れる。入れる版は、Releaseのタグ`v2.0.0`で指す。
+wdはshokkunrf/wdのReleaseから入れる。入れるバージョンは、Releaseのタグ`v2.0.0`で指す。
 
 ```sh
 curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.0.0/install.sh | sh
@@ -48,7 +48,7 @@ wd init --root <root>
 
 ### 発行サービスのインストール
 
-発行サービスは、ホストのsystemd userのunit`wd-token.socket`である。wdリポの`service/install`で入れる。ホストのwdと同じ版のタグのものを使う。
+発行サービスは、ホストのsystemd userのunit`wd-token.socket`である。wdリポの`service/install`で入れる。ホストのwdと同じバージョンのタグのものを使う。
 
 ```sh
 git clone --depth 1 --branch v2.0.0 https://github.com/shokkunrf/wd.git /tmp/wd-service
@@ -56,7 +56,7 @@ git clone --depth 1 --branch v2.0.0 https://github.com/shokkunrf/wd.git /tmp/wd-
 rm -rf /tmp/wd-service
 ```
 
-発行サービスは、利用者がログインしていない間も動くように、Lingerを有効にしておく。
+利用者がログインしていない間も発行サービスが動くように、Lingerを有効にしておく。
 
 ```sh
 loginctl enable-linger
@@ -67,8 +67,8 @@ loginctl enable-linger
 2.0.0で使える名義は、GitHub Appだけである。Appの作り方と入れ方は[GitHubのドキュメント](https://docs.github.com/en/apps)にある。wdが求めるのは次のとおりである。
 
 - Appは、`repos`のリポの持ち主のアカウントかorganizationで作り、そこに入れる。2.0.0では、`repos`のリポはすべて同じ持ち主のものにする
-- 権限は、Repository permissionsのContents、Issues、Pull requests、WorkflowsをRead and writeにする。Workflowsは、`.github/workflows/`の下を変えるcommitのpushに要る。与えると、コンテナの中で書かれたworkflowが、マージの前に、人が見る前に動き、そのリポのsecretを読める。workflowを変えないなら与えない。Webhookは使わない
-- 入れる先は、`repos`の各リポだけにする。controlのリポも`repos`の1つである。全リポには入れない。発行サービスが限るリポはコンテナの中から申告されるので、コンテナが得られるトークンの範囲は、Appを入れたリポで決まるためである。`repos`にリポを足すときは、マージの前にAppの入れる先に足す。前提検査の試し発行はcontrolのリポだけで行うので、足し忘れると、前提検査は通り、`wd up`のコンテナの中のリポの取得か、コンテナの中のgitと`gh`がエラーになる
+- 権限は、Repository permissionsのContents、Issues、Pull requests、WorkflowsをRead and writeにする。Workflowsは、`.github/workflows/`の下を変えるcommitのpushに要る。与えると、コンテナの中で書かれたworkflowが、マージの前、人が見るより先に動き、そのリポのsecretを読める。workflowを変えないなら与えない。Webhookは使わない
+- インストール先は、`repos`の各リポだけにする。controlのリポも`repos`の1つである。全リポには入れない。発行サービスがトークンをどのリポに限るかは、コンテナの中からの申告で決まる。そのため、コンテナが得られるトークンの範囲を抑えられるのは、Appのインストール先だけである。`repos`にリポを足すときは、マージの前にAppのインストール先に足す。前提検査の試し発行はcontrolのリポだけで行うので、足し忘れても前提検査は通ってしまう。その後で、`wd up`がコンテナの中でリポを取得するところか、コンテナの中のgitと`gh`がエラーになる
 - 秘密鍵は`~/.config/wd/`に置き、権限を600にする。リポの中には置かない
 
 `~/.config/wd/identities.yaml`に名義を書く。
@@ -85,16 +85,16 @@ identities:
 ```
 
 - `bot`は名義のキーで、`wd up --identity`に渡す
-- `app_id`はAppのID、`installation_id`はAppを入れた先のインストールのIDで、インストールの設定のページのURL`…/settings/installations/<数字>`の数字である。どちらも整数で書く。`pem`は秘密鍵の絶対パスで書く。`~`は使えない
-- `<slug>`をAppのURL`https://github.com/apps/<slug>`の部分として、`login`は`<slug>[bot]`、`email`は`<ID>+<slug>[bot]@users.noreply.github.com`である。`<ID>`はbotのユーザーのIDで、`https://api.github.com/users/<slug>%5Bbot%5D`の`id`である。`app_id`とは違う
+- `app_id`はAppのID、`installation_id`はインストールのIDで、インストールの設定ページのURL`…/settings/installations/<数字>`の末尾の数字である。どちらも整数で書く。`pem`は秘密鍵の絶対パスで書く。`~`は使えない
+- `<slug>`は、AppのURL`https://github.com/apps/<slug>`の末尾の部分である。`login`は`<slug>[bot]`、`email`は`<ID>+<slug>[bot]@users.noreply.github.com`である。`<ID>`はbotのユーザーのIDで、`https://api.github.com/users/<slug>%5Bbot%5D`の`id`である。`app_id`とは違う
 - 字下げと書式は例のとおりにし、値を引用符で囲まない。発行サービスは、例の形の行しか読まない
-- `wd up`の試し発行が`issue failed: HTTP …`でエラーになったら、Appの入れる先にcontrolのリポがあるか、`app_id`と`installation_id`、`pem`がそのAppの秘密鍵かを確かめる。GitHubが返した理由は`journalctl --user -t wd-token-issuer`に出る
+- `wd up`の試し発行が`issue failed: HTTP …`でエラーになったら、Appのインストール先にcontrolのリポがあるか、`app_id`と`installation_id`が正しいか、`pem`がそのAppの秘密鍵かを確かめる。GitHubが返した理由は`journalctl --user -t wd-token-issuer`に出る
 
 ## ホストの席の規約
 
-- ホストで、workspaceのディレクトリ`<root>/workspaces/<呼び名>/`の中のgitを実行しない。中のリポはコンテナが書き換えられ、設定やhookを通して、ホストで実行されるものを仕込まれうるためである。リポの操作はコンテナの中で行う
+- ホストで、workspaceのディレクトリ`<root>/workspaces/<呼び名>/`の中でgitを実行しない。中のリポはコンテナから書き換えられ、設定やhookに、ホストで実行されるものを仕込まれうるためである。リポの操作はコンテナの中で行う
 - `<root>/workspaces/<呼び名>/.devcontainer/`は生成物である。手で書き換えない。変えるときはcontrolの`.devcontainer/`を変える
-- `<root>/controls/`は、wdがcontrolのコピーを置く場所である。人は触らない。消すのは、workspaceをホストから消すの節の場合だけである
+- `<root>/controls/`は、wdがcontrolのコピーを置く場所である。人は触らない。消すのは、「workspaceをホストから消す」の手順で消すときだけである
 - ホストのClaude Codeを、workspaceの`.wd/claude/`に向けて動かさない。そこはコンテナが書ける場所である
 - 既定ブランチへの変更は、PRで取り込む。コンテナの中では、既定ブランチへのpushをpre-pushのhookが拒む
 - 同じ`wt/<instance名>`のブランチを、2つのマシンや2つのworkspaceで同時に触らない。マシンを移るときは、commitしてpushしてから移る
@@ -104,11 +104,11 @@ identities:
 
 controlの既定ブランチに、1で置くものが既にあれば、4から行う。
 
-1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様のworkspace.yamlの節と生成物の節に、imageに要るものはfeatureとバージョンの節のimageに要るものの小節にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。何を書くかはworkspace仕様のinstanceの名前とブランチの節のブランチと基点の小節にある
+1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様の「workspace.yaml」と「生成物」の節に、imageに要るものは「featureとバージョン」の節の「imageに要るもの」にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。何を書くかは、workspace仕様の「ブランチと基点」の小節にある
 2. controlの作業ツリー(コンテナの中のinstanceのworktreeか、ホストの普通のclone)で`wd validate`を打ち、`workspace.yaml`の書式を確かめる。`.devcontainer/`は`wd up`で初めて検査される
 3. PRを出し、既定ブランチにマージする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである。instanceのスキルが読むのも、originの既定ブランチのものである
 4. ホストで`wd up <controlのURL> --identity <名義のキー>`を打つ。URLは`git@github.com:<owner>/<repo>.git`か`https://github.com/<owner>/<repo>.git`で書く。`.git`は省いてよい。呼び名は`workspace.yaml`の`name`になる。違う呼び名にするときは`--name <呼び名>`を足す
-5. コンテナの中のClaude Codeにログインする。Claude Codeのログインの節にある
+5. コンテナの中のClaude Codeにログインする。手順は「Claude Codeのログイン」の節にある
 6. `wd open <呼び名> <instance名>`でinstanceを開く
 
 ### 試し用のcontrolリポ
@@ -117,12 +117,12 @@ controlの既定ブランチに、1で置くものが既にあれば、4から�
 
 1. 試し用のリポを作る
 2. 試す`workspace.yaml`の`repos`のうち、`control:`が指すものの`url`を、試し用のリポのURLにする
-3. GitHub Appの入れる先に、試し用のリポを足す
+3. GitHub Appのインストール先に、試し用のリポを足す
 4. 試し用のリポの既定ブランチに、`workspace.yaml`と`.devcontainer/`をpushする
 5. `wd up <試し用のリポのURL> --identity <名義のキー> --name <試し用の呼び名>`を打つ
 6. 確かめ終えたら`wd down <試し用の呼び名>`を打ち、`rm -rf <root>/workspaces/<試し用の呼び名>`で消す。`<root>/workspaces/<試し用の呼び名>/`ができる前に`up`がエラーになったときは、ディレクトリは無いので、`down`も`rm -rf`も要らない
-7. 試し用のリポのcontrolのコピーを消す。workspaceをホストから消すの節にある
-8. GitHub Appの入れる先から、試し用のリポを外す
+7. 試し用のリポのcontrolのコピーを消す。手順は「workspaceをホストから消す」の節にある
+8. GitHub Appのインストール先から、試し用のリポを外す
 
 ## Claude Codeのログイン
 
@@ -146,7 +146,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 | workspaceとinstanceを一覧する | `ls <root>/workspaces/`と`ls <root>/workspaces/<呼び名>/instances/`を打つ |
 | ホストを再起動した後 | `wd up <呼び名>`を打ってから`wd open <呼び名> <instance名>`を打つ。コンテナは同じものが起動する |
 | 名義を変える | `wd up <呼び名> --identity <別のキー>`を打つ。コンテナは1つの名義で動くので、コンテナがあれば、作り直す必要があるというエラーになる |
-| wdの版を入れ替える | 入れる版のタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdも入れ替わるので、作り直す必要があるというエラーになる |
+| wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdも入れ替える必要があるので、作り直しを求めるエラーになる |
 | 発行サービスのunit`wd-token.socket`を再起動した後 | 各workspaceで`wd down <呼び名>`と`wd up <呼び名>`を打つ |
 | workspace.yamlか`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは効かない。生成物が変われば、作り直す必要があるというエラーになる |
 | `wd up`が、コンテナを作り直す必要があるというエラー(`… must be recreated …`)になったとき | エラーのメッセージの`wd down`と`wd up`を打つ。セッションは終わるが、リポの作業は消えない |
@@ -186,7 +186,7 @@ instanceの中で`wt/<instance名>`とは別の名前で切ったブランチは
 
 ## workspaceをホストから消す
 
-1. コンテナが稼働中のうちに、instanceごとに、作業がpushされていることを、instanceを閉じるの節の1つ目のコマンドで確かめる。2.0.0の`wd down`はこれを確かめず、`down`の後はコンテナの中で確かめられない
+1. コンテナが稼働中のうちに、instanceごとに、作業がpushされていることを、「instanceを閉じる」の節の1つ目のコマンドで確かめる。2.0.0の`wd down`はこれを確かめず、`down`の後はコンテナの中で確かめられない
 2. 専用アカウントのトークンを失効させたいときは、コンテナの中で`claude auth logout`を打つ
 
 ```sh
@@ -196,11 +196,11 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 3. `wd down <呼び名>`を打つ
 4. `rm -rf <root>/workspaces/<呼び名>`を打つ。コンテナのrootが作ったファイルで失敗したら、sudoで消す
 
-controlのコピー`<root>/controls/github.com/<owner>/<repo>.git`は残る。`<owner>`と`<repo>`は小文字にしたものである。同じURLでまた`wd up`すれば作り直される。二度と`up`しないなら、`rm -rf <root>/controls/github.com/<owner>/<repo>.git`で消す。エラーで終わった最初の`up`や、途中で終了させられた`up`が残したものも、同じく消してよい。`repos`のリポのうち、どのマシンのworkspaceも使わなくなったものは、GitHub Appの入れる先から外す。
+controlのコピー`<root>/controls/github.com/<owner>/<repo>.git`は残る。`<owner>`と`<repo>`は小文字にしたものである。同じURLでまた`wd up`すれば作り直される。二度と`up`しないなら、`rm -rf <root>/controls/github.com/<owner>/<repo>.git`で消す。エラーで終わった最初の`up`や、途中で終了させられた`up`が残したものも、同じく消してよい。`repos`のリポのうち、どのマシンのworkspaceも使わなくなったものは、GitHub Appのインストール先から外す。
 
 ### controlのworkspace.yamlを消した後
 
-controlの既定ブランチから`workspace.yaml`を消すと、`wd up`はエラーになり、コンテナを起動できない。実体化の後に`workspace.yaml`の`name`が変わったときも同じである。workspaceは、エラーのメッセージの手順で消す。専用アカウントのトークンの失効と、controlのコピーとGitHub Appの入れる先の後始末は、上と同じである。
+controlの既定ブランチから`workspace.yaml`を消すと、`wd up`はエラーになり、コンテナを起動できない。実体化の後に`workspace.yaml`の`name`が変わったときも同じである。workspaceは、エラーのメッセージの手順で消す。専用アカウントのトークンの失効と、controlのコピーとGitHub Appのインストール先の後始末は、上と同じである。
 
 ## 別のマシンでの実体化
 
