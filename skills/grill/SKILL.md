@@ -10,16 +10,22 @@ disable-model-invocation: true
 
 ## 引数
 
-題材: controlリポや各リポのIssue番号かURL、または口頭の課題説明。Issueの場合は`gh issue view -R <org/repo> <番号> --comments`で本文とコメントを読む。
+題材: controlリポや各リポのIssue番号かURL、または口頭の課題説明。Issueの場合は`gh issue view -R <org/repo> <番号> --comments`で本文とコメントを読む。番号だけでどのリポのIssueか分からなければ、ユーザーに確認する。
 
-## control
+## controlリポ
 
-controlのcheckoutは`repos/<リポ名>/`で、リポ名は`../../.wd/workspace.yaml`の`control:`にある。controlのファイルは、fetchしてから`git -C repos/<リポ名> show origin/HEAD:<パス>`で、既定ブランチの版を読む。作業ブランチの版は古いことがある。ghの`-R`には、各リポの`git -C repos/<リポ名> remote get-url origin`から得た`org/repo`を渡す。
+controlリポのcheckoutは、instanceの`repos/<control>/`にある。`<control>`は、`../../.wd/workspace.yaml`の`control:`の値である。`control:`の値かcheckoutが見つからなければ、ユーザーに確認する。
+
+controlリポのファイルは、作業ブランチではなく既定ブランチから読む。作業ブランチのファイルは古いことがあるからである。`git -C repos/<control> fetch origin`してから、`git -C repos/<control> show origin/HEAD:<パス>`で読む。
+
+ghでは、操作するリポを`-R <org/repo>`で指定する。`org/repo`は、`git -C repos/<リポ名> remote get-url origin`が返すURLから取り出す。
 
 ## 手順
 
 1. 題材を「目的・背景・現状・期待動作」に要約して提示する。
-2. 質問の進め方は本家原文に従う。同ディレクトリの`upstream-grilling.md`をReadしてから始める。事実は人に聞かずに調べる。調べる先は、instanceの`repos/`の各リポと、過去の決定があるcontrolの`docs/adr/`である。サブエージェントに調べさせるときは、「control」の節の読み方も伝える。観点の例: 関係する画面・エンドポイント・APIスキーマ、権限・feature flag・設定値、既存テストとQAの当たり所、類似実装。
+2. 質問の進め方は本家原文に従う。同じディレクトリの`upstream-grilling.md`をReadしてから始める。事実は人に聞かずに調べる。調べる先は、instanceの`repos/`の下にある各リポと、controlリポの`docs/adr/`(過去の決定)である。観点の例: 関係する画面・エンドポイント・APIスキーマ、権限・feature flag・設定値、既存テストとQAの当たり所、類似実装。
+   - ADRを語で探すときは、`git -C repos/<control> grep <語> origin/HEAD -- docs/adr`を使う
+   - サブエージェントに調べさせるときは、controlリポのパスと、「controlリポ」の節の読み方を伝える
 3. 問いの形について原文に足す規則は1つだけ: 選択肢のある問いは選択肢に番号を付け、推奨を`Q1=2`のように問いと選択肢の番号で示す。スマホから`Q1=2`の形だけで答えられるようにするためである。
 4. frontierが空になったら、結果を次の形に整理して提示する:
    - **共通認識** — 確認済みの事実
