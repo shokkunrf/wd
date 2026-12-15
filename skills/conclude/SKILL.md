@@ -8,9 +8,9 @@ disable-model-invocation: true
 
 議論セッションの成果を3つの正規化された出口に流し込む。原則: **状態はgitとGitHubに外部化し、会話は使い捨てる**。
 
-## controlの読み方
+## control
 
-controlのcheckoutは`repos/<リポ名>/`にある。リポ名は、`internal up`が置いたworkspace.yamlのコピー`../../.wd/workspace.yaml`の`control:`が示す。解決できなければユーザーに確認する。controlのファイルは、`git -C repos/<リポ名> fetch origin`の後に、`git -C repos/<リポ名> show origin/HEAD:<パス>`で、originの既定ブランチのものを読む。instanceの作業ブランチのものは古いことがある。ADRの一覧は`git -C repos/<リポ名> ls-tree --name-only origin/HEAD docs/adr/`で得る。GitHubのIssueとPRを指す`org/repo`は、各リポの`git -C repos/<リポ名> remote get-url origin`から導く。
+controlのcheckoutは`repos/<リポ名>/`で、リポ名は`../../.wd/workspace.yaml`の`control:`にある。controlのファイルは、fetchしてから`git -C repos/<リポ名> show origin/HEAD:<パス>`で、既定ブランチの版を読む。作業ブランチの版は古いことがある。ghの`-R`には、各リポの`git -C repos/<リポ名> remote get-url origin`から得た`org/repo`を渡す。
 
 ## 手順
 
@@ -33,7 +33,7 @@ controlのcheckoutは`repos/<リポ名>/`にある。リポ名は、`internal up
 1. 決定事項 → adrスキルの手順でADRを書き、controlリポへPR。マージはしない
 2. タスク → taskスキルの手順で各リポにIssue。根拠リンクには1.で作ったADR PRのURLを使い、ADRを作らなかった場合はgrillの題材Issue等を根拠にする。grillのQA観点があれば該当タスクのQA観点欄に転記する
 3. 未決の論点 → topicスキルの手順でcontrolリポにIssue
-4. **伝播** — 今回の決定が過去の決定・用語・方式を変更する場合、影響するopenなアーティファクトを検索して更新する。open PRはタイトル・本文の陳腐化した前提や旧用語、open topic(controlの`.github/ISSUE_TEMPLATE/topic.md`の`labels`のラベルが付いたopenなIssue。`labels`の解釈はtopicスキルの手順3に従う。テンプレートが読めなければ、topicの検索を飛ばしてそのことを報告する)は本文を現在の問いの状態に保ち変遷の履歴はコメントに残す。マージ済みADRの決定変更に当たる場合は、controlの`docs/adr/README.md`の規約に従い、新しいADRで置き換えるか、改正ADRで改める。更新しなかった不整合は次に読む者を誤導する
+4. **伝播** — 今回の決定が過去の決定・用語・方式を変更する場合、影響するopenなアーティファクトを検索して更新する。open PRはタイトル・本文の陳腐化した前提や旧用語、open topic(controlの`.github/ISSUE_TEMPLATE/topic.md`の`labels`のラベルが付いたIssue)は本文を現在の問いの状態に保ち変遷の履歴はコメントに残す。マージ済みADRの決定変更に当たる場合は、controlの`docs/adr/README.md`の規約に従い、新しいADRで置き換えるか、改正ADRで改める。更新しなかった不整合は次に読む者を誤導する
 
 ### 4. 報告
 
