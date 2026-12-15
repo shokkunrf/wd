@@ -29,7 +29,7 @@ disable-model-invocation: true
 1. 決定事項 → adrスキルの手順でADRを書き、controlリポへPR。マージはしない
 2. タスク → taskスキルの手順で各リポにIssue。根拠リンクには1.で作ったADR PRのURLを使い、ADRを作らなかった場合はgrillの題材Issue等を根拠にする。grillのQA観点があれば該当タスクのQA観点欄に転記する
 3. 未決の論点 → topicスキルの手順でcontrolリポにIssue
-4. **伝播** — 今回の決定が過去の決定・用語・方式を変更する場合、影響するopenなアーティファクトを検索して更新する。open PRはタイトル・本文の陳腐化した前提や旧用語、open topicは本文を現在の問いの状態に保ち変遷の履歴はコメントに残す。マージ済みADRの決定変更に当たる場合は、controlの`docs/adr/README.md`の規約に従い、新しいADRで置き換えるか、改正ADRで改める。更新しなかった不整合は次に読む者を誤導する
+4. **伝播** — 今回の決定が過去の決定・用語・方式を変更する場合、影響するopenなアーティファクトを検索して更新する。open PRはタイトル・本文の陳腐化した前提や旧用語、open topic(controlの`.github/ISSUE_TEMPLATE/topic.md`の`labels`のラベルが付いたopenなIssue)は本文を現在の問いの状態に保ち変遷の履歴はコメントに残す。マージ済みADRの決定変更に当たる場合は、controlの`docs/adr/README.md`の規約に従い、新しいADRで置き換えるか、改正ADRで改める。更新しなかった不整合は次に読む者を誤導する
 
 ### 4. 報告
 

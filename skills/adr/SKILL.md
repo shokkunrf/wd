@@ -16,12 +16,12 @@ disable-model-invocation: true
 
 ## ADRの書き方
 
-ADRの規約とテンプレートは、workspaceが決め、controlの`docs/adr/README.md`に置く。読むのは、originの既定ブランチから作る一時的なworktreeのものである。instanceの作業ブランチのものは古いことがある。番号の決め方、テンプレート、同じPRで既存のADRに書き足すことは、この規約に従う。ADRの置き場所は`docs/adr/NNNN-<slug>.md`である。
+ADRの規約とテンプレートは、workspaceが決め、controlの`docs/adr/README.md`に置く。読むのは、controlの`origin/HEAD`が指す、originの既定ブランチから作る一時的なworktreeのものである。instanceの作業ブランチのものは古いことがある。番号の決め方、テンプレート、同じPRで既存のADRに書き足すことは、この規約に従う。ADRの置き場所は`docs/adr/NNNN-<slug>.md`である。
 
 ## 手順
 
 1. `git fetch origin`する。
-2. controlのcheckoutで、ADR用の一時的なworktreeを、ローカルのブランチを作らずに作る: `d="$(mktemp -d)" && git worktree add --detach "$d" origin/<既定ブランチ> && echo "$d"`。表示されたパスを控え、手順3〜6で使う。instanceの作業ブランチのworktreeは切り替えない。このworktreeはinstanceのCLAUDE.mdが定める書いてよい場所の例外で、ADRを書くためだけに使う。ローカルのブランチを作らないのは、PRのマージの後にリモートのブランチが消えたとき、bareに残ったブランチのcommitが未pushとして報告され続けないためである。
+2. controlのcheckoutで、ADR用の一時的なworktreeを、ローカルのブランチを作らずに作る: `d="$(mktemp -d)" && git worktree add --detach "$d" origin/HEAD && echo "$d"`。表示されたパスを控え、手順3〜6で使う。instanceの作業ブランチのworktreeは切り替えない。このworktreeはinstanceのCLAUDE.mdが定める書いてよい場所の例外で、ADRを書くためだけに使う。ローカルのブランチを作らないのは、PRのマージの後にリモートのブランチが消えたとき、bareに残ったブランチのcommitが未pushとして報告され続けないためである。
 3. 一時的なworktreeの`docs/adr/README.md`を読み、その規約で番号NNNNを決める。READMEが無ければ、手順6で片付け、書かずにユーザーに確認する。
 4. 一時的なworktreeで、ADRファイルと、規約が同じPRで変えると定める既存のADRを書いてcommitし、`git push origin HEAD:refs/heads/adr/NNNN-<slug>`でpushする。
 5. PR bodyは一時的なworktreeの外の一時ファイルに書き、一時的なworktreeの中で`gh pr create --head adr/NNNN-<slug> --title "ADR NNNN: <題名>" --body-file <一時ファイル>`で作成する。bodyにはDecisionの要約と、この決定で閉じられるcontrolリポのIssueがあれば`closes #N`を書く。
