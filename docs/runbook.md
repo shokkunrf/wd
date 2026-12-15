@@ -102,11 +102,11 @@ identities:
 
 ## 新しいworkspaceの流れ
 
-controlの既定ブランチに`workspace.yaml`と`.devcontainer/`が既にあれば、4から行う。
+controlの既定ブランチに、1で置くものが既にあれば、4から行う。
 
-1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様のworkspace.yamlの節と生成物の節に、imageに要るものはfeatureとバージョンの節のimageに要るものの小節にある
+1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様のworkspace.yamlの節と生成物の節に、imageに要るものはfeatureとバージョンの節のimageに要るものの小節にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。何を書くかはworkspace仕様のinstanceの名前とブランチの節のブランチと基点の小節にある
 2. controlの作業ツリー(コンテナの中のinstanceのworktreeか、ホストの普通のclone)で`wd validate`を打ち、`workspace.yaml`の書式を確かめる。`.devcontainer/`は`wd up`で初めて検査される
-3. PRを出し、既定ブランチにマージする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである
+3. PRを出し、既定ブランチにマージする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである。instanceのスキルが読むのも、originの既定ブランチのものである
 4. ホストで`wd up <controlのURL> --identity <名義のキー>`を打つ。URLは`git@github.com:<owner>/<repo>.git`か`https://github.com/<owner>/<repo>.git`で書く。`.git`は省いてよい。呼び名は`workspace.yaml`の`name`になる。違う呼び名にするときは`--name <呼び名>`を足す
 5. コンテナの中のClaude Codeにログインする。Claude Codeのログインの節にある
 6. `wd open <呼び名> <instance名>`でinstanceを開く

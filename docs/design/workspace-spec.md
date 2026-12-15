@@ -20,7 +20,7 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 | 語 | 意味 |
 | --- | --- |
 | workspace | 一緒に開発する1組のリポと、それを定めるworkspace.yamlと、ADRとtopicを持つcontrolをまとめた単位。利用者が選ぶ唯一の名詞 |
-| control | workspaceの記憶を担うリポ。workspace.yamlと`.devcontainer/`とADRとtopicを持つ。workspaceと1対1 |
+| control | workspaceの記憶を担うリポ。workspace.yamlと`.devcontainer/`とADRとtopicを持つ。ADRの規約とtopicのテンプレートも持つ。workspaceと1対1 |
 | 部品 | workspaceが扱うコードのリポ。repos[]の要素。controlもrepos[]の一員で、コンテナの中では部品と同じ形で持つ |
 | workspace.yaml | controlの直下にあるworkspaceの定義。適用するのはoriginの既定ブランチの先頭にあるものだけ |
 | controlの`.devcontainer/` | controlの直下にある開発コンテナの定義。devcontainer.jsonと、Dockerfileなどのローカルのファイルから成る。workspace.yamlと並ぶworkspaceの定義で、適用するのはoriginの既定ブランチの先頭にあるものだけ。コードリポがcontrolを兼ねるときは、リポ単体の開発環境の`.devcontainer/`と同じものである。生成物の節を見る |
@@ -1446,6 +1446,13 @@ instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どの�
 `origin/wt/<instance名>`があるときは、そこから続きを始める。bareにローカルの`wt/<instance名>`が残っていても基点は変えず、基点に含まれていれば基点に合わせて切り直し、基点に無いcommitを持っていれば止まる。命令は`internal open`を見る。
 
 instanceの中のcheckoutは`instances/<instance名>/repos/<リポ名>/`で、controlも`repos/<controlのリポ名>/`である。スキルは`.wd/workspace.yaml`の`control:`でcontrolの書く先を知る。
+
+ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlは次の2つを持つ。無ければ、それを読むスキルは書かずにユーザーに確かめる。
+
+| パス | 中身 | 読むスキル |
+| --- | --- | --- |
+| `docs/adr/README.md` | ADRの規約とテンプレート | adr、conclude |
+| `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと付けるラベル。GitHubのIssueのテンプレートの形で書き、人がGitHubの画面から起票するときにも使う | topic、conclude |
 
 ### instance.lock
 
