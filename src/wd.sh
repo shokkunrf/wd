@@ -89,6 +89,30 @@ get_default_worktree() {
   unset _gd_root _gd_target _gd_wts _gd_wt
 }
 
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO- "$1"
+  else
+    die "curl or wget is required"
+  fi
+}
+
+# Reads the JSON of the releases API, one key a line with tag_name before prerelease, and prints the versions of the releases that are not pre-releases, oldest first
+release_versions() {
+  awk '/"tag_name":/ { tag = $0; sub(/.*"tag_name": *"/, "", tag); sub(/".*/, "", tag) } /"prerelease": *false/ { print tag }' \
+    | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | sort -t. -k1,1n -k2,2n -k3,3n
+}
+
+latest_v1_release() {
+  release_versions | awk -F. '$1 == 1' | tail -n 1 | sed 's/^/v/'
+}
+
+latest_later_major_release() {
+  release_versions | awk -F. '$1 > 1' | tail -n 1 | sed 's/^/v/'
+}
+
 # --- cmd_clone ---
 
 cmd_clone() {
@@ -381,15 +405,18 @@ cmd_repair() {
 # --- cmd_update ---
 
 cmd_update() {
-  _ud_url="https://github.com/shokkunrf/wd/releases/latest/download/install.sh"
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$_ud_url" | sh
-  elif command -v wget >/dev/null 2>&1; then
-    wget -qO- "$_ud_url" | sh
-  else
-    die "curl or wget is required"
+  _ud_releases=$(fetch "https://api.github.com/repos/shokkunrf/wd/releases?per_page=100") || die "Failed to list the releases of wd"
+  _ud_tag=$(printf '%s\n' "$_ud_releases" | latest_v1_release)
+  if [ -z "$_ud_tag" ]; then
+    die "Failed to find a release of wd 1"
   fi
-  unset _ud_url
+  _ud_later=$(printf '%s\n' "$_ud_releases" | latest_later_major_release)
+  if [ -n "$_ud_later" ]; then
+    echo "wd update stays on wd 1; $_ud_later is a later major version that it does not install" >&2
+  fi
+  _ud_script=$(fetch "https://github.com/shokkunrf/wd/releases/download/$_ud_tag/install.sh") || die "Failed to download install.sh of $_ud_tag"
+  printf '%s\n' "$_ud_script" | sh
+  unset _ud_releases _ud_tag _ud_later _ud_script
 }
 
 # --- usage ---
@@ -413,7 +440,7 @@ Worktree Management:
   repair                          Repair worktree relative paths
 
 General:
-  update                          Update wd to the latest version
+  update                          Update wd to the latest version of wd 1
 
 Options:
   --version    Show version

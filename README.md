@@ -7,7 +7,7 @@ A POSIX sh script that manages repositories with bare clone + git worktree. Uses
 ## Install
 
 ```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v1.2.1/install.sh | sh
 ```
 
 Set `WD_INSTALL_DIR` to change the install location (default: `/usr/local/bin`).
@@ -42,7 +42,7 @@ Worktree Management:
   repair                            Repair worktree relative paths
 
 General:
-  update                            Update wd to the latest version
+  update                            Update wd to the latest version of wd 1
 
 Options:
   --version    Show version

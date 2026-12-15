@@ -189,17 +189,21 @@ github.com/owner2/repo2/main
 **処理フロー**:
 
 ```
-1. GitHub Releasesからinstall.shをダウンロード
-   - curl が利用可能 → curl -fsSL <url> | sh
-   - wget が利用可能 → wget -qO- <url> | sh
+1. GitHub Releasesの一覧から、pre-releaseを除いたwd 1のうち最新のタグを選ぶ（latestは見ない）
+   - wd 2以降のReleaseがあれば、それは入れないことを標準エラーに出す
+2. そのタグのinstall.shをダウンロードして実行する
+   - curl が利用可能 → curl を使う
+   - wget が利用可能 → wget を使う
    - いずれもなし → エラー終了
-2. install.shがダウンロード・checksum検証・インストールを実行
+3. install.shがダウンロード・checksum検証・インストールを実行
 ```
 
 **設計判断**:
 
 - `install.sh`に既にダウンロード・checksum検証・インストールのロジックがあるため、それを再利用してロジックの重複を避ける
-- ネットワークアクセスが必要なため自動テスト対象外
+- タグの選び方は`wd.sh`と`install.sh`の両方にある。バージョンを埋め込んでいない`install.sh`を単体で走らせたときも、wd 1を選ぶためである
+- 一覧は1ページ目の100件だけを読む。wd 2以降のReleaseが100件を超えると、wd 1を見つけられなくなる
+- タグの選び方は単体テストで確かめる。ダウンロードとインストールはネットワークアクセスが必要なため自動テスト対象外
 
 ## 4. 設定
 
@@ -217,8 +221,10 @@ wd/
 │   └── wd.sh                 # 本体 (単一実行ファイル)
 ├── install.sh                # POSIX sh インストーラ
 ├── .github/workflows/
+│   ├── actions.lock          # actionのcommitの固定
 │   ├── ci.yml
-│   └── release.yml
+│   ├── release.yml
+│   └── verify-lockfile.yml
 ├── docs/                     # 設計ドキュメント
 ├── .editorconfig
 ├── .gitignore
@@ -234,7 +240,7 @@ set -eu
 
 WD_VERSION="dev"
 
-# --- utils ---         共通関数 (die, parse_repo_url, find_project_root, list_worktrees, get_default_worktree)
+# --- utils ---         共通関数 (die, parse_repo_url, find_project_root, list_worktrees, get_default_worktree, fetch, release_versions, latest_v1_release, latest_later_major_release)
 # --- cmd_clone ---     wd clone の実装
 # --- cmd_list ---      wd list の実装
 # --- cmd_add ---       wd add の実装
@@ -247,14 +253,18 @@ WD_VERSION="dev"
 
 ### 5.2 共通関数
 
-| 関数                                  | 説明                                                                  |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `die <message>`                       | エラーメッセージを stderr に出力して exit 1                           |
-| `parse_repo_url <url>`                | SSH URL を `host/owner/repo` 形式に正規化                             |
-| `find_project_root`                   | カレントディレクトリから親方向へ `.bare/` を探索                      |
-| `list_worktrees <project_root>`       | プロジェクト内のワークツリー名一覧を出力 (bare エントリ除外)          |
-| `get_default_worktree <project_root>` | デフォルトワークツリー名を返す (.devcontainer 参照先 or wt-/pr- 以外) |
-| `write_relative_paths <root> <name>`  | ワークツリーの `.git` と `gitdir` を相対パスで再書き込み              |
+| 関数                                  | 説明                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| `die <message>`                       | エラーメッセージを stderr に出力して exit 1                               |
+| `parse_repo_url <url>`                | SSH URL を `host/owner/repo` 形式に正規化                                 |
+| `find_project_root`                   | カレントディレクトリから親方向へ `.bare/` を探索                          |
+| `list_worktrees <project_root>`       | プロジェクト内のワークツリー名一覧を出力 (bare エントリ除外)              |
+| `get_default_worktree <project_root>` | デフォルトワークツリー名を返す (.devcontainer 参照先 or wt-/pr- 以外)     |
+| `write_relative_paths <root> <name>`  | ワークツリーの `.git` と `gitdir` を相対パスで再書き込み                  |
+| `fetch <url>`                         | curl か wget で URL の中身を標準出力に出す                                |
+| `release_versions`                    | releases API の JSON を読み、pre-release を除いたバージョンを古い順に出す |
+| `latest_v1_release`                   | releases API の JSON を読み、wd 1 のうち最新のタグを出す                  |
+| `latest_later_major_release`          | releases API の JSON を読み、wd 2 以降のうち最新のタグを出す              |
 
 ## 6. 制約と互換性
 

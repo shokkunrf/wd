@@ -2,7 +2,7 @@
 set -eu
 
 # wd installer
-# Usage: curl -fsSL https://github.com/shokkunrf/wd/releases/latest/download/install.sh | sh
+# Usage: curl -fsSL https://github.com/shokkunrf/wd/releases/download/<tag>/install.sh | sh
 
 VERSION="latest"
 INSTALL_DIR="${WD_INSTALL_DIR:-/usr/local/bin}"
@@ -53,10 +53,14 @@ main() {
   echo "Installing wd..."
 
   if [ "$VERSION" = "latest" ]; then
-    _version=$(fetch "https://api.github.com/repos/shokkunrf/wd/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+    # The releases API gives one key a line, tag_name before prerelease
+    _version=$(fetch "https://api.github.com/repos/shokkunrf/wd/releases?per_page=100" \
+      | awk '/"tag_name":/ { tag = $0; sub(/.*"tag_name": *"/, "", tag); sub(/".*/, "", tag) } /"prerelease": *false/ { print tag }' \
+      | sed -n 's/^v\(1\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | sort -t. -k2,2n -k3,3n | tail -n 1)
     if [ -z "$_version" ]; then
-      die "Failed to detect latest release"
+      die "Failed to detect the latest release of wd 1"
     fi
+    _version="v$_version"
   else
     _version="$VERSION"
   fi
@@ -86,7 +90,7 @@ main() {
     sudo cp "$_tmpdir/wd" "$INSTALL_DIR/wd"
   fi
 
-  echo "wd $VERSION installed to $INSTALL_DIR/wd"
+  echo "wd $_version installed to $INSTALL_DIR/wd"
   "$INSTALL_DIR/wd" --version
 }
 
