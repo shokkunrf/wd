@@ -76,7 +76,7 @@ CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じ�
 - `scripts/test-install.sh` — CIがコンテナの中で走らせる、`install.sh`のホストとコンテナのインストールの試験。偽のcurlとwgetで、`package-release.sh`が作ったファイルを取らせる
 - `scripts/update-vendored-skills.sh` — `skills/grill/upstream-*`を本家のmainの先頭のcommitから取り直すスクリプト
 - `README.md`、`docs/README.ja.md` — 英語と日本語の紹介。wdの説明、インストール、コマンドの一覧、使い始めの手順、v1のREADMEへの案内を書き、ホストの要件と手順と仕様は`docs/`の文書へ案内する
-- `docs/runbook.md` — ホストの準備と運用の手順。人がホストで行うことを、リリース済みのバージョンの動きに沿って書く
+- `docs/runbook.md` — ホストの準備と運用の手順。人がホストで行うことを、`README.md`が指すバージョンの動きに沿って書く
 - `docs/design/` — workspace仕様とinstance仕様。仕様の正本
 - `.devcontainer/` — 開発コンテナ。Rustのtoolchainは`rust` featureで、musl-tools、shellcheck、shfmt、cargo-denyはDockerfileでインストールする
 - `.github/workflows/` — CIとリリースと、使うactionのcommitを固定する`actions.lock`

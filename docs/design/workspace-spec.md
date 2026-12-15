@@ -1447,12 +1447,14 @@ instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どの�
 
 instanceの中のcheckoutは`instances/<instance名>/repos/<リポ名>/`で、controlも`repos/<controlのリポ名>/`である。スキルは`.wd/workspace.yaml`の`control:`でcontrolの書く先を知る。
 
-ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlに置くのは次の2つである。無ければ、それを読むスキルはADRやIssueを書かず、どうするかユーザーに確かめる。
+### controlが持つ規約とテンプレート
+
+ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、スキルの中には書かず、controlに置く。スキルは、controlの`origin/HEAD`が指すcommitから読む。controlに置くのは次の2つである。無ければ、それを読むスキルはADRやIssueを書かず、どうするかユーザーに確かめる。
 
 | パス | 中身 | 読むスキル |
 | --- | --- | --- |
-| `docs/adr/README.md` | ADRの規約とテンプレート | adr、conclude |
-| `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと、Issueに付けるラベル。GitHubのIssueテンプレートの形式で書き、人がGitHubの画面から起票するときにも使う | topic、conclude |
+| `docs/adr/README.md` | ADRの規約とテンプレート。番号の付け方を必ず書く | adr、conclude |
+| `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと、Issueに付けるラベル。GitHubのIssueテンプレートの形式で書き、人がGitHubの画面から起票するときにも使う。front matterの`labels`に付けるラベルを書く | topic、conclude |
 
 ### instance.lock
 

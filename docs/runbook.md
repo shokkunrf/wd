@@ -4,7 +4,7 @@ wdでworkspaceとinstanceを扱うときに、人がホストで行う手順を�
 
 2.0.0のコマンドは`init`、`validate`、`up`、`down`、`open`である。`close`、`ls`、`set`と、`up --check`、PRやIssueを指す`open`は無い。
 
-controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を持つリポである。workspaceは、`workspace.yaml`が定めるリポの組である。ホストでは`<root>/workspaces/<呼び名>/`に、コンテナとともに作られる。これを実体化と呼ぶ。instanceは、workspaceの中に目的ごとに作る作業場で、各リポのworktreeを持つ。名義は、コンテナの中のgitと`gh`が使うGitHubのアカウントで、名義台帳`~/.config/wd/identities.yaml`にキーを付けて書く。発行サービスは、名義のトークンを発行するホストのサービスである。
+controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を持つリポである。workspaceは、`workspace.yaml`が定めるリポの組である。workspaceを、ホストの`<root>/workspaces/<呼び名>/`にコンテナとともに作ることを、実体化と呼ぶ。instanceは、workspaceの中に目的ごとに作る作業場で、各リポのworktreeを持つ。名義は、コンテナの中のgitと`gh`が使うGitHubのアカウントで、名義台帳`~/.config/wd/identities.yaml`にキーを付けて書く。発行サービスは、名義のトークンを発行するホストのサービスである。
 
 この文書の`<root>`は`wd init --root`で決めたディレクトリ、`<呼び名>`はそのホストでworkspaceを指す名前、`<name>`は`workspace.yaml`の`name`、`<instance名>`はinstanceの名前である。`<呼び名>`と`<instance名>`と名義のキーは、2文字以上30文字以下で、英小文字で始め、英小文字と数字とハイフンで書く。ハイフンを続けず、ハイフンで終えない。
 
@@ -12,7 +12,7 @@ controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を�
 
 ### 要るもの
 
-| もの | 要件 |
+| 必要なもの | 条件 |
 | --- | --- |
 | OS | Linux x86_64。systemdのuserのunitが動くこと |
 | docker | `docker`と`docker compose`(v2)が、sudoなしで実行できること |
@@ -104,9 +104,9 @@ identities:
 
 controlの既定ブランチに、1で置くものが既にあれば、4から行う。
 
-1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様の「workspace.yaml」と「生成物」の節に、imageに要るものは「featureとバージョン」の節の「imageに要るもの」にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。何を書くかは、workspace仕様の「ブランチと基点」の小節にある
+1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様の「workspace.yaml」と「生成物」の節に、imageに要るものは「featureとバージョン」の節の「imageに要るもの」にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。ただし、`docs/adr/README.md`には番号の付け方を、`topic.md`のfront matterには`labels`を書く。2つの役目は、workspace仕様の「controlが持つ規約とテンプレート」の小節にある
 2. controlの作業ツリー(コンテナの中のinstanceのworktreeか、ホストの普通のclone)で`wd validate`を打ち、`workspace.yaml`の書式を確かめる。`.devcontainer/`は`wd up`で初めて検査される
-3. PRを出し、既定ブランチにマージする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである。instanceのスキルが読むのも、originの既定ブランチのものである
+3. PRを出し、既定ブランチにマージする。originが空なら、最初のcommitを既定ブランチに直接pushする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである。instanceのスキルが読むのも、originの既定ブランチのものである
 4. ホストで`wd up <controlのURL> --identity <名義のキー>`を打つ。URLは`git@github.com:<owner>/<repo>.git`か`https://github.com/<owner>/<repo>.git`で書く。`.git`は省いてよい。呼び名は`workspace.yaml`の`name`になる。違う呼び名にするときは`--name <呼び名>`を足す
 5. コンテナの中のClaude Codeにログインする。手順は「Claude Codeのログイン」の節にある
 6. `wd open <呼び名> <instance名>`でinstanceを開く
@@ -143,12 +143,12 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 | セッションを終える | セッションの中で`/exit`を打つ。スマホのアプリで接続を切っても、セッションは終わらない |
 | 端末から入る | `wd open`が最後に表示する`devcontainer exec … -- tmux attach -t '=wd-<instance名>'`を打つ |
 | 使わない間、コンテナを消しておく | `wd down <呼び名>`を打つ。コンテナとネットワークは消え、`<root>/workspaces/<呼び名>/`のリポとinstanceとログインは残る。セッションは終わる。また使うときは`wd up <呼び名>`を打つ |
-| workspaceとinstanceを一覧する | `ls <root>/workspaces/`と`ls <root>/workspaces/<呼び名>/instances/`を打つ |
+| workspaceとinstanceの一覧を見る | `ls <root>/workspaces/`と`ls <root>/workspaces/<呼び名>/instances/`を打つ |
 | ホストを再起動した後 | `wd up <呼び名>`を打ってから`wd open <呼び名> <instance名>`を打つ。コンテナは同じものが起動する |
 | 名義を変える | `wd up <呼び名> --identity <別のキー>`を打つ。コンテナは1つの名義で動くので、コンテナがあれば、作り直す必要があるというエラーになる |
 | wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdはコンテナを作り直さないと替わらないので、作り直す必要があるというエラーになる |
 | 発行サービスのunit`wd-token.socket`を再起動した後 | 各workspaceで`wd down <呼び名>`と`wd up <呼び名>`を打つ |
-| workspace.yamlか`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは効かない。生成物が変われば、作り直す必要があるというエラーになる |
+| `workspace.yaml`か`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは効かない。生成物が変われば、作り直す必要があるというエラーになる |
 | `wd up`が、コンテナを作り直す必要があるというエラー(`… must be recreated …`)になったとき | エラーのメッセージの`wd down`と`wd up`を打つ。セッションは終わるが、リポの作業は消えない |
 
 ## instanceを閉じる
@@ -164,7 +164,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
   for r in *; do echo "== $r"; git -C "$r" status --short; git -C "$r" log --oneline HEAD --not --remotes; done'
 ```
 
-3. 何か表示されたら、pushするか、残さないと決める
+3. `== <リポ名>`の行のほかに何か表示されたら、pushするか、残さないと決める
 4. 各リポのworktreeとローカルの`wt/<instance名>`を消し、instanceのディレクトリを消す。`NOTES.md`、`artifacts/`、`CLAUDE.md`も消えるので、残したいものは先に移す
 
 ```sh
@@ -178,7 +178,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
   rm -rf instances/<instance名>'
 ```
 
-`worktree remove`は、変更か追跡していないファイルがあるとエラーになり、スクリプトはそこで終了する。原因を除いてから、残っているリポの分を打ち直す。
+`worktree remove`は、変更か追跡していないファイルがあるとエラーになり、スクリプトはそこで終了する。原因を除いてから、同じコマンドを打ち直す。
 
 instanceの中で`wt/<instance名>`とは別の名前で切ったブランチは、workspaceで共有するbareリポ`/workspaces/<name>/repos/<リポ名>.git`に残る。`<リポ名>`は`workspace.yaml`の`repos`の`name`である。要らなければ、コンテナの中で`git -C /workspaces/<name>/repos/<リポ名>.git branch -D <ブランチ名>`で消す。
 

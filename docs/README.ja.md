@@ -28,6 +28,8 @@ wd down <name> [--force]                 workspaceのコンテナとネットワ
 wd open <name> <instance>                instanceを開き(無ければ作り)、Claude Codeのセッションを始める
 ```
 
+`<name>`はworkspaceの呼び名である。
+
 最初の`wd up`の前に、`wd init`を打ち、発行サービスを入れ、GitHub Appを作り、名義台帳を書く。`wd up`の後、`wd open`の前に、コンテナの中のClaude Codeにログインする。手順は[runbook](runbook.md)にある。
 
 ## 文書
