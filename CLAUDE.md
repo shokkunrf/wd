@@ -30,3 +30,17 @@ prettier --write "**/*.md"          # Markdownフォーマット
 - `docs/design.md` — 技術設計書
 - `install.sh` — インストーラ
 - `.github/workflows/` — CI/CDワークフロー
+
+## ブランチとリリース
+
+このブランチ`v1`は、wd 1を保守するためにある。`develop`はwd 2なので、wd 1の変更は`v1`へのPRにする。
+
+Releaseは人がGitHubのActionsタブから作る。`Release`のworkflowを、ブランチ`v1`を選び、`v1.2.1`のようなタグを入れて走らせる。workflowは、テストを走らせ、`wd`と`install.sh`にタグを埋め込み、`wd`、`install.sh`、`wd.sha256`を、走らせたcommitを対象にしたdraftのReleaseに置く。タグはdraftを公開したときに作られる。botとセッションは、workflowを走らせず、Releaseもタグも作らない。
+
+`wd update`は`latest`を見ず、pre-releaseを除いたwd 1のうち最新のReleaseの`install.sh`を実行する。Releaseの`install.sh`は、埋め込まれたタグのwdを入れる。
+
+wd 2のReleaseが`latest`になった後は、wd 1を`latest`にしない。workflowはそのとき、draftを`latest`にしない設定で作る。公開の画面でも「Set as the latest release」を外す。
+
+READMEのインストールのコマンドは、出すタグを指す。リリースの前のPRで直す。
+
+workflowを変えたら、`gh actions-lock`で`.github/workflows/actions.lock`を作り直し、同じcommitに含める。`verify-lockfile.yml`が照合する。

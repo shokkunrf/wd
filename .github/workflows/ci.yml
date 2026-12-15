@@ -2,17 +2,24 @@ name: CI
 
 on:
   push:
-    branches: [develop]
-    paths: ["**/*.sh"]
+    branches: [v1]
+    paths: ["**/*.sh", ".github/workflows/**"]
   pull_request:
-    paths: ["**/*.sh"]
+    branches: [v1]
+    paths: ["**/*.sh", ".github/workflows/**"]
   workflow_dispatch:
+
+permissions: {}
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Install shfmt
         run: sudo apt-get update && sudo apt-get install -y shfmt
       - name: Run shfmt
@@ -21,9 +28,13 @@ jobs:
         run: shellcheck -s sh $(find . -name '*.sh')
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Configure git
         run: |
           git config --global user.name "Test"
