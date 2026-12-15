@@ -39,7 +39,7 @@ ghでは、操作するリポを`-R <org/repo>`で指定する。どのリポで
 3. 未決の論点 → topicスキルの手順でcontrolリポにIssue
 4. **伝播** — 今回の決定が過去の決定・用語・方式を変える場合は、影響するopenなアーティファクトを探して直す。直さずに残した食い違いは、次に読む者を誤らせる。
    - open PR: タイトルと本文にある古い前提や旧用語を、今回の決定に合わせて直す
-   - open topic: controlリポのopenなIssueのうち、`.github/ISSUE_TEMPLATE/topic.md`の`labels`にあるラベルがすべて付いたもの。本文は今の問いに書き換え、変わった経緯はコメントに残す
+   - open topic: controlリポのopenなIssueのうち、`.github/ISSUE_TEMPLATE/topic.md`の`labels`から取り出したラベルが、すべて付いたもの。取り出し方はtopicのスキルの手順3と同じである。ラベルが無ければ、open topicは探さず、ユーザーに確認する。本文は今の問いに書き換え、変わった経緯はコメントに残す
 
 ### 4. 報告
 
