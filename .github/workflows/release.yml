@@ -1,29 +1,92 @@
 name: Release
 
+# The tag is created only when the draft release is published
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release of wd 1, such as v1.2.1
+        required: true
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Run ShellCheck
         run: shellcheck -s sh $(find . -name '*.sh')
 
+      - name: Run the tests
+        run: |
+          git config --global user.name "Test"
+          git config --global user.email "test@test.com"
+          sh tests/test_unit.sh
+          sh tests/test_integration.sh
+
+      - name: Check the branch and the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/v1 ]; then
+            echo "::error::run this workflow on the branch v1"
+            exit 1
+          fi
+          if ! printf '%s\n' "$TAG" | grep -Eqx 'v1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'; then
+            echo "::error::not a tag of wd 1: $TAG"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::the tag $TAG already exists"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::a release named $TAG already exists, a draft has no tag; delete the draft first"
+            exit 1
+          fi
+          prev="$(git tag -l 'v1.*' | grep -Ex 'v1\.[0-9]+\.[0-9]+' | sort -t. -k2,2n -k3,3n | tail -n 1)"
+          if [ "$(printf '%s\n%s\n' "$prev" "$TAG" | sort -t. -k2,2n -k3,3n | tail -n 1)" != "$TAG" ]; then
+            echo "::error::$TAG is not newer than $prev"
+            exit 1
+          fi
+          latest="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          # A release of wd 1 must not take latest from a later major version
+          case "$latest" in
+            v1.*) echo "LATEST=" >> "$GITHUB_ENV" ;;
+            *) echo "LATEST=--latest=false" >> "$GITHUB_ENV" ;;
+          esac
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "PREV=$prev" >> "$GITHUB_ENV"
+          echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       - name: Prepare release assets
         run: |
-          cp src/wd.sh wd
-          sed -i 's/WD_VERSION="dev"/WD_VERSION="'"${{ github.ref_name }}"'"/' wd
-          sed -i 's/VERSION="latest"/VERSION="'"${{ github.ref_name }}"'"/' install.sh
+          mkdir "$RUNNER_TEMP/dist"
+          cp src/wd.sh "$RUNNER_TEMP/dist/wd"
+          cp install.sh "$RUNNER_TEMP/dist/install.sh"
+          cd "$RUNNER_TEMP/dist"
+          sed -i 's/^WD_VERSION="dev"$/WD_VERSION="'"$TAG"'"/' wd
+          sed -i 's/^VERSION="latest"$/VERSION="'"$TAG"'"/' install.sh
+          grep -qx "WD_VERSION=\"$TAG\"" wd
+          grep -qx "VERSION=\"$TAG\"" install.sh
           sha256sum wd > wd.sha256
 
-      - name: Upload release assets
-        run: gh release upload "${{ github.ref_name }}" wd install.sh wd.sha256
+      - name: Create the draft release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          gh release create "$TAG" --draft --target "$SHA" --title "$TAG" --generate-notes --notes-start-tag "$PREV" $LATEST wd install.sh wd.sha256

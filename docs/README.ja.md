@@ -7,7 +7,7 @@ bare clone + git worktree でリポジトリを管理するPOSIX shスクリプ�
 ## Install
 
 ```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v1.2.1/install.sh | sh
 ```
 
 `WD_INSTALL_DIR`でインストール先を変更できます（デフォルト:`/usr/local/bin`）。
@@ -42,7 +42,7 @@ Worktree Management:
   repair                            Repair worktree relative paths
 
 General:
-  update                            Update wd to the latest version
+  update                            Update wd to the latest version of wd 1
 
 Options:
   --version    Show version
