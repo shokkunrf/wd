@@ -1252,7 +1252,8 @@ impl fmt::Display for Error {
                 } else {
                     write!(
                         f,
-                        "\nwd open opens an instance by its name alone, so close this one by hand: check that its work is pushed\nremove its worktrees with git worktree remove on each repos/<repo>.git\nthen remove instances/{} once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
+                        "\nwd open opens an instance by its name alone, so close this one by hand: check that its work is pushed\nremove its worktrees with git worktree remove and its branch wt/{} with git branch -D on each repos/<repo>.git\nthen remove instances/{} once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
+                        escape(instance),
                         escape(instance)
                     )
                 }
@@ -2737,7 +2738,7 @@ mod tests {
             reopen.lines().skip(3).collect::<Vec<_>>(),
             [
                 "wd open opens an instance by its name alone, so close this one by hand: check that its work is pushed",
-                "remove its worktrees with git worktree remove on each repos/<repo>.git",
+                "remove its worktrees with git worktree remove and its branch wt/work with git branch -D on each repos/<repo>.git",
                 "then remove instances/work once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
             ],
             "{reopen}"
