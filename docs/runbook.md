@@ -104,7 +104,7 @@ identities:
 
 controlの既定ブランチに、1で置くものが既にあれば、4から行う。
 
-1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様の「workspace.yaml」と「生成物」の節に、imageに要るものは「featureとバージョン」の節の「imageに要るもの」にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も、そのパスに置く。中身はworkspaceが決める。ただし、`docs/adr/README.md`には番号の付け方を、`topic.md`のfront matterには`labels`を書く。2つの役目は、workspace仕様の「controlが持つ規約とテンプレート」の小節にある
+1. controlのリポの直下に`workspace.yaml`と`.devcontainer/`を置く。キーと書式はworkspace仕様の「workspace.yaml」と「生成物」の節に、imageの要件は「featureとバージョン」の節の「imageに要るもの」にある。controlには、instanceのスキルが読む`docs/adr/README.md`と`.github/ISSUE_TEMPLATE/topic.md`も置く。中身はworkspaceごとに決めてよい。ただし、`docs/adr/README.md`には番号の付け方を、`topic.md`のfront matterには`labels`を書く。2つのファイルの役目は、workspace仕様の「controlが持つ規約とテンプレート」の小節にある
 2. controlの作業ツリー(コンテナの中のinstanceのworktreeか、ホストの普通のclone)で`wd validate`を打ち、`workspace.yaml`の書式を確かめる。`.devcontainer/`は`wd up`で初めて検査される
 3. PRを出し、既定ブランチにマージする。originが空なら、最初のcommitを既定ブランチに直接pushする。wdが適用するのは、originの既定ブランチの先頭にある`workspace.yaml`と`.devcontainer/`だけである。instanceのスキルが読むのも、originの既定ブランチのものである
 4. ホストで`wd up <controlのURL> --identity <名義のキー>`を打つ。URLは`git@github.com:<owner>/<repo>.git`か`https://github.com/<owner>/<repo>.git`で書く。`.git`は省いてよい。呼び名は`workspace.yaml`の`name`になる。違う呼び名にするときは`--name <呼び名>`を足す
@@ -164,7 +164,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
   for r in *; do echo "== $r"; git -C "$r" status --short; git -C "$r" log --oneline HEAD --not --remotes; done'
 ```
 
-3. `== <リポ名>`の行のほかに何か表示されたら、pushするか、残さないと決める
+3. `== <リポ名>`の行のほかに何か表示されたら、pushするか、捨ててよいか決める
 4. 各リポのworktreeとローカルの`wt/<instance名>`を消し、instanceのディレクトリを消す。`NOTES.md`、`artifacts/`、`CLAUDE.md`も消えるので、残したいものは先に移す
 
 ```sh
@@ -182,7 +182,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 
 instanceの中で`wt/<instance名>`とは別の名前で切ったブランチは、workspaceで共有するbareリポ`/workspaces/<name>/repos/<リポ名>.git`に残る。`<リポ名>`は`workspace.yaml`の`repos`の`name`である。要らなければ、コンテナの中で`git -C /workspaces/<name>/repos/<リポ名>.git branch -D <ブランチ名>`で消す。
 
-会話の記録はinstanceのパスごとに`.wd/claude/`に残るので、消したinstanceと同じ名前でinstanceを開くと、前の会話の続きから起動する。名前は使い回さない。
+会話の記録はinstanceのパスごとに`.wd/claude/`に残るので、消したinstanceと同じ名前でinstanceを開くと、前の会話の続きから起動する。続きから始めたいときを除き、名前は使い回さない。
 
 ## workspaceをホストから消す
 
