@@ -1,85 +1,43 @@
 # wd
 
-git worktree manager with devcontainer support.
+[English](../README.md)
 
-bare clone + git worktree でリポジトリを管理するPOSIX shスクリプト。ghqライクなディレクトリ配置で、devcontainerとの統合を自動化します。
+このREADMEはwd 2の説明である。git worktreeを扱うshellのスクリプトだったwd 1の説明は、[ブランチv1のREADME](https://github.com/shokkunrf/wd/blob/v1/docs/README.ja.md)にある。
 
-## Install
+wdは、workspaceの開発コンテナを起動し、その中でinstanceを開く。workspaceは、controlのリポの`workspace.yaml`が定めるリポの組である。instanceは目的ごとの作業場で、workspaceの各リポのgit worktreeと、スマホやブラウザからつながるClaude Codeのセッションを持つ。
 
-```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/latest/download/install.sh | sh
-```
+wdは、静的リンクしたLinux x86_64向けの実行ファイル1つで動く。コンテナの中のgitと`gh`は、ホストのサービスが発行するGitHub Appのトークンで、pushとPRの作成を行う。
 
-`WD_INSTALL_DIR`でインストール先を変更できます（デフォルト:`/usr/local/bin`）。
-
-### Dev Container Feature
-
-`devcontainer.json`に以下を追加:
-
-```json
-{
-  "features": {
-    "ghcr.io/shokkunrf/devcontainer-features/wd:latest": {}
-  }
-}
-```
-
-## Usage
-
-```
-wd <command> [options]
-
-Project Management:
-  clone <repo-url> [-b <branch>]    Clone repository (bare + worktree)
-  list [--full-path] [--worktrees]  List managed projects
-
-Worktree Management:
-  add <branch>                      Add worktree from a branch or commit-ish
-  add -b <branch> [<base>]          Add worktree, creating <branch> from <base>
-  add --pr <number>                 Add PR review worktree
-  remove <name>... [-b|--branch]    Remove worktree(s) and optionally branch
-  remove -a [-b|--branch]           Remove all non-default worktrees
-  repair                            Repair worktree relative paths
-
-General:
-  update                            Update wd to the latest version
-
-Options:
-  --version    Show version
-  --help       Show this help
-
-Environment:
-  WD_ROOT    Root directory (default: ~/Repositories)
-```
-
-## Directory structure
-
-```
-$WD_ROOT/
-└── github.com/
-    └── owner/
-        └── repo/
-            ├── .bare/                              # bare git database
-            ├── .git                                # pointer file
-            ├── .devcontainer -> main/.devcontainer  # symlink
-            ├── main/                               # default worktree
-            ├── wt-feature/                         # wd add
-            └── pr-123/                             # wd add --pr
-```
-
-## Tips
-
-`.bashrc`/`.zshrc`に以下を追加すると、`cd`を伴う操作が便利になります。
-`fzf`の代わりに`peco`等のセレクターに置き換えられます。
+## インストール
 
 ```sh
-# fzf でワークツリーを選んで移動
-wds() { dir=$(wd list | fzf) && cd "${WD_ROOT:-$HOME/Repositories}/$dir"; }
-
-# ワークツリー追加後に自動で移動
-wda() { dir=$(wd add "$@") && cd "$dir"; }
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.0.0/install.sh | sh
 ```
 
-## License
+`/usr/local/bin`以外に入れるときは、そのディレクトリを作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。wdのほかにホストに要るものは、[runbook](runbook.md)にある。
+
+## 使い方
+
+```
+wd init --root <dir>                     rootを作り、名義台帳の雛形を書く
+wd validate [<file>]                     workspace.yamlを検査する
+wd up <URL> --identity <key> [--name <name>]
+                                         controlのリポのworkspaceを起動する
+wd up <name> [--identity <key>]          既にあるworkspaceを、呼び名で起動する
+wd down <name> [--force]                 workspaceのコンテナとネットワークを消す
+wd open <name> <instance>                instanceを開き(無ければ作り)、Claude Codeのセッションを始める
+```
+
+`<name>`はworkspaceの呼び名で、runbookの`<呼び名>`にあたる。
+
+最初の`wd up`の前に、`wd init`を打ち、発行サービスを入れ、GitHub Appを作り、名義台帳を書く。`wd up`の後、`wd open`の前に、コンテナの中のClaude Codeにログインする。手順は[runbook](runbook.md)にある。
+
+## 文書
+
+- [runbook](runbook.md): ホストの準備と運用の手順
+- [workspace仕様](design/workspace-spec.md): workspaceとコマンドの仕様
+- [instance仕様](design/instance-spec.md): instanceの仕様
+
+## ライセンス
 
 MIT
