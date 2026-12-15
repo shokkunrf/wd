@@ -12,9 +12,9 @@ disable-model-invocation: true
 
 controlリポのcheckoutは、instanceの`repos/<control>/`にある。`<control>`は、`../../.wd/workspace.yaml`の`control:`の値である。`control:`の値かcheckoutが見つからなければ、ユーザーに確認する。
 
-controlリポのファイルは、作業ブランチではなく既定ブランチから読む。作業ブランチのファイルは古いことがあるからである。`git -C repos/<control> fetch origin`してから、`git -C repos/<control> show origin/HEAD:<パス>`で読む。
+ADR、ADRの規約、topicのテンプレートは、作業ブランチではなく既定ブランチから読む。作業ブランチのものは古いことがあるからである。`git -C repos/<control> fetch origin`してから、`git -C repos/<control> show origin/HEAD:<パス>`で読む。
 
-ghでは、操作するリポを`-R <org/repo>`で指定する。`org/repo`は、`git -C repos/<リポ名> remote get-url origin`が返すURLから取り出す。
+ghでは、操作するリポを`-R <org/repo>`で指定する。どのリポでも、`org/repo`は`git -C repos/<リポ名> remote get-url origin`が返すURLから取り出す。
 
 ## 手順
 
@@ -22,7 +22,7 @@ ghでは、操作するリポを`-R <org/repo>`で指定する。`org/repo`は�
 
 この会話全体とinstanceの`NOTES.md`を読み、次の3リストを作る。議論が/grillから始まっていた場合は、その整理を棚卸しの一次入力にする:
 
-- **決定事項** — ADRにすべきもの。ADRへの分け方は、controlリポの`docs/adr/README.md`の規約に従う。1つのtopicから複数のADRが出てもよい
+- **決定事項** — ADRにすべきもの。マージ済みのADRの決定を変えるものも入れる。ADRへの分け方と、置き換えるか改正するかは、controlリポの`docs/adr/README.md`の規約に従う。1つのtopicから複数のADRが出てもよい
 - **タスク** — 作業単位ごとに対象リポ・題名・agentに任せるか人間がやるか
 - **未決の論点** — 今回決めなかったこと、新しく見つかった検討事項
 
@@ -39,8 +39,7 @@ ghでは、操作するリポを`-R <org/repo>`で指定する。`org/repo`は�
 3. 未決の論点 → topicスキルの手順でcontrolリポにIssue
 4. **伝播** — 今回の決定が過去の決定・用語・方式を変える場合は、影響するopenなアーティファクトを探して直す。直さずに残した食い違いは、次に読む者を誤らせる。
    - open PR: タイトルと本文にある古い前提や旧用語を、今回の決定に合わせて直す
-   - open topic: controlリポの`.github/ISSUE_TEMPLATE/topic.md`の`labels`にあるラベルが付いたopenなIssueである。本文は今の問いを表すように書き換え、どう変わったかはコメントに残す
-   - マージ済みのADR: その決定を変えるなら、controlリポの`docs/adr/README.md`の規約に従い、新しいADRで置き換えるか、改正ADRで改める。このADRは棚卸しの決定事項に入れ、確認を経てから1で書く
+   - open topic: controlリポのopenなIssueのうち、`.github/ISSUE_TEMPLATE/topic.md`の`labels`にあるラベルがすべて付いたもの。本文は今の問いに書き換え、変わった経緯はコメントに残す
 
 ### 4. 報告
 

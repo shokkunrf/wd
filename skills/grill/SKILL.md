@@ -16,16 +16,16 @@ disable-model-invocation: true
 
 controlリポのcheckoutは、instanceの`repos/<control>/`にある。`<control>`は、`../../.wd/workspace.yaml`の`control:`の値である。`control:`の値かcheckoutが見つからなければ、ユーザーに確認する。
 
-controlリポのファイルは、作業ブランチではなく既定ブランチから読む。作業ブランチのファイルは古いことがあるからである。`git -C repos/<control> fetch origin`してから、`git -C repos/<control> show origin/HEAD:<パス>`で読む。
+ADR、ADRの規約、topicのテンプレートは、作業ブランチではなく既定ブランチから読む。作業ブランチのものは古いことがあるからである。`git -C repos/<control> fetch origin`してから、`git -C repos/<control> show origin/HEAD:<パス>`で読む。
 
-ghでは、操作するリポを`-R <org/repo>`で指定する。`org/repo`は、`git -C repos/<リポ名> remote get-url origin`が返すURLから取り出す。
+ghでは、操作するリポを`-R <org/repo>`で指定する。どのリポでも、`org/repo`は`git -C repos/<リポ名> remote get-url origin`が返すURLから取り出す。
 
 ## 手順
 
 1. 題材を「目的・背景・現状・期待動作」に要約して提示する。
 2. 質問の進め方は本家原文に従う。同じディレクトリの`upstream-grilling.md`をReadしてから始める。事実は人に聞かずに調べる。調べる先は、instanceの`repos/`の下にある各リポと、controlリポの`docs/adr/`(過去の決定)である。観点の例: 関係する画面・エンドポイント・APIスキーマ、権限・feature flag・設定値、既存テストとQAの当たり所、類似実装。
-   - ADRを語で探すときは、`git -C repos/<control> grep <語> origin/HEAD -- docs/adr`を使う
-   - サブエージェントに調べさせるときは、controlリポのパスと、「controlリポ」の節の読み方を伝える
+   - ADRを語で探すときは、`git -C repos/<control> grep -i -e <語> origin/HEAD -- docs/adr`を使う
+   - サブエージェントに調べさせるときは、controlリポのパスと、ADRを既定ブランチから`git show origin/HEAD:<パス>`で読むことを伝える
 3. 問いの形について原文に足す規則は1つだけ: 選択肢のある問いは選択肢に番号を付け、推奨を`Q1=2`のように問いと選択肢の番号で示す。スマホから`Q1=2`の形だけで答えられるようにするためである。
 4. frontierが空になったら、結果を次の形に整理して提示する:
    - **共通認識** — 確認済みの事実
