@@ -2,7 +2,7 @@
 
 [English](../README.md)
 
-このREADMEはwd 2の説明である。git worktreeを扱うshellのスクリプトだったwd 1の説明は、[v1.2.0のREADME](https://github.com/shokkunrf/wd/blob/v1.2.0/docs/README.ja.md)にある。
+このREADMEはwd 2の説明である。git worktreeを扱うshellのスクリプトだったwd 1の説明は、[ブランチv1のREADME](https://github.com/shokkunrf/wd/blob/v1/docs/README.ja.md)にある。
 
 wdは、workspaceの開発コンテナを起動し、その中でinstanceを開く。workspaceは、controlのリポの`workspace.yaml`が定めるリポの組である。instanceは目的ごとの作業場で、workspaceの各リポのgit worktreeと、スマホやブラウザからつながるClaude Codeのセッションを持つ。
 

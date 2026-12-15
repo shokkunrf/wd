@@ -2,7 +2,7 @@
 
 [日本語](docs/README.ja.md)
 
-This is wd 2. wd 1, the shell script that managed git worktrees, is described in [the README of v1.2.0](https://github.com/shokkunrf/wd/blob/v1.2.0/README.md).
+This is wd 2. wd 1, the shell script that managed git worktrees, is described in [the README of the branch v1](https://github.com/shokkunrf/wd/blob/v1/README.md).
 
 wd brings up a development container for a workspace and opens instances in it. A workspace is a set of repositories that `workspace.yaml` in a control repository defines. An instance is a working area for one task: it has a git worktree of every repository of the workspace and a Claude Code session that you can reach from a phone or a browser.
 
