@@ -23,7 +23,7 @@ wd init --root <dir>                     rootを作り、名義台帳の雛形�
 wd validate [<file>]                     workspace.yamlを検査する
 wd up <URL> --identity <key> [--name <name>]
                                          controlのリポのworkspaceを起動する
-wd up <name> [--identity <key>]          作ったworkspaceを、呼び名で起動し直す
+wd up <name> [--identity <key>]          既にあるworkspaceを、呼び名で起動する
 wd down <name> [--force]                 workspaceのコンテナとネットワークを消す
 wd open <name> <instance>                instanceを開き(無ければ作り)、Claude Codeのセッションを始める
 ```

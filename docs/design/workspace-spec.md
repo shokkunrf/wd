@@ -1447,7 +1447,7 @@ instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どの�
 
 instanceの中のcheckoutは`instances/<instance名>/repos/<リポ名>/`で、controlも`repos/<controlのリポ名>/`である。スキルは`.wd/workspace.yaml`の`control:`でcontrolの書く先を知る。
 
-ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlが持つのは次の2つである。無ければ、それを読むスキルはADRやIssueを書かず、どうするかユーザーに確かめる。
+ADRの規約とtopicのテンプレートはworkspaceが決めるので、スキルは持たない。controlが持ち、スキルはcontrolの`origin/HEAD`が指すcommitから読む。controlに置くのは次の2つである。無ければ、それを読むスキルはADRやIssueを書かず、どうするかユーザーに確かめる。
 
 | パス | 中身 | 読むスキル |
 | --- | --- | --- |

@@ -32,7 +32,7 @@ curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.0.0/install.sh |
 wd --version
 ```
 
-- 入れる先は既定で`/usr/local/bin`である。変えるときは、そのディレクトリを先に作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。入れる先に書けなければ、`install.sh`がsudoを使う
+- インストール先は既定で`/usr/local/bin`である。変えるときは、そのディレクトリを先に作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。インストール先に書けなければ、`install.sh`がsudoを使う
 
 ### rootの作成
 
@@ -68,7 +68,7 @@ loginctl enable-linger
 
 - Appは、`repos`のリポの持ち主のアカウントかorganizationで作り、そこに入れる。2.0.0では、`repos`のリポはすべて同じ持ち主のものにする
 - 権限は、Repository permissionsのContents、Issues、Pull requests、WorkflowsをRead and writeにする。Workflowsは、`.github/workflows/`の下を変えるcommitのpushに要る。与えると、コンテナの中で書かれたworkflowが、マージの前、人が見るより先に動き、そのリポのsecretを読める。workflowを変えないなら与えない。Webhookは使わない
-- インストール先は、`repos`の各リポだけにする。controlのリポも`repos`の1つである。全リポには入れない。発行サービスがトークンをどのリポに限るかは、コンテナの中からの申告で決まる。そのため、コンテナが得られるトークンの範囲を抑えられるのは、Appのインストール先だけである。`repos`にリポを足すときは、マージの前にAppのインストール先に足す。前提検査の試し発行はcontrolのリポだけで行うので、足し忘れても前提検査は通ってしまう。その後で、`wd up`がコンテナの中でリポを取得するところか、コンテナの中のgitと`gh`がエラーになる
+- インストール先は、`repos`の各リポだけにする。controlのリポも`repos`の1つである。アカウントの全リポ(All repositories)は選ばない。発行サービスがトークンをどのリポに限るかは、コンテナの中からの申告で決まる。そのため、コンテナが得られるトークンの範囲をコンテナの外から絞れるのは、Appのインストール先だけである。`repos`にリポを足すときは、マージの前にAppのインストール先に足す。前提検査の試し発行はcontrolのリポだけで行うので、足し忘れても前提検査は通ってしまう。その後、`wd up`がコンテナの中でリポを取得するときか、コンテナの中でgitや`gh`を使うときにエラーになる
 - 秘密鍵は`~/.config/wd/`に置き、権限を600にする。リポの中には置かない
 
 `~/.config/wd/identities.yaml`に名義を書く。
@@ -92,9 +92,9 @@ identities:
 
 ## ホストの席の規約
 
-- ホストで、workspaceのディレクトリ`<root>/workspaces/<呼び名>/`の中でgitを実行しない。中のリポはコンテナから書き換えられ、設定やhookに、ホストで実行されるものを仕込まれうるためである。リポの操作はコンテナの中で行う
+- ホストで、workspaceのディレクトリ`<root>/workspaces/<呼び名>/`の中でgitを実行しない。コンテナは中のリポを書き換えられ、設定やhookに、ホストで実行されるものを仕込めるためである。リポの操作はコンテナの中で行う
 - `<root>/workspaces/<呼び名>/.devcontainer/`は生成物である。手で書き換えない。変えるときはcontrolの`.devcontainer/`を変える
-- `<root>/controls/`は、wdがcontrolのコピーを置く場所である。人は触らない。消すのは、「workspaceをホストから消す」の手順で消すときだけである
+- `<root>/controls/`は、wdがcontrolのコピーを置く場所である。人は触らない。消してよいのは、「workspaceをホストから消す」の手順の中だけである
 - ホストのClaude Codeを、workspaceの`.wd/claude/`に向けて動かさない。そこはコンテナが書ける場所である
 - 既定ブランチへの変更は、PRで取り込む。コンテナの中では、既定ブランチへのpushをpre-pushのhookが拒む
 - 同じ`wt/<instance名>`のブランチを、2つのマシンや2つのworkspaceで同時に触らない。マシンを移るときは、commitしてpushしてから移る
@@ -146,7 +146,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 | workspaceとinstanceを一覧する | `ls <root>/workspaces/`と`ls <root>/workspaces/<呼び名>/instances/`を打つ |
 | ホストを再起動した後 | `wd up <呼び名>`を打ってから`wd open <呼び名> <instance名>`を打つ。コンテナは同じものが起動する |
 | 名義を変える | `wd up <呼び名> --identity <別のキー>`を打つ。コンテナは1つの名義で動くので、コンテナがあれば、作り直す必要があるというエラーになる |
-| wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdも入れ替える必要があるので、作り直しを求めるエラーになる |
+| wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdはコンテナを作り直さないと替わらないので、作り直す必要があるというエラーになる |
 | 発行サービスのunit`wd-token.socket`を再起動した後 | 各workspaceで`wd down <呼び名>`と`wd up <呼び名>`を打つ |
 | workspace.yamlか`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは効かない。生成物が変われば、作り直す必要があるというエラーになる |
 | `wd up`が、コンテナを作り直す必要があるというエラー(`… must be recreated …`)になったとき | エラーのメッセージの`wd down`と`wd up`を打つ。セッションは終わるが、リポの作業は消えない |

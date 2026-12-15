@@ -45,7 +45,7 @@ botが書いたworkflowはマージの前のブランチでも動くので、影
 
 Releaseは人がGitHubのActionsタブから作る。`app/Cargo.toml`の`version`を上げるPRを`develop`にマージし、`Release`のworkflowを、ブランチ（通常は`develop`）を選んで手で走らせる。botとセッションは、workflowを走らせず、Releaseもタグも作らない。
 
-`version`を上げるPRでは、`README.md`、`docs/README.ja.md`、`docs/runbook.md`が指すタグも揃える。
+`version`を上げるPRでは、`README.md`、`docs/README.ja.md`、`docs/runbook.md`が指すタグとバージョンも揃える。
 
 workflowは`app/Cargo.toml`のバージョンから`v<バージョン>`を決め、そのタグか、`v<バージョン>`という名前のRelease（draftを含む）が既にあれば止まる。muslで静的リンクした実行ファイルを作り、`wd-linux-x86_64.tar.gz`、`SHA256SUMS`、バージョンを埋め込んだ`install.sh`を、ビルドしたcommitを対象にしたdraftのpre-releaseとして作る。tar.gzの最上位のディレクトリは`wd-linux-x86_64/`である。タグはdraftを公開したときに作られる。人はdraftの中身を確かめて公開する。draftが誤っていれば、draftを消してworkflowをもう一度走らせる。
 
