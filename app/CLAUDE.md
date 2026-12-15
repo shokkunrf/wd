@@ -21,8 +21,8 @@ CIは`RUSTFLAGS=-D warnings`で走る。`wd --version`が出すバージョン�
 
 | もの | 場所 |
 | --- | --- |
-| Rust | `rust-toolchain.toml`、`../.devcontainer/devcontainer.json`、shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile` |
-| cargo-deny | `../.devcontainer/Dockerfile`、`../.github/workflows/ci.yml`、shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile` |
+| Rust | `rust-toolchain.toml`、`../.devcontainer/devcontainer.json` |
+| cargo-deny | `../.devcontainer/Dockerfile`、`../.github/workflows/ci.yml` |
 | cargo-about | `../.github/workflows/release.yml` |
 | musl（Rustに同梱） | `../.github/workflows/ci.yml`の`static`の`MUSL_VERSION`と、`../.github/workflows/release.yml`の`MUSL_VERSION`と`MUSL_SHA256`。Rustを上げて同梱のmuslのバージョンが変わると、`static`が止まる |
 
