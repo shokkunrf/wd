@@ -115,7 +115,7 @@ CIで検査しないものは、レビューで見る。
 - `src/scan.rs` — `workspaces/`の走査と、1つの呼び名の記録の読み出し。各ディレクトリの記録を読み、実体化済みのcontrolを見つける。`up`と、呼び名で指すコマンドが使う
 - `src/args.rs` — 引数の読み取りのうち、workspaceを指すコマンドが共有するもの。引数がURLか呼び名かの判定（URLを受けないコマンドは、URLを「呼び名で指す」で止める）と、UTF-8の検査
 - `src/name.rs` — 正準形の名前の検証済みの型
-- `src/repo_url.rs` — URLの2形の検証済みの型と、そこから導く識別子
+- `src/repo_url.rs` — URLの2つの書式の検証済みの型と、そこから導く識別子
 - `src/git_version.rs` — `git --version`の出力から(major, minor)を読む。`up`の前提検査（2.32以上）と`internal up`（2.36以上）が使う
 - `src/commit_id.rs` — commitの40桁の16進数の検証済みの型
 - `src/bare.rs` — コンテナの中の共有bare`repos/<リポ名>.git`。作成（`<リポ名>.git.making`に作ってoriginを足してから改名する）、originの識別子の照合（無いか違うとき、bareのworktreeが無ければ付け替えてリポ名と両方の識別子を知らせ、あれば直さず止まる）、fetch、commitの有無、commitの`workspace.yaml`の読み出し、worktreeの作成（ローカルのブランチの検査と、検査したcommitのときだけ動かす`update-ref`）と一覧と除去、そのパスのstaleなentryの検査と忘却、dirty（`git status`と、`.gitignore`だけを規則にした`git ls-files --others`のどちらかが1行でも出すこと）と未pushの判定。gitは`process::container_git`で打つ
