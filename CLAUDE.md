@@ -62,7 +62,7 @@ shfmt -d -ln posix -i 2 -bn install.sh service/install service/wd-token-issuer s
 scripts/update-vendored-skills.sh                                                                                                                                    # 同梱した本家のスキル原文とライセンスを、上流のmainの先頭から取り直す
 ```
 
-CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じバージョン（0.10.0と3.8.0）にする。shokkunrf/autopilot-sandboxの`workspaces/autopilot/.devcontainer/Dockerfile`も、同じくDebian trixieのaptでインストールする。
+CIのshellcheckとshfmtは、開発コンテナのDebian trixieのaptと同じバージョン（0.10.0と3.8.0）にする。
 
 ## ファイル構成
 
