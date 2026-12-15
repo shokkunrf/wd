@@ -310,7 +310,7 @@ mod tests {
     installation_id: 7890123
     pem: /home/me/.config/wd/bot.pem
     login: bot[bot]
-    email: 123456+bot[bot]@users.noreply.github.com
+    email: 234567+bot[bot]@users.noreply.github.com
   me:
     type: github-user
     login: me
@@ -343,7 +343,7 @@ mod tests {
             (
                 Kind::App,
                 "bot[bot]",
-                "123456+bot[bot]@users.noreply.github.com"
+                "234567+bot[bot]@users.noreply.github.com"
             )
         );
         let me = read(LEDGER.as_bytes(), &name("me")).unwrap();

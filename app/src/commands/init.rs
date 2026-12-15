@@ -19,6 +19,7 @@ const FILE_MODE: u32 = 0o600;
 const LEDGER_TEMPLATE: &str = "\
 # The identity ledger of wd. Add one entry under `identities` per identity, keyed by a canonical name,
 # then pick it with wd up <URL> --identity <key>. The entries below show the two types.
+# In a github-app entry, the number in `email` is the user ID of the bot, which is not `app_id`.
 #
 # identities:
 #   bot:
@@ -27,7 +28,7 @@ const LEDGER_TEMPLATE: &str = "\
 #     installation_id: 7890123
 #     pem: /home/me/.config/wd/bot.pem
 #     login: bot[bot]
-#     email: 123456+bot[bot]@users.noreply.github.com
+#     email: 234567+bot[bot]@users.noreply.github.com
 #   me:
 #     type: github-user
 #     login: me
