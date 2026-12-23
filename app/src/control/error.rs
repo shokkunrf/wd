@@ -74,7 +74,7 @@ impl fmt::Display for ControlError {
             }
             ControlError::OriginEmpty { url } => write!(
                 f,
-                "origin of the control {} has no branches; in your clone of the control, write workspace.yaml and .devcontainer/devcontainer.json at its top level, check workspace.yaml with wd validate, then commit and push them",
+                "origin of the control {} has no branches; push workspace.yaml and .devcontainer/devcontainer.json to its default branch",
                 quote(url)
             ),
             ControlError::NoWorkspaceYaml {
@@ -96,10 +96,7 @@ impl fmt::Display for ControlError {
                     )?;
                 }
                 if branches.is_empty() {
-                    write!(
-                        f,
-                        ", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch"
-                    )?;
+                    write!(f, ", and no branch has it; add it to the default branch")?;
                 } else {
                     let names: Vec<String> = branches.iter().map(|b| quote(b)).collect();
                     write!(
@@ -112,7 +109,7 @@ impl fmt::Display for ControlError {
             }
             ControlError::WorkspaceYamlMode { url, mode } => write!(
                 f,
-                "workspace.yaml at origin/HEAD of the control {} does not pass validate, since it is not a regular file but has the mode {}; in your clone of the control, make it a regular file that is not executable, then commit and push it",
+                "workspace.yaml at origin/HEAD of the control {} does not pass validate, since it is not a regular file but has the mode {}; make it a regular file that is not executable",
                 quote(url),
                 escape(mode)
             ),
@@ -124,10 +121,7 @@ impl fmt::Display for ControlError {
                         quote(url)
                     )?;
                 }
-                write!(
-                    f,
-                    "fix workspace.yaml in your clone of the control, then commit and push it"
-                )
+                write!(f, "fix workspace.yaml in the control")
             }
             ControlError::DevcontainerTree { url, problem } => {
                 let url = quote(url);
@@ -143,13 +137,13 @@ impl fmt::Display for ControlError {
                     ),
                     Problem::Mode { path, mode } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} has the mode {}, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it",
+                        "{} at origin/HEAD of the control {url} has the mode {}, but wd copies only regular files; make it a regular file or remove it",
                         quote(path),
                         escape(mode)
                     ),
                     Problem::Path { path, reason } => write!(
                         f,
-                        "the path {} at origin/HEAD of the control {url} cannot be copied, since {reason}; a path has no empty component, no \".\" or \"..\" component, no \".git\" component in any case, only UTF-8 and no control character; rename it",
+                        "the path {} at origin/HEAD of the control {url} cannot be copied, since {reason}; rename it",
                         quote(path)
                     ),
                     Problem::TooManyFiles { path } => write!(

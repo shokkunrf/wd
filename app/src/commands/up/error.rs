@@ -184,10 +184,9 @@ impl fmt::Display for UpError {
             UpError::BadIdentity { reason } => write!(f, "--identity is invalid: {reason}"),
             UpError::Precheck(lines) => write!(f, "{}", lines.join("\n")),
             UpError::BadName { reason } => write!(f, "--name is invalid: {reason}"),
-            UpError::NameWithName => write!(
-                f,
-                "--name is only for wd up with a URL, since a workspace that wd up names already has its name; remove --name"
-            ),
+            UpError::NameWithName => {
+                write!(f, "--name is only for wd up with a URL; remove --name")
+            }
             UpError::IdentityChanged {
                 recorded,
                 given,
@@ -417,7 +416,7 @@ impl fmt::Display for UpError {
                 control_id,
             } => write!(
                 f,
-                "`control` of workspace.yaml at origin/HEAD of {} names {}, whose url {} gives the identifier {}, but the URL given to wd up gives {}; fix `control` or that url in your clone of the control, or give wd up the URL of the control",
+                "`control` of workspace.yaml at origin/HEAD of {} names {}, whose url {} gives the identifier {}, but the URL given to wd up gives {}; fix `control` or that url in workspace.yaml, or give wd up the URL of the control",
                 quote(url),
                 quote(control),
                 quote(control_url),

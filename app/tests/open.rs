@@ -509,7 +509,7 @@ fn without_a_running_container_of_this_root_open_stops_and_starts_nothing() {
         let text = host.stops(&["demo", "work"]);
         assert_eq!(
             text,
-            "wd: error: the workspace \"demo\" has no running container of this root; run wd up demo first, which wd open does not do for you\n"
+            "wd: error: the workspace \"demo\" has no running container of this root; run wd up demo first\n"
         );
     }
     assert!(host.exec_calls().is_empty());

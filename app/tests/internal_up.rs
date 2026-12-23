@@ -696,7 +696,7 @@ fn a_bare_of_the_control_with_another_identifier_and_a_worktree_stops_naming_bot
                 "the bare of the control repo \"control\" has another origin than the URL that the host gave",
                 &format!("the bare has the origin:\nwd: error:   {found}"),
                 "the URL that the host gave has the identifier:\nwd: error:   \"github.com/me/control\"",
-                "save the work of the worktrees of repos/control.git in this container, remove the bare, and run wd up on the host\nwd: error: running wd up alone stops here again",
+                "save the work of the worktrees of repos/control.git in this container, remove the bare, and run wd up on the host",
             ],
         );
         assert!(!text.contains("cannot reach"), "{text}");
@@ -1185,7 +1185,7 @@ fn a_bare_of_a_repo_with_another_identifier_and_a_worktree_stops_naming_the_repo
             "the bare of the repo \"app\" has another origin than workspace.yaml gives the repo",
             "the bare has the origin:\nwd: error:   \"github.com/me/control\"",
             "the url of the repo in workspace.yaml has the identifier:\nwd: error:   \"github.com/me/app\"",
-            "save the work of the worktrees of repos/app.git in this container, remove the bare, and run wd up on the host\nwd: error: running wd up alone stops here again",
+            "save the work of the worktrees of repos/app.git in this container, remove the bare, and run wd up on the host",
         ],
     );
     assert!(!text.contains("wd up demo on the host again"), "{text}");
@@ -1716,7 +1716,11 @@ fn a_locked_worktree_whose_directory_is_gone_is_in_the_way_until_it_is_unlocked(
     fs::remove_dir_all(&worktree).unwrap();
     let text = assert_not_made(
         &container.up(&sha),
-        &[shown, "its directory is missing", "git worktree unlock"],
+        &[
+            shown,
+            "its directory is missing",
+            "remove that worktree from",
+        ],
     );
     assert!(text.contains("repos/app.git"), "{text}");
     assert!(!worktree.exists());

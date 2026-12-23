@@ -447,7 +447,7 @@ fn inside_a_container_it_runs_only_on_the_host() {
         .unwrap();
     assert_fails(
         &out,
-        "wd: error: `wd init` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host, or unset WD_WORKSPACE if this is the host\n",
+        "wd: error: `wd init` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host\n",
     );
     assert!(!root.exists());
 }

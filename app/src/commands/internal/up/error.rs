@@ -69,13 +69,12 @@ pub enum InternalUpError {
 impl fmt::Display for InternalUpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InternalUpError::MissingArgument { what } => write!(
-                f,
-                "wd internal up is missing {what}\nit takes <name> <SHA> <control repo> <control URL>, which wd up on the host gives; run wd up on the host"
-            ),
+            InternalUpError::MissingArgument { what } => {
+                write!(f, "wd internal up is missing {what}\nrun wd up on the host")
+            }
             InternalUpError::BadArgument { what, reason } => write!(
                 f,
-                "the argument {what} of wd internal up is invalid\n{}\nwd up on the host gives it from workspace.yaml and the control, so run wd up again",
+                "the argument {what} of wd internal up is invalid\n{}\nrun wd up on the host again",
                 clip(reason, REASON_CLIP)
             ),
             InternalUpError::NameDiffers { given, workspace } => write!(
@@ -94,7 +93,7 @@ impl fmt::Display for InternalUpError {
             }
             InternalUpError::GitTooOld { printed, minimum } => write!(
                 f,
-                "the container's git is too old: git --version printed {}\nwd needs git {}.{} or newer, since git worktree list --porcelain -z needs it\ninstall a newer git in the Dockerfile or the image of the control, then run wd down and then wd up for this workspace on the host",
+                "the container's git is too old: git --version printed {}\nwd needs git {}.{} or newer\ninstall a newer git in the Dockerfile or the image of the control, then run wd down and then wd up for this workspace on the host",
                 quote(&clip(printed, CLIP)),
                 minimum.0,
                 minimum.1
@@ -110,7 +109,7 @@ impl fmt::Display for InternalUpError {
                 found,
             } => write!(
                 f,
-                "the bare of the control repo {} has another origin than the URL that the host gave\nthe bare has the origin:\n{}\nthe URL that the host gave has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
+                "the bare of the control repo {} has another origin than the URL that the host gave\nthe bare has the origin:\n{}\nthe URL that the host gave has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host",
                 quote(repo),
                 fit("  ", found),
                 fit("  ", &quote(expected)),
@@ -122,7 +121,7 @@ impl fmt::Display for InternalUpError {
                 found,
             } => write!(
                 f,
-                "the bare of the repo {} has another origin than workspace.yaml gives the repo\nthe bare has the origin:\n{}\nthe url of the repo in workspace.yaml has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host\nrunning wd up alone stops here again",
+                "the bare of the repo {} has another origin than workspace.yaml gives the repo\nthe bare has the origin:\n{}\nthe url of the repo in workspace.yaml has the identifier:\n{}\nsave the work of the worktrees of repos/{}.git in this container, remove the bare, and run wd up on the host",
                 quote(repo),
                 fit("  ", found),
                 fit("  ", &quote(expected)),

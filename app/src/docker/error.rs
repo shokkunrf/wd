@@ -80,7 +80,7 @@ impl fmt::Display for DockerError {
             ),
             DockerError::NoRunningContainer { name } => write!(
                 f,
-                "the workspace {} has no running container of this root; run wd up {} first, which wd open does not do for you",
+                "the workspace {} has no running container of this root; run wd up {} first",
                 quote(name),
                 escape(name)
             ),

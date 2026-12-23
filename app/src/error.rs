@@ -286,10 +286,7 @@ impl fmt::Display for Error {
                         quote(name)
                     )?;
                 }
-                write!(
-                    f,
-                    "wd up with a URL stops until these are fixed, since it must read every workspace to know whether the control is already brought up"
-                )
+                write!(f, "wd up with a URL stops until these are fixed")
             }
             Error::NotMaterialized { name } => write!(
                 f,

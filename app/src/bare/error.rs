@@ -70,7 +70,7 @@ impl BareError {
             repo: repo.to_owned(),
             path: path.to_owned(),
             reason: format!(
-                "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit",
+                "a stale entry there is detached at the commit {}\nthe base {} does not have it, so forgetting the entry would lose the commit; make a branch at it first to keep it",
                 quote(head),
                 quote(&clip(base, CLIP))
             ),
@@ -103,7 +103,7 @@ impl fmt::Display for BareError {
                 retry,
             } => write!(
                 f,
-                "the branch {} of the repo {} is checked out in another worktree, so the new worktree cannot take it\nthe other worktree is {}\nremove or move it with git worktree remove or git worktree move on repos/{}.git, and run {retry} again",
+                "the branch {} of the repo {} is checked out in another worktree, so the new worktree cannot take it\nthe other worktree is {}\ncheck out another branch there, or remove that worktree from repos/{}.git, and run {retry} again",
                 quote(&clip(branch, CLIP)),
                 quote(repo),
                 quote_path(path),
@@ -116,7 +116,7 @@ impl fmt::Display for BareError {
                 retry,
             } => write!(
                 f,
-                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nmove what is there with git worktree move, or remove it with git worktree remove, on repos/{}.git\nunlock it first with git worktree unlock if it is locked, push or merge the commits that stay on its branch, and run {retry} again",
+                "the worktree of the repo {} cannot be made at its path\nthe path is {}\n{reason}\nremove that worktree from repos/{}.git, and run {retry} again",
                 quote(repo),
                 quote_path(path),
                 escape(repo)

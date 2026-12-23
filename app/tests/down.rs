@@ -665,7 +665,7 @@ fn a_running_container_of_other_generated_files_stops_down_before_anything_is_re
                 workspace.display(),
                 workspace.join(".devcontainer/devcontainer.json").display()
             ),
-            "then run wd down demo --force, since running it again stops the same way".to_owned(),
+            "then run wd down demo --force".to_owned(),
             "the containers:".to_owned(),
             "> 2c3d".to_owned(),
         ]

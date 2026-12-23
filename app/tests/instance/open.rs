@@ -231,12 +231,11 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_before_anything
             "\"wt/work\"",
             "\"app\"",
             "push the branch to origin, where it becomes the base",
-            "lost for good",
             "run wd open again",
         ],
     );
     assert!(!text.contains("pull request"), "{text}");
-    assert_eq!(text.lines().count(), 4, "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
     assert!(!container.instance_dir("work").exists());
     for (repo, _) in REPOS {
         assert_eq!(container.worktrees(repo), Vec::<String>::new());
@@ -712,7 +711,7 @@ fn a_long_invalid_instance_or_repo_name_is_shown_cut() {
         let text = assert_stops(&container.open(&args), &["is not a canonical name"]);
         assert!(text.contains(&format!("{}...", "X".repeat(60))), "{text}");
         assert!(!text.contains(&"X".repeat(61)), "{text}");
-        assert_eq!(text.lines().count(), 4, "{text}");
+        assert_eq!(text.lines().count(), 3, "{text}");
     }
     assert!(!container.root().join("instances").exists());
 }
@@ -831,7 +830,7 @@ fn every_repo_that_stops_the_open_is_named_at_once_and_nothing_is_made() {
             "origin of the repo \"tool\" has no branch \"gone\"",
         ],
     );
-    assert_eq!(text.lines().count(), 10, "{text}");
+    assert_eq!(text.lines().count(), 9, "{text}");
     assert!(!container.root().join("instances").exists());
     assert!(!container.git_log().contains("worktree add"));
     assert!(!container.git_log().contains("worktree remove"));
@@ -1071,7 +1070,7 @@ fn a_locked_entry_at_the_path_is_in_the_way_and_is_not_removed() {
         &[
             shown,
             "does not prune",
-            "git worktree unlock",
+            "remove that worktree from repos/app.git",
             "run wd open again",
         ],
     );

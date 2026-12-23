@@ -29,11 +29,11 @@ impl fmt::Display for InternalOpenError {
         match self {
             InternalOpenError::MissingOpenArgument { what } => write!(
                 f,
-                "wd internal open is missing {what}\nit takes <instance> <purpose> [<repo>=pr:<N>...], which wd open on the host gives"
+                "wd internal open is missing {what}: wd internal open <instance> <purpose> [<repo>=pr:<N>...]"
             ),
             InternalOpenError::BadOpenArgument { what, reason } => write!(
                 f,
-                "the argument {what} of wd internal open is invalid\n{}\nwd open on the host gives it, so run wd open again with a valid one",
+                "the argument {what} of wd internal open is invalid\n{}",
                 fit_lines("", reason)
             ),
             InternalOpenError::RefsUnsupported { refs } => {

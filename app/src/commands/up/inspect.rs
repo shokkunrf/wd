@@ -439,9 +439,7 @@ fn host_references(text: &str, pos: Pos, problems: &mut Vec<Error>) {
     if let Some((_, reference)) = found {
         problems.push(Error::new(
             pos,
-            format!(
-                "the string has {reference}, which depends on the host; remove it, so that the generated files are the same on every host"
-            ),
+            format!("the string has {reference}, which depends on the host; remove it"),
         ));
     }
 }
@@ -709,13 +707,13 @@ mod tests {
             assert_eq!(
                 one(&format!("{{\"image\": \"a\", \"name\": \"{text}\"}}")),
                 format!(
-                    "line 1, column 24: the string has {reference}, which depends on the host; remove it, so that the generated files are the same on every host"
+                    "line 1, column 24: the string has {reference}, which depends on the host; remove it"
                 )
             );
             assert_eq!(
                 one(&format!("{{\"image\": \"a\", \"{text}\": 1}}")),
                 format!(
-                    "line 1, column 16: the string has {reference}, which depends on the host; remove it, so that the generated files are the same on every host"
+                    "line 1, column 16: the string has {reference}, which depends on the host; remove it"
                 )
             );
         }
@@ -724,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             one("{\"image\": \"a\", \"x\": [{\"y\": \"${env:A}\"}]}"),
-            "line 1, column 28: the string has ${env:, which depends on the host; remove it, so that the generated files are the same on every host"
+            "line 1, column 28: the string has ${env:, which depends on the host; remove it"
         );
     }
 

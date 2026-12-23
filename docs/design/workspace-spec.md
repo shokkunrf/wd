@@ -211,12 +211,12 @@ controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、
 
 | 順 | 命令 | 判定 |
 | --- | --- | --- |
-| 1 | `refs/remotes/origin/`のrefの本数を見る | 1本も無ければ「originが空」というエラーにし、workspace.yamlを作ってpushするよう案内する |
+| 1 | `refs/remotes/origin/`のrefの本数を見る | 1本も無ければ「originが空」というエラーにし、workspace.yamlと`.devcontainer/devcontainer.json`をpushするよう案内する |
 | 2 | `git --git-dir=<controlのコピー> rev-parse origin/HEAD`で、`origin/HEAD`が指すcommitのSHAを`<SHA>`として取る。以降の読み出しはすべてこの`<SHA>`から行う | `origin/HEAD`が解決できなければ「`origin/HEAD`にworkspace.yamlが無い」というエラーにする |
 | 3 | `git --git-dir=<controlのコピー> ls-tree <SHA> -- workspace.yaml` | 出力が0行なら「`origin/HEAD`にworkspace.yamlが無い」というエラーにする。modeが`100644`でなければ「validateを通らない」というエラーにし、modeを表示する |
 | 4 | `git --git-dir=<controlのコピー> cat-file blob <SHA>:workspace.yaml` | 内容をvalidateに渡す |
 
-`git show`は使わない。「`origin/HEAD`にworkspace.yamlが無い」というエラーにするときは、診断として`refs/remotes/origin/`の各ブランチに`ls-tree`でworkspace.yamlがあるかを見る。あれば「PRをマージする」、無ければ「自分のcloneで`wd set`しcommit・push」を案内する。診断で読んだ内容は適用しない。
+`git show`は使わない。「`origin/HEAD`にworkspace.yamlが無い」というエラーにするときは、診断として`refs/remotes/origin/`の各ブランチに`ls-tree`でworkspace.yamlがあるかを見る。あれば「PRをマージする」、無ければ「既定ブランチに足す」を案内する。診断で読んだ内容は適用しない。
 
 ### `.devcontainer/`の読み出し
 
@@ -686,7 +686,7 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 - 場所の判定は環境変数`WD_WORKSPACE`の有無だけで行う。あればコンテナの中、無ければホストである。
 - `WD_WORKSPACE`は場所の判定にだけ使い、信頼の判定には使わない。値は名前の書式に合うかを検査し、合わなければ、`down`してから`up`で生成物を作り直すよう案内してエラーにする。
 - `WD_WORKSPACE`は生成composeの`environment:`がコンテナに渡す。ホストは`WD_WORKSPACE`をexportしない。
-- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにし、ホストなら`WD_WORKSPACE`を外すよう案内する。`wd internal`をホストで打つと、動詞を示してエラーにする。
+- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにする。`wd internal`をホストで打つと、動詞を示してエラーにする。
 - `wd internal`の基準のディレクトリは`/workspaces/$WD_WORKSPACE`に固定する。`$WD_ROOT`と`~/.config/wd/`を読まない。
 - コンテナの中の`set`と、`internal up`を除く`wd internal`の各動詞は、controlのリポ名を`/workspaces/$WD_WORKSPACE/.wd/workspace.yaml`の`control:`から取る。`internal up`は引数で受け、[`internal up`](#internal-up)の手順12でこのファイルをコピーする。
 - ホスト専用のコマンドとホストの`set`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、[配置](#配置)を見る。`validate`はrootを使わない。ホストの`set`はrootが解決できないときも書ける。[set](#set)を見る。
@@ -1338,7 +1338,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 11. 除去の対象のリポについて、各instanceの`repos/<リポ名>/`を`git worktree remove`で外し、`git worktree prune`を打ち、`repos/<リポ名>.git`を消す。
 12. 読んだworkspace.yamlを`.wd/workspace.yaml`にコピーする。`internal open`はこれを読む。
 
-手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。対処は、コンテナの中でそのbareのworktreeの作業を保存し、bareを消してから`wd up <呼び名>`を打つことである。打ち直すだけでは同じところでエラーになる。
+手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。対処は、コンテナの中でそのbareのworktreeの作業を保存し、bareを消してから`wd up <呼び名>`を打つことである。
 
 除去の対象のbareを消す前に、手順8と、bareを消す直前の2回、そのbareの`git worktree list --porcelain`を読み、bare自身のほかにworktreeが残っていれば消さずにエラーにし、そのパスを示す。名前が書式に合わずに飛ばしたディレクトリや、`instances/`の外のworktreeを壊さないためである。消す直前には未pushの検査もやり直す。`locked initializing`のworktreeは、dirtyを検査せずに外す。そこで作ったcommitは、bareの未pushの検査の対象になる。worktreeのパスに、そのbareのworktreeでないものがあれば、消さずにエラーにする。bareを消す途中で強制終了されると、壊れたbareが残ることがある。次の`internal up`がそのbareでエラーになったら、人が消す。worktreeを外す途中で強制終了されて残ったディレクトリも、人が消す。手順8の検査の前に強制終了されたときも同じエラーになるので、消す前に、`git status`が示すのが削除だけであることを確かめる。`config.lock`が残ったbareは、`config.lock`だけを人が消せば、次の`internal up`が続きを行う。
 

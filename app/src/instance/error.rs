@@ -52,7 +52,7 @@ impl fmt::Display for InstanceError {
                 retry,
             } => write!(
                 f,
-                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\npush the branch to origin, where it becomes the base, or rename it in repos/{}.git, and run {retry} again\ndo not remove the branch while its commits are needed, since they are not on origin, the bare keeps no reflog, and they are lost for good",
+                "the branch {} of the repo {} has commits that its base lacks\nthose commits are not in {}, so the branch cannot be moved to the base of the new worktree\npush the branch to origin, where it becomes the base, or rename it in repos/{}.git, and run {retry} again",
                 quote(&clip(branch, CLIP)),
                 quote(repo),
                 quote(&clip(base, CLIP)),
