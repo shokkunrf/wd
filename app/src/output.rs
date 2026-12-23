@@ -166,8 +166,17 @@ const BLOCK_WIDTH: usize = 200;
 
 /// Lines that the host did not write, each behind `> ` without control characters, within 20 lines of 200 characters.
 pub fn quote_block(lines: &[String]) -> String {
+    let mut out = quote_lines(&lines[..lines.len().min(BLOCK_LINES)]);
+    if lines.len() > BLOCK_LINES {
+        out.push_str("(the rest is omitted)\n");
+    }
+    out
+}
+
+/// Like `quote_block` without a limit on the number of lines, for what is of no use in part.
+pub fn quote_lines(lines: &[String]) -> String {
     let mut out = String::new();
-    for line in lines.iter().take(BLOCK_LINES) {
+    for line in lines {
         let clean = sanitize(line);
         out.push_str("> ");
         out.extend(clean.chars().take(BLOCK_WIDTH));
@@ -175,9 +184,6 @@ pub fn quote_block(lines: &[String]) -> String {
             out.push_str(LINE_CUT);
         }
         out.push('\n');
-    }
-    if lines.len() > BLOCK_LINES {
-        out.push_str("(the rest is omitted)\n");
     }
     out
 }
@@ -251,6 +257,7 @@ mod tests {
         assert_eq!(block.lines().count(), 21);
         assert!(block.ends_with("> 19\n(the rest is omitted)\n"));
         assert_eq!(quote_block(&many[..20]).lines().count(), 20);
+        assert_eq!(quote_lines(&many).lines().count(), 21);
     }
 
     #[test]

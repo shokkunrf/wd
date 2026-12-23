@@ -70,6 +70,7 @@ fn run(args: Vec<OsString>) -> Result<ExitCode, Error> {
         }
         Some(Value(command)) => {
             let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
+                Some("delete") => ("delete", commands::delete::RUNS, commands::delete::run),
                 Some("down") => ("down", commands::down::RUNS, commands::down::run),
                 // The only command whose status is not that of wd.
                 Some("exec") => {

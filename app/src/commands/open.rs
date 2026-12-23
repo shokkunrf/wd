@@ -68,10 +68,7 @@ fn logged_in(name: &Name, place: &Place) -> Result<(), Error> {
     }
     let name = name.as_str().to_owned();
     let status = logged.status.to_string();
-    let stdout: Vec<Untrusted> = String::from_utf8_lossy(&logged.stdout)
-        .lines()
-        .map(|line| Untrusted::new(line.to_owned()))
-        .collect();
+    let stdout = exec::lines(&logged.stdout);
     let stderr: Vec<Untrusted> = logged.stderr.into_iter().map(Untrusted::new).collect();
     let exec_failed = matches!(logged.status.code(), Some(126 | 127))
         || stdout.iter().chain(&stderr).any(|line| {

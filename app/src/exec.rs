@@ -10,7 +10,7 @@ use crate::exec::error::ExecError;
 use crate::instance;
 use crate::lock;
 use crate::name::Name;
-use crate::output::{self, Untrusted, shell_word};
+use crate::output::{self, TAIL_CUT, Untrusted, shell_word};
 use crate::process::{self, Begun, Logged};
 use crate::root::Root;
 
@@ -199,6 +199,59 @@ pub fn make(
     Err(failed(workspace, verb, instance, logged))
 }
 
+/// Runs `wd internal <verb>` with `args`, which ends or changes `instance`, and shows what it wrote.
+pub fn told(
+    workspace: &Name,
+    place: &Place,
+    verb: &'static str,
+    instance: &Name,
+    args: &[&str],
+) -> Result<(), Error> {
+    let mut command = [CONTAINER_WD, "internal", verb].map(OsStr::new).to_vec();
+    command.extend(args.iter().map(OsStr::new));
+    let logged = run(workspace, place, &command, &[])?;
+    if !logged.status.success() {
+        return Err(failed(workspace, verb, instance, logged));
+    }
+    show(logged);
+    Ok(())
+}
+
+/// Shows what a run in the container wrote behind `> `, all of its standard output included.
+pub fn show(logged: Logged) {
+    let stderr: Vec<Untrusted> = logged.stderr.into_iter().map(Untrusted::new).collect();
+    let mut block = output::quote_block(&shown(&stderr));
+    if !block.is_empty() {
+        if logged.stderr_cut {
+            block.push_str(TAIL_CUT);
+        }
+        show_block("what it wrote to its standard error", &block);
+    }
+    let block = output::quote_lines(&shown(&lines(&logged.stdout)));
+    if !block.is_empty() {
+        show_block("what it wrote to its standard output", &block);
+    }
+}
+
+fn shown(lines: &[Untrusted]) -> Vec<String> {
+    lines
+        .iter()
+        .map(Untrusted::sanitized)
+        .filter(|line| !line.trim().is_empty())
+        .collect()
+}
+
+fn show_block(heading: &str, block: &str) {
+    output::notice(&format!("{heading}:\n{}", block.trim_end()));
+}
+
+pub fn lines(bytes: &[u8]) -> Vec<Untrusted> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(|line| Untrusted::new(line.to_owned()))
+        .collect()
+}
+
 /// Why a run of `wd internal <verb>` for `instance` that stopped did so.
 fn failed(workspace: &Name, verb: &'static str, instance: &Name, logged: Logged) -> Error {
     Error::DevcontainerExec(ExecError::InternalFailed {
@@ -208,10 +261,7 @@ fn failed(workspace: &Name, verb: &'static str, instance: &Name, logged: Logged)
         status: logged.status.to_string().into(),
         stderr: logged.stderr.into_iter().map(Untrusted::new).collect(),
         stderr_cut: logged.stderr_cut,
-        stdout: String::from_utf8_lossy(&logged.stdout)
-            .lines()
-            .map(|line| Untrusted::new(line.to_owned()))
-            .collect(),
+        stdout: lines(&logged.stdout),
     })
 }
 

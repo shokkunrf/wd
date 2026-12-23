@@ -1434,3 +1434,111 @@ fn an_open_of_a_workspace_without_an_agent_makes_nothing_and_tells_of_new_and_ex
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(host.commands(), ["/usr/local/wd/wd internal new work"]);
 }
+
+#[test]
+fn delete_calls_internal_delete_in_the_container_and_shows_what_it_wrote() {
+    let host = Host::new("delete");
+    host.workspace("demo");
+    host.running("demo");
+    host.answers("wd-delete", "wd: the instance \"work\" is deleted\n", "", 0);
+    for (args, command) in [
+        (
+            &["demo", "work"][..],
+            "/usr/local/wd/wd internal delete work",
+        ),
+        (
+            &["demo", "work", "--force"],
+            "/usr/local/wd/wd internal delete work --force",
+        ),
+        (
+            &["--force", "demo", "work"],
+            "/usr/local/wd/wd internal delete work --force",
+        ),
+    ] {
+        let out = host.command_of("delete", args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert!(out.stdout.is_empty());
+        assert_eq!(
+            stderr(&out),
+            "wd: what it wrote to its standard error:\nwd: > wd: the instance \"work\" is deleted\n"
+        );
+        assert_eq!(host.commands().last().unwrap(), command);
+    }
+}
+
+#[test]
+fn a_delete_that_cannot_be_done_stops_and_calls_nothing_more() {
+    let host = Host::new("delete-stops");
+    host.workspace("demo");
+    host.running("demo");
+    let stops = |args: &[&str]| {
+        let out = host.command_of("delete", args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(out.stdout.is_empty());
+        stderr(&out)
+    };
+    for (args, part) in [
+        (
+            &["demo"][..],
+            "wd delete needs the name of an instance: wd delete <name> <instance>",
+        ),
+        (&["demo", "work", "--all"], "--all"),
+        (&["demo", "app#1"], "app#1"),
+        (&["demo", "work", "other"], "takes one instance name"),
+    ] {
+        let text = stops(args);
+        assert!(text.contains(part), "{text}");
+    }
+    host.containers(&[]);
+    for args in [&["demo", "work"][..], &["demo", "work", "--force"]] {
+        assert!(stops(args).contains("wd up demo"));
+    }
+    assert!(host.exec_calls().is_empty());
+    host.running("demo");
+    host.answers("wd-delete", "wd: error: NOTES.md is not empty\n", "", 1);
+    let text = stops(&["demo", "work"]);
+    assert!(
+        first_line(&text).ends_with("; its output below shows the cause"),
+        "{text}"
+    );
+    assert!(
+        text.contains("> wd: error: NOTES.md is not empty"),
+        "{text}"
+    );
+}
+
+#[test]
+fn delete_shows_every_command_that_brings_a_branch_back() {
+    let host = Host::new("delete-back");
+    host.workspace("demo");
+    host.running("demo");
+    let commands: String = (0..30).map(|n| format!("git -C r{n}\n")).collect();
+    for status in [0, 1] {
+        host.answers("wd-delete", "", &commands, status);
+        let out = host
+            .command_of("delete", &["demo", "work", "--force"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status));
+        let text = stderr(&out);
+        for n in 0..30 {
+            assert!(text.contains(&format!("> git -C r{n}\n")), "{n}: {text}");
+        }
+    }
+}
+
+#[test]
+fn delete_inside_the_container_stops_and_tells_of_internal_delete() {
+    let host = Host::new("delete-inside");
+    let out = host
+        .command_of("delete", &["demo", "work"])
+        .env("WD_WORKSPACE", "demo")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("wd internal delete <instance>"),
+        "{}",
+        stderr(&out)
+    );
+}

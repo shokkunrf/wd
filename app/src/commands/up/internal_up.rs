@@ -6,7 +6,7 @@ use crate::commands::up::error::UpError;
 use crate::error::Error;
 use crate::exec::{self, CONTAINER_WD, Place};
 use crate::name::Name;
-use crate::output::{self, TAIL_CUT, Untrusted};
+use crate::output::{self, Untrusted};
 use crate::repo_url::RepoUrl;
 
 /// The data that `wd internal up` gets, which the container checks again.
@@ -35,42 +35,15 @@ pub(super) fn run(workspace: &Name, place: &Place, call: &Call) -> Result<(), Er
         OsStr::new(call.control_url.as_str()),
     ];
     let logged = exec::run(workspace, place, &command, &[])?;
-    let stdout: Vec<Untrusted> = String::from_utf8_lossy(&logged.stdout)
-        .lines()
-        .map(|line| Untrusted::new(line.to_owned()))
-        .collect();
-    let stderr: Vec<Untrusted> = logged.stderr.into_iter().map(Untrusted::new).collect();
     if logged.status.success() {
-        show(
-            "what it wrote to its standard error",
-            &stderr,
-            logged.stderr_cut,
-        );
-        show("what it wrote to its standard output", &stdout, false);
+        exec::show(logged);
         return Ok(());
     }
     Err(Error::Up(UpError::InternalUp {
         name: workspace.as_str().to_owned(),
         status: logged.status.to_string(),
-        stderr,
         stderr_cut: logged.stderr_cut,
-        stdout,
+        stdout: exec::lines(&logged.stdout),
+        stderr: logged.stderr.into_iter().map(Untrusted::new).collect(),
     }))
-}
-
-/// Writes `lines` as a block under `heading`, or nothing when there is none.
-fn show(heading: &str, lines: &[Untrusted], cut: bool) {
-    let lines: Vec<String> = lines
-        .iter()
-        .map(Untrusted::sanitized)
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    if lines.is_empty() {
-        return;
-    }
-    let mut text = format!("{heading}:\n{}", output::quote_block(&lines));
-    if cut {
-        text.push_str(TAIL_CUT);
-    }
-    output::notice(text.trim_end());
 }

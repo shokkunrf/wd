@@ -21,7 +21,9 @@ use crate::exec::error::ExecError;
 use crate::fs::{DirError, ReadError, WriteError};
 use crate::instance::error::InstanceError;
 use crate::location::error::LocationError;
-use crate::output::{CLIP, TAIL_CUT, Untrusted, clip, escape, fit, fit_lines, quote, quote_block};
+use crate::output::{
+    CLIP, TAIL_CUT, Untrusted, clip, escape, fit, fit_lines, quote, quote_block, quote_lines,
+};
 use crate::root::error::RootError;
 use crate::yaml;
 
@@ -326,7 +328,12 @@ pub fn write_output(
         }
     }
     if !stdout.is_empty() {
-        write!(f, "\nits standard output:\n{}", block(stdout))?;
+        let lines: Vec<String> = stdout.iter().map(Untrusted::sanitized).collect();
+        write!(
+            f,
+            "\nits standard output:\n{}",
+            quote_lines(&lines).trim_end()
+        )?;
     }
     Ok(())
 }
