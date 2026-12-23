@@ -66,6 +66,27 @@ pub fn read_nofollow(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, ReadErr
     read_open(file, limit).map(Some)
 }
 
+/// Opens the regular file at `path` without following a symlink there, and makes it empty when it is absent.
+#[allow(clippy::disallowed_methods)]
+pub fn open_or_create(path: &Path) -> Result<File, ReadError> {
+    let opened = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path);
+    let file = match opened {
+        Ok(file) => file,
+        Err(err) if err.raw_os_error() == Some(libc::ELOOP) => return Err(ReadError::Symlink),
+        Err(err) => return Err(ReadError::Io(err)),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(ReadError::NotRegular);
+    }
+    Ok(file)
+}
+
 fn read_open(file: File, limit: u64) -> Result<Vec<u8>, ReadError> {
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -426,12 +447,6 @@ pub fn write_replace(path: &Path, bytes: &[u8], mode: u32) -> Result<(), WriteEr
     file.set_permissions(std::fs::Permissions::from_mode(mode))
         .map_err(WriteError::Io)?;
     std::fs::rename(&temp, path).map_err(WriteError::Io)
-}
-
-/// Renames `from` to `to`, which an empty directory may be at, without following a symlink at either.
-#[allow(clippy::disallowed_methods)]
-pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::rename(from, to)
 }
 
 /// Removes a regular file that is there, without following a symlink.

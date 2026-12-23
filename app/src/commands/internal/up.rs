@@ -2,24 +2,26 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use crate::bare::error::BareError;
-use crate::bare::{Bare, Listed, Origin, same_path};
+use crate::bare::{self, Bare, Lack, Listed, Origin, Worktree, same_path};
 use crate::commands::internal::up::error::InternalUpError;
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::executable;
 use crate::fs::{self, Kind};
 use crate::git_version;
+use crate::instance;
 use crate::instance::error::InstanceError;
-use crate::instance::{self, Instance};
 use crate::location::{self, Runs};
+use crate::lock::Lock;
 use crate::name::Name;
 use crate::output::{self, CLIP, clip, quote};
 use crate::process;
 use crate::repo_url::RepoUrl;
 use crate::token;
-use crate::workspace::{self, Workspace};
+use crate::workspace::{self, Repo, Workspace};
 
 pub mod error;
 
@@ -37,6 +39,8 @@ const MIN_GIT: (u32, u32) = (2, 36);
 
 /// The command that the user runs again after a stop.
 const RETRY: &str = "wd up";
+/// The most lines about worktrees that were not made, which leaves room for others in the lines that the host shows.
+const TOLD_LINES: usize = 16;
 
 /// The four arguments, each checked in its format.
 struct Args {
@@ -62,9 +66,11 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     check_git_version()?;
     check_socket()?;
     let root = location::container_root(&workspace);
+    // Held to the end, so that an instance that is listed below is not one that another run is still making.
+    let lock = Lock::take(&root)?;
     let control = control_bare(&root, &args)?;
     let (declared, bytes) = read_workspace(&control, &args)?;
-    let mut listing = instance::list(&root)?;
+    let listing = instance::list(&root)?;
     for skipped in &listing.skipped {
         output::notice(&format!(
             "the entry {} of instances/ is left alone: {}",
@@ -74,9 +80,8 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let removed = removed_repos(&root, &declared)?;
     check_saved(&root, &removed, &listing.instances)?;
     set_up_bares(&root, &declared, &control)?;
-    add_worktrees(&root, &declared, &mut listing.instances)?;
-    remove_leftovers(&root)?;
-    remove_repos(&root, &removed, &mut listing.instances)?;
+    add_worktrees(&lock, &root, &declared, &listing.instances)?;
+    remove_repos(&lock, &root, &removed, &listing.instances)?;
     copy_workspace_yaml(&root, &bytes)
 }
 
@@ -115,7 +120,6 @@ fn removed_repos(root: &Path, declared: &Workspace) -> Result<Vec<Name>, Error> 
                     removed.push(repo);
                 }
             }
-            _ if kind == Kind::Dir && Bare::leftover_repo(&entry).is_some() => {}
             _ => output::notice(&format!(
                 "the entry {} of repos/ is not the bare repo of a repo and is left alone",
                 quote(&entry.to_string_lossy())
@@ -149,8 +153,8 @@ impl Unsaved {
     }
 }
 
-/// Step 8, the second part: none of the removed repos has a change in a worktree, a commit that only the bare has, a worktree of the bare that is not one of the instances that were read, or a locked worktree.
-fn check_saved(root: &Path, removed: &[Name], instances: &[Instance]) -> Result<(), Error> {
+/// Step 8, the second part: none of the removed repos has a change in a worktree, a commit that only the bare has, a worktree of the bare that is not one of the instances, or a locked worktree.
+fn check_saved(root: &Path, removed: &[Name], instances: &[Name]) -> Result<(), Error> {
     let mut found = Unsaved::default();
     for repo in removed {
         look_for_unsaved(root, repo, instances, &mut found)?;
@@ -161,29 +165,37 @@ fn check_saved(root: &Path, removed: &[Name], instances: &[Instance]) -> Result<
 fn look_for_unsaved(
     root: &Path,
     repo: &Name,
-    instances: &[Instance],
+    instances: &[Name],
     found: &mut Unsaved,
 ) -> Result<(), Error> {
     let bare = Bare::new(root, repo, RETRY);
+    let listed = bare.worktrees()?;
     let mut known = Vec::new();
     for instance in instances {
-        let worktree = instance.worktree(root, repo);
-        if exists(&worktree)? && bare.is_dirty(&worktree)? {
-            found.dirty.push((
-                repo.as_str().to_owned(),
-                instance.name().as_str().to_owned(),
-            ));
+        let worktree = instance::worktree(root, instance, repo);
+        match bare::lack_at(&listed, &worktree) {
+            None => {
+                if bare.is_dirty(&worktree)? {
+                    found
+                        .dirty
+                        .push((repo.as_str().to_owned(), instance.as_str().to_owned()));
+                }
+            }
+            Some(Lack::Unfinished) => bare.check_unfinished(&worktree)?,
+            Some(Lack::Absent | Lack::Gone) => check_free(root, repo, &listed, &worktree)?,
         }
         known.push(worktree);
     }
-    if bare.has_unpushed(&bases(instances, repo).iter().collect::<Vec<_>>())? {
+    if bare.has_unpushed()? {
         found.unpushed.push(repo.as_str().to_owned());
     }
-    for worktree in bare.worktrees()? {
+    for worktree in listed {
+        let of_instance = known.iter().any(|path| same_path(path, &worktree.path));
+        if worktree.unfinished && of_instance {
+            continue;
+        }
         // A locked worktree stays whoever it is of, since git will not remove it, and a stop after other worktrees are removed would be a partial removal.
-        if worktree.locked
-            || (!worktree.prunable && !known.iter().any(|path| same_path(path, &worktree.path)))
-        {
+        if worktree.locked || (!worktree.prunable && !of_instance) {
             found
                 .worktrees
                 .push((repo.as_str().to_owned(), worktree.path));
@@ -192,165 +204,170 @@ fn look_for_unsaved(
     Ok(())
 }
 
-/// The commits that the instances made the worktrees of `repo` from, which are not work of anyone.
-fn bases(instances: &[Instance], repo: &Name) -> Vec<CommitId> {
-    instances
-        .iter()
-        .filter_map(|instance| instance.lock.sha(repo).cloned())
-        .collect()
-}
-
-fn exists(path: &Path) -> Result<bool, Error> {
-    fs::entry_exists(path).map_err(|err| Error::Filesystem {
-        action: "check",
+/// Stops when something is at `path`, where the bare of `repo` has no worktree that can be used, apart from an empty directory. `git worktree repair` is not told while the bare has an unfinished worktree, since it changes every worktree of the bare and would make what a person put there look unfinished.
+fn check_free(root: &Path, repo: &Name, listed: &[Worktree], path: &Path) -> Result<(), Error> {
+    if !instance::exists(path)? || matches!(fs::list_dir(path), Ok(entries) if entries.is_empty()) {
+        return Ok(());
+    }
+    Err(Error::Bare(BareError::PathTaken {
+        repo: repo.as_str().to_owned(),
         path: path.to_owned(),
-        reason: err.to_string(),
-    })
+        renamed_in: (!listed.iter().any(|worktree| worktree.unfinished)).then(|| root.to_owned()),
+    }))
 }
 
-/// Whether something is at `path` that git would not make a worktree in, which is anything but an empty directory.
-fn taken(path: &Path) -> Result<bool, Error> {
-    Ok(exists(path)? && !matches!(fs::list_dir(path), Ok(entries) if entries.is_empty()))
+/// Removes the empty directory at `path`, if one is there, since git does not forget an entry while it is.
+fn remove_empty(path: &Path) -> Result<(), Error> {
+    match fs::remove_empty_dir(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::Filesystem {
+            action: "remove",
+            path: path.to_owned(),
+            reason: err.to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
-/// Step 10: each instance has a worktree of each repo that its instance.lock does not know, from `origin/<branch>` of `default_ref`, and the lock then has the commit. The lock is written after each worktree. A stop between the two leaves a worktree that the next run records in the lock when it is on the branch of the instance at a commit that origin has, and a directory that is gone since then leaves a stale entry, which is forgotten before the worktree is made again.
+/// Step 10: the worktrees that the instances lack are made. One that cannot be made is told with why and does not stop the rest.
 fn add_worktrees(
+    lock: &Lock,
     root: &Path,
     declared: &Workspace,
-    instances: &mut [Instance],
+    instances: &[Name],
 ) -> Result<(), Error> {
-    for instance in instances {
-        for repo in declared.repos() {
-            if instance.lock.has_sha(repo.name()) {
+    let mut not_made = Vec::new();
+    for repo in declared.repos() {
+        let bare = Bare::new(root, repo.name(), RETRY);
+        let listed = bare.worktrees()?;
+        for instance in instances {
+            let path = instance::worktree(root, instance, repo.name());
+            let Some(lack) = bare::lack_at(&listed, &path) else {
                 continue;
+            };
+            if let Err(err) = add_worktree(lock, root, &bare, repo, instance, &path, lack) {
+                not_made.push(format!(
+                    "the worktree of the repo {} in the instance {} was not made\n{}",
+                    quote(repo.name().as_str()),
+                    quote(instance.as_str()),
+                    indented(&err)
+                ));
             }
-            let bare = Bare::new(root, repo.name(), RETRY);
-            let base = format!("refs/remotes/origin/{}", repo.default_branch());
-            let sha = bare.resolve(&base)?.ok_or_else(|| {
-                Error::Instance(InstanceError::BaseMissing {
-                    repo: repo.name().as_str().to_owned(),
-                    branch: repo.default_branch().to_owned(),
-                    open: false,
-                })
-            })?;
-            let branch = format!("wt/{}", instance.name().as_str());
-            let path = instance.worktree(root, repo.name());
-            let in_the_way = |reason: String| {
-                Error::Bare(BareError::WorktreeInTheWay {
-                    repo: repo.name().as_str().to_owned(),
-                    path: path.clone(),
-                    reason,
-                    retry: RETRY,
-                })
-            };
-            // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again.
-            let listed = match bare.forget_stale_at(&path, &base)? {
-                Listed::StaleDetached(head) => {
-                    return Err(Error::Bare(BareError::stale_detached(
-                        repo.name().as_str(),
-                        &path,
-                        head.as_str(),
-                        &format!("origin/{}", repo.default_branch()),
-                        RETRY,
-                    )));
-                }
-                Listed::Live(worktree) => Some(worktree),
-                Listed::Free => None,
-            };
-            let sha = match listed {
-                Some(worktree) => {
-                    if fs::check_dir(&path).is_err() {
-                        return Err(in_the_way(
-                            "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
-                        ));
-                    }
-                    let expected = format!("refs/heads/{branch}");
-                    let head = match worktree.head {
-                        Some(head) if worktree.branch.as_deref() == Some(expected.as_str()) => head,
-                        _ => {
-                            return Err(in_the_way(format!(
-                                "a worktree that is not on the branch {} is there",
-                                quote(&branch)
-                            )));
-                        }
-                    };
-                    if !bare.is_ancestor(head.as_str(), &base)? {
-                        return Err(in_the_way(format!(
-                            "the worktree there has commits that {} does not have",
-                            quote(&clip(&format!("origin/{}", repo.default_branch()), CLIP))
-                        )));
-                    }
-                    head
-                }
-                None => {
-                    if taken(&path)? {
-                        return Err(in_the_way(
-                            "something that is not a worktree of the repo is there".to_owned(),
-                        ));
-                    }
-                    bare.add_worktree(
-                        &path,
-                        &branch,
-                        &sha,
-                        &format!("origin/{}", repo.default_branch()),
-                    )?;
-                    sha
-                }
-            };
-            instance.lock.add_sha(repo.name().clone(), sha);
-            instance.save(root)?;
         }
     }
+    tell(&not_made);
     Ok(())
 }
 
-/// Step 11, the first part: what an earlier run left of a bare that it was removing is removed.
-fn remove_leftovers(root: &Path) -> Result<(), Error> {
-    let dir = root.join("repos");
-    let entries = fs::list_dir(&dir).map_err(|err| Error::dir("list", &dir, err))?;
-    for (entry, kind) in entries {
-        if kind == Kind::Dir
-            && let Some(repo) = Bare::leftover_repo(&entry)
-        {
+fn indented(err: &Error) -> String {
+    let lines: Vec<String> = err
+        .to_string()
+        .lines()
+        .map(|line| format!("  {line}"))
+        .collect();
+    lines.join("\n")
+}
+
+/// Tells the first of the worktrees that were not made, in as many lines as the host shows, and counts the others.
+fn tell(not_made: &[String]) {
+    let mut lines = 0;
+    for (at, text) in not_made.iter().enumerate() {
+        lines += text.lines().count();
+        if at > 0 && lines > TOLD_LINES {
             output::notice(&format!(
-                "the entry {} of repos/ is what a stopped run left of the bare of the repo {}, and it is removed",
-                quote(&entry.to_string_lossy()),
-                quote(repo.as_str())
+                "{} more worktrees were not made; fix these and run {RETRY} again to see them",
+                not_made.len() - at
             ));
-            Bare::new(root, &repo, RETRY).remove_leftover()?;
+            return;
         }
+        output::notice(text);
     }
-    Ok(())
 }
 
-/// Step 11, the second part: the worktrees of the removed repos are taken out of every instance, then the bare is removed and the repo is taken out of every instance.lock. What step 8 checked is checked again before anything of the repo is removed and again before its bare is, since fetching and the other repos take time. The lock keeps the commit that each worktree was made from until the last check has passed, since a stop there must leave those commits counted as saved.
-fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Result<(), Error> {
+/// Makes the worktree of `repo` in the instance at `path`, which it lacks for `lack`. The local branch of the instance is checked out where it is when it has commits that the start lacks.
+fn add_worktree(
+    lock: &Lock,
+    root: &Path,
+    bare: &Bare,
+    repo: &Repo,
+    instance: &Name,
+    path: &Path,
+    lack: Lack,
+) -> Result<(), Error> {
+    let start = instance::start(bare, repo, instance)?.ok_or_else(|| {
+        Error::Instance(InstanceError::BaseMissing {
+            repo: repo.name().as_str().to_owned(),
+            branch: repo.default_branch().to_owned(),
+            open: false,
+        })
+    })?;
+    if lack != Lack::Unfinished {
+        check_free(root, repo.name(), &bare.worktrees()?, path)?;
+        remove_empty(path)?;
+    }
+    // An unfinished one is discarded here too: the run that was making it has ended, since this one has the lock.
+    match bare.forget_stale_at(lock, path, start.sha.as_str())? {
+        Listed::Free => {}
+        Listed::StaleDetached(head) => {
+            return Err(Error::Bare(BareError::stale_detached(
+                repo.name().as_str(),
+                path,
+                head.as_str(),
+                &start.origin_ref,
+                RETRY,
+            )));
+        }
+        Listed::Live => {
+            return Err(Error::Bare(BareError::WorktreeInTheWay {
+                repo: repo.name().as_str().to_owned(),
+                path: path.to_owned(),
+                reason: "git lists a worktree there, but its directory is missing, and git keeps the entry, for example because it is locked".to_owned(),
+                retry: RETRY,
+            }));
+        }
+    }
+    let branch = instance::branch(instance);
+    let local = bare.local_branch(&branch, start.sha.as_str())?;
+    bare.add_worktree(lock, path, &branch, &start.sha, &local)
+}
+
+/// Step 11: the worktrees of the removed repos are taken out of every instance, then the bare is removed. What step 8 checked is checked again before anything of the repo is removed and again before its bare is, since fetching and the other repos take time.
+fn remove_repos(
+    lock: &Lock,
+    root: &Path,
+    removed: &[Name],
+    instances: &[Name],
+) -> Result<(), Error> {
     for repo in removed {
         let bare = Bare::new(root, repo, RETRY);
         let mut found = Unsaved::default();
         look_for_unsaved(root, repo, instances, &mut found)?;
         found.stop(false)?;
         let mut worktrees_removed = false;
-        for instance in instances.iter() {
-            let worktree = instance.worktree(root, repo);
-            if exists(&worktree)? {
-                if !bare.remove_worktree(&worktree)? {
-                    return Err(Error::VerbUp(InternalUpError::UnsavedWork {
-                        dirty: vec![(
-                            repo.as_str().to_owned(),
-                            instance.name().as_str().to_owned(),
-                        )],
-                        unpushed: Vec::new(),
-                        worktrees: Vec::new(),
-                        worktrees_removed,
-                    }));
+        let listed = bare.worktrees()?;
+        for instance in instances {
+            let worktree = instance::worktree(root, instance, repo);
+            match bare::lack_at(&listed, &worktree) {
+                None => {
+                    if !bare.remove_worktree(lock, &worktree)? {
+                        return Err(Error::VerbUp(InternalUpError::UnsavedWork {
+                            dirty: vec![(repo.as_str().to_owned(), instance.as_str().to_owned())],
+                            unpushed: Vec::new(),
+                            worktrees: Vec::new(),
+                            worktrees_removed,
+                        }));
+                    }
+                    worktrees_removed = true;
                 }
-                worktrees_removed = true;
+                Some(Lack::Unfinished) => bare.discard_unfinished(lock, &worktree)?,
+                Some(Lack::Absent | Lack::Gone) => {
+                    check_free(root, repo, &listed, &worktree)?;
+                    remove_empty(&worktree)?;
+                }
             }
         }
-        bare.prune_worktrees()?;
+        bare.prune_worktrees(lock)?;
         let mut found = Unsaved::default();
-        if bare.has_unpushed(&bases(instances, repo).iter().collect::<Vec<_>>())? {
+        if bare.has_unpushed()? {
             found.unpushed.push(repo.as_str().to_owned());
         }
         for worktree in bare.worktrees()? {
@@ -359,11 +376,6 @@ fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Re
                 .push((repo.as_str().to_owned(), worktree.path));
         }
         found.stop(worktrees_removed)?;
-        for instance in instances.iter_mut() {
-            if instance.lock.remove(repo) {
-                instance.save(root)?;
-            }
-        }
         bare.remove()?;
     }
     Ok(())
@@ -501,11 +513,9 @@ fn check_git_version() -> Result<(), Error> {
         })
     };
     // The version does not depend on the directory, so any that exists will do.
-    let out =
-        process::container_git(Path::new("/"), &[OsStr::new("--version")]).map_err(|err| {
-            Error::GitSpawn {
-                reason: err.to_string(),
-            }
+    let out = process::container_git(Path::new("/"), &[OsStr::new("--version")], Stdio::null())
+        .map_err(|err| Error::GitSpawn {
+            reason: err.to_string(),
         })?;
     if !out.status.success() {
         return Err(unreadable(format!("failed with {}", out.status)));

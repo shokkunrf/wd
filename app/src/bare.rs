@@ -3,14 +3,14 @@
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
 
 use crate::bare::error::BareError;
 use crate::commit_id::CommitId;
 use crate::control::{REGULAR_MODE, TreeEntry};
 use crate::error::Error;
-use crate::fs;
-use crate::instance::error::InstanceError;
+use crate::fs::{self, DirError};
+use crate::lock::Lock;
 use crate::name::Name;
 use crate::output::{self, CLIP, clip, fit, quote};
 use crate::process;
@@ -20,10 +20,8 @@ use crate::yaml;
 pub mod error;
 
 const WORKSPACE_YAML: &str = "workspace.yaml";
-/// The end of the name that the bare has while it is being removed, which is not that of a bare.
-const LEFTOVER_SUFFIX: &str = ".git.removing";
-/// The end of the name that the bare has until its origin is set, which is not that of a bare.
-const MAKING_SUFFIX: &str = ".git.making";
+/// The most bytes of a file by which git links a worktree and its entry.
+const LINK_LIMIT: u64 = 64 * 1024;
 
 /// What the `remote.origin.url` of a bare is, compared with the URL that workspace.yaml gives the repo.
 #[derive(Debug, PartialEq, Eq)]
@@ -45,6 +43,51 @@ pub struct Worktree {
     pub prunable: bool,
     /// `worktree lock` is set, so that git neither prunes nor removes it.
     pub locked: bool,
+    /// The lock is the one that git holds while it makes the worktree, which stays when git is killed.
+    pub unfinished: bool,
+}
+
+/// Why a repo has no worktree in an instance that can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    /// The bare has none at the path.
+    Absent,
+    /// git was killed while it made it, or is making it.
+    Unfinished,
+    /// The bare has it, but its directory is gone or is not a worktree any more.
+    Gone,
+}
+
+/// What the worktree at `path` lacks, given what `Bare::worktrees` lists, or None when it can be used. The branch and a lock that a person set do not matter.
+pub fn lack_at(listed: &[Worktree], path: &Path) -> Option<Lack> {
+    match listed
+        .iter()
+        .find(|worktree| same_path(&worktree.path, path))
+    {
+        None => Some(Lack::Absent),
+        Some(worktree) if worktree.unfinished => Some(Lack::Unfinished),
+        // git does not call a locked one prunable, so the directory is looked at too.
+        Some(worktree) if worktree.prunable || !matches!(fs::is_dir(path), Ok(true)) => {
+            Some(Lack::Gone)
+        }
+        Some(_) => None,
+    }
+}
+
+/// Whether `text`, of the `.git` file at `link`, names an entry that is of this worktree and that git did not finish.
+fn is_link_to_unfinished(text: &[u8], link: &Path) -> bool {
+    let Some(entry) = text.strip_prefix(b"gitdir: ") else {
+        return false;
+    };
+    // git writes relative paths when it is configured to, from the directory of the file.
+    let from = |dir: &Path, text: &[u8]| dir.join(OsStr::from_bytes(text.trim_ascii_end()));
+    let entry = from(link.parent().unwrap_or(link), entry);
+    let read = |name| match fs::read_nofollow(&entry.join(name), LINK_LIMIT) {
+        Ok(Some(text)) => text,
+        _ => Vec::new(),
+    };
+    read("locked").trim_ascii_end() == b"initializing"
+        && same_path(&from(&entry, &read("gitdir")), link)
 }
 
 /// Whether two paths lead to the same place, the spelling and the symlinks aside.
@@ -62,7 +105,7 @@ pub enum Listed {
     /// No entry is there, or the stale one that was is forgotten now.
     Free,
     /// An entry that git does not prune.
-    Live(Worktree),
+    Live,
     /// A stale entry that is detached at a commit that the base lacks, which is kept since forgetting it would leave the commit without a ref.
     StaleDetached(CommitId),
 }
@@ -114,37 +157,39 @@ impl Bare {
         Ok(present)
     }
 
-    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`. A new bare is made under another name and renamed into place with its origin set, so that a stop in the middle leaves no bare without an origin. A bare with another origin, or none, gets `url` when no worktree uses it.
+    /// Makes the bare, or takes the one that is there, and checks that its origin is `url`. A bare with another origin, or none, gets `url` when no worktree uses it.
     pub fn ensure(&self, url: &RepoUrl) -> Result<Origin, Error> {
-        if self.is_present()? {
-            return self.check_origin(url);
-        }
+        let present = self.is_present()?;
         let repos = self.root.join("repos");
         fs::ensure_dir(&repos).map_err(|err| Error::dir("create", &repos, err))?;
-        let making = self.making();
-        fs::remove_dir_tree(&making).map_err(|err| Error::dir("remove", &making, err))?;
-        // An empty template leaves out the sample hooks.
-        let init = [
-            OsStr::new("init"),
-            OsStr::new("--bare"),
-            OsStr::new("--template="),
-            making.as_os_str(),
-        ];
-        let out = self.run(&init)?;
-        self.succeeded("init", &out)?;
+        // Only a bare that a killed git left is completed, since `git init` writes `core.bare` and the formats of the configuration into a whole one too. An empty template leaves out the sample hooks.
+        if !self.is_whole()? {
+            let init = [
+                OsStr::new("init"),
+                OsStr::new("--bare"),
+                OsStr::new("--template="),
+                self.path.as_os_str(),
+            ];
+            let out = self.run(&init, Stdio::null())?;
+            self.succeeded("init", &out)?;
+        }
+        if present {
+            return self.check_origin(url);
+        }
         let add = [
             OsStr::new("remote"),
             OsStr::new("add"),
             OsStr::new("origin"),
             OsStr::new(url.as_str()),
         ];
-        self.succeeded("remote add", &self.git_in(&making, &add)?)?;
-        fs::rename(&making, &self.path).map_err(|err| Error::Filesystem {
-            action: "rename",
-            path: making.clone(),
-            reason: err.to_string(),
-        })?;
+        self.succeeded("remote add", &self.git(&add)?)?;
         Ok(Origin::Same)
+    }
+
+    /// Whether git takes the bare for a repo, which it does only when `git init` made everything of it.
+    fn is_whole(&self) -> Result<bool, Error> {
+        let out = self.git(&[OsStr::new("rev-parse"), OsStr::new("--git-dir")])?;
+        Ok(out.status.success())
     }
 
     fn check_origin(&self, url: &RepoUrl) -> Result<Origin, Error> {
@@ -334,8 +379,10 @@ impl Bare {
             OsStr::new("--exclude-per-directory=.gitignore"),
         ];
         for (command, args) in [("status", &status[..]), ("ls-files", &untracked[..])] {
-            let out = process::container_git(worktree, args).map_err(|err| Error::GitSpawn {
-                reason: err.to_string(),
+            let out = process::container_git(worktree, args, Stdio::null()).map_err(|err| {
+                Error::GitSpawn {
+                    reason: err.to_string(),
+                }
             })?;
             if !out.status.success() {
                 return Err(Error::Bare(BareError::BareGit {
@@ -353,43 +400,17 @@ impl Bare {
         Ok(false)
     }
 
-    /// Whether a commit of the bare is reachable from no ref of origin and from none of `bases`, which is the work that is only here. Every ref, the stash included, and the head of the bare count.
-    pub fn has_unpushed(&self, bases: &[&CommitId]) -> Result<bool, Error> {
-        let mut args = vec![
+    /// Whether a commit of the bare is reachable from no ref of origin, which is the work that is only here. Every ref, the stash included, and the head of the bare count.
+    pub fn has_unpushed(&self) -> Result<bool, Error> {
+        let out = self.git(&[
             OsStr::new("rev-list"),
             OsStr::new("--max-count=1"),
             OsStr::new("--all"),
             OsStr::new("--not"),
             OsStr::new("--remotes=origin"),
-        ];
-        args.extend(bases.iter().map(|base| OsStr::new(base.as_str())));
-        let out = self.git(&args)?;
+        ])?;
         self.succeeded("rev-list", &out)?;
         Ok(!out.stdout.is_empty())
-    }
-
-    /// Makes the worktree at `path` on the local branch `branch` at `base`, the commit that was read, which has no upstream. A branch that is there already is moved to `base` when `base` has all of its commits, and kept with an error when it has commits that `base` does not. `base_name` is how the error names the base, as `origin/<branch>`.
-    pub fn add_worktree(
-        &self,
-        path: &Path,
-        branch: &str,
-        base: &CommitId,
-        base_name: &str,
-    ) -> Result<(), Error> {
-        let tip = match self.local_branch(branch, base.as_str())? {
-            Local::Absent => None,
-            Local::Contained(tip) => Some(tip),
-            Local::Kept => {
-                return Err(Error::Instance(InstanceError::BranchKept {
-                    repo: self.repo.as_str().to_owned(),
-                    branch: branch.to_owned(),
-                    base: base_name.to_owned(),
-                    push_makes_base: false,
-                    retry: self.retry,
-                }));
-            }
-        };
-        self.add_worktree_over(path, branch, base.as_str(), tip.as_ref())
     }
 
     /// The local branch `branch` of the bare, and whether `base`, a rev, has all of its commits.
@@ -409,17 +430,18 @@ impl Bare {
         let full = format!("refs/heads/{branch}");
         Ok(self.worktrees()?.into_iter().find(|worktree| {
             worktree.branch.as_deref() == Some(full.as_str())
-                && !(worktree.prunable && same_path(&worktree.path, path))
+                && !((worktree.prunable || worktree.unfinished) && same_path(&worktree.path, path))
         }))
     }
 
-    /// Makes the worktree at `path` on `branch` at `base`. `tip` is the commit that `local_branch` found the branch at, or None when it found none. The branch is moved only if it is still at `tip`, which `git update-ref` checks, and made only if it is still absent, which `-b` checks, so that a commit that something adds to the branch after the check is not dropped.
-    pub fn add_worktree_over(
+    /// Makes the worktree at `path` on `branch`, which `local_branch` found as `local` against `base`. A branch that `base` has all of is moved to `base` only if it is still where it was found, which `git update-ref` checks, and an absent one is made only if it is still absent, which `-b` checks, so that a commit that something adds to the branch after the check is not dropped. A branch with commits of its own is checked out where it is.
+    pub fn add_worktree(
         &self,
+        lock: &Lock,
         path: &Path,
         branch: &str,
-        base: &str,
-        tip: Option<&CommitId>,
+        base: &CommitId,
+        local: &Local,
     ) -> Result<(), Error> {
         if let Some(other) = self.branch_worktree(branch, path)? {
             return Err(Error::Bare(BareError::BranchCheckedOut {
@@ -429,45 +451,58 @@ impl Bare {
                 retry: self.retry,
             }));
         }
-        let out = match tip {
-            None => self.git(&[
+        match local {
+            Local::Absent => {
+                let out = self.git_holding(
+                    lock,
+                    &[
+                        OsStr::new("worktree"),
+                        OsStr::new("add"),
+                        OsStr::new("--no-track"),
+                        OsStr::new("-b"),
+                        OsStr::new(branch),
+                        path.as_os_str(),
+                        OsStr::new(base.as_str()),
+                    ],
+                )?;
+                return self.succeeded("worktree add", &out);
+            }
+            Local::Contained(tip) => self.move_branch(branch, tip, base)?,
+            Local::Kept => {}
+        }
+        let out = self.git_holding(
+            lock,
+            &[
                 OsStr::new("worktree"),
                 OsStr::new("add"),
-                OsStr::new("--no-track"),
-                OsStr::new("-b"),
-                OsStr::new(branch),
                 path.as_os_str(),
-                OsStr::new(base),
-            ])?,
-            Some(tip) => {
-                let full = format!("refs/heads/{branch}");
-                let moved = self.git(&[
-                    OsStr::new("update-ref"),
-                    OsStr::new(&full),
-                    OsStr::new(base),
-                    OsStr::new(tip.as_str()),
-                ])?;
-                if !moved.status.success() {
-                    if self.resolve(&full)?.as_ref() == Some(tip) {
-                        return Err(self.failed("update-ref", &moved));
-                    }
-                    return Err(Error::Bare(BareError::BranchMoved {
-                        repo: self.repo.as_str().to_owned(),
-                        branch: branch.to_owned(),
-                        stderr: moved.stderr,
-                        retry: self.retry,
-                    }));
-                }
-                self.clear_upstream(branch)?;
-                self.git(&[
-                    OsStr::new("worktree"),
-                    OsStr::new("add"),
-                    path.as_os_str(),
-                    OsStr::new(branch),
-                ])?
-            }
-        };
+                OsStr::new(branch),
+            ],
+        )?;
         self.succeeded("worktree add", &out)
+    }
+
+    /// Moves the local branch from `tip` to `base`, and takes its upstream off.
+    fn move_branch(&self, branch: &str, tip: &CommitId, base: &CommitId) -> Result<(), Error> {
+        let full = format!("refs/heads/{branch}");
+        let moved = self.git(&[
+            OsStr::new("update-ref"),
+            OsStr::new(&full),
+            OsStr::new(base.as_str()),
+            OsStr::new(tip.as_str()),
+        ])?;
+        if !moved.status.success() {
+            if self.resolve(&full)?.as_ref() == Some(tip) {
+                return Err(self.failed("update-ref", &moved));
+            }
+            return Err(Error::Bare(BareError::BranchMoved {
+                repo: self.repo.as_str().to_owned(),
+                branch: branch.to_owned(),
+                stderr: moved.stderr,
+                retry: self.retry,
+            }));
+        }
+        self.clear_upstream(branch)
     }
 
     /// Takes the upstream off the local branch, which a branch that was made from a remote ref may have, so that it never tracks the default branch.
@@ -510,11 +545,13 @@ impl Bare {
             .find(|worktree| same_path(&worktree.path, path)))
     }
 
-    /// Forgets the entry at `path` when its directory is gone, and no other entry. A branch keeps the commits of the entry, and a detached entry keeps them only when `base`, a rev, has them.
-    pub fn forget_stale_at(&self, path: &Path, base: &str) -> Result<Listed, Error> {
+    /// Forgets the entry at `path` when its directory is gone or a killed git did not finish it, and no other entry. A branch keeps the commits of the entry, and a detached entry keeps them only when `base`, a rev, has them.
+    pub fn forget_stale_at(&self, lock: &Lock, path: &Path, base: &str) -> Result<Listed, Error> {
         let (listed, stale) = self.inspect_at(path, base)?;
-        if let Some(stale) = stale {
-            self.forget_worktree(&stale)?;
+        match stale {
+            Some(stale) if stale.unfinished => self.discard_unfinished(lock, &stale.path)?,
+            Some(stale) => self.forget_worktree(lock, &stale.path)?,
+            None => {}
         }
         Ok(listed)
     }
@@ -525,12 +562,12 @@ impl Bare {
     }
 
     /// What is at `path`, and the stale entry that may be forgotten when that is `Free`.
-    fn inspect_at(&self, path: &Path, base: &str) -> Result<(Listed, Option<PathBuf>), Error> {
+    fn inspect_at(&self, path: &Path, base: &str) -> Result<(Listed, Option<Worktree>), Error> {
         let Some(worktree) = self.worktree_at(path)? else {
             return Ok((Listed::Free, None));
         };
-        if !worktree.prunable {
-            return Ok((Listed::Live(worktree), None));
+        if !worktree.prunable && !worktree.unfinished {
+            return Ok((Listed::Live, None));
         }
         if worktree.branch.is_none()
             && let Some(head) = &worktree.head
@@ -538,7 +575,7 @@ impl Bare {
         {
             return Ok((Listed::StaleDetached(head.clone()), None));
         }
-        Ok((Listed::Free, Some(worktree.path)))
+        Ok((Listed::Free, Some(worktree)))
     }
 
     /// The worktrees that git lists for the bare, apart from the bare itself.
@@ -559,16 +596,21 @@ impl Bare {
                     branch: None,
                     prunable: false,
                     locked: false,
+                    unfinished: false,
                 });
             } else if let Some(last) = listed.last_mut() {
                 if let Some(head) = field.strip_prefix(b"HEAD ") {
-                    last.head = CommitId::parse(&String::from_utf8_lossy(head)).ok();
+                    // git shows zeros for an entry whose HEAD is lost.
+                    last.head = CommitId::parse(&String::from_utf8_lossy(head))
+                        .ok()
+                        .filter(|id| id.as_str().bytes().any(|byte| byte != b'0'));
                 } else if let Some(branch) = field.strip_prefix(b"branch ") {
                     last.branch = Some(String::from_utf8_lossy(branch).into_owned());
                 } else if field == b"prunable" || field.starts_with(b"prunable ") {
                     last.prunable = true;
                 } else if field == b"locked" || field.starts_with(b"locked ") {
                     last.locked = true;
+                    last.unfinished = field == b"locked initializing";
                 }
             }
         }
@@ -577,90 +619,86 @@ impl Bare {
     }
 
     /// Removes the worktree of the bare at `path` unless it has a change, and tells whether it did. The change is told by `is_dirty` and not by `git worktree remove`, which counts the untracked files by the configuration, and nothing is forced.
-    pub fn remove_worktree(&self, path: &Path) -> Result<bool, Error> {
+    pub fn remove_worktree(&self, lock: &Lock, path: &Path) -> Result<bool, Error> {
         if self.is_dirty(path)? {
             return Ok(false);
         }
-        let out = self.git(&[
-            OsStr::new("worktree"),
-            OsStr::new("remove"),
-            path.as_os_str(),
-        ])?;
-        self.succeeded("worktree remove", &out)?;
+        self.forget_worktree(lock, path)?;
         Ok(true)
     }
 
-    /// Removes the worktree at `path` with whatever it holds, which the caller made a moment ago and has not let anyone change.
-    pub fn remove_new_worktree(&self, path: &Path) -> Result<(), Error> {
-        let out = self.git(&[
-            OsStr::new("worktree"),
-            OsStr::new("remove"),
-            OsStr::new("--force"),
-            path.as_os_str(),
-        ])?;
+    /// Removes the worktree at `path` with whatever it holds, which no one has used. The second `--force` is for the lock of an unfinished one.
+    pub fn discard_worktree(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
+        let out = self.git_holding(
+            lock,
+            &[
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                OsStr::new("--force"),
+                OsStr::new("--force"),
+                path.as_os_str(),
+            ],
+        )?;
         self.succeeded("worktree remove", &out)
     }
 
-    /// Forgets the one worktree of the bare at `path`, whose directory is gone, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
-    pub fn forget_worktree(&self, path: &Path) -> Result<(), Error> {
-        let out = self.git(&[
-            OsStr::new("worktree"),
-            OsStr::new("remove"),
-            path.as_os_str(),
-        ])?;
+    /// Stops when what is at `path`, where the bare has an unfinished worktree, is something else that a person put there. git writes the `.git` file before any other, so files without it are not of the unfinished worktree.
+    pub fn check_unfinished(&self, path: &Path) -> Result<(), Error> {
+        let link = path.join(".git");
+        let unfinished = match fs::list_dir(path) {
+            Err(DirError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+            Ok(entries) => match fs::read_nofollow(&link, LINK_LIMIT) {
+                Ok(Some(text)) if text.is_empty() => entries.len() == 1,
+                Ok(Some(text)) => is_link_to_unfinished(&text, &link),
+                Ok(None) => entries.is_empty(),
+                Err(_) => false,
+            },
+        };
+        if unfinished {
+            return Ok(());
+        }
+        Err(Error::Bare(BareError::PathTaken {
+            repo: self.repo.as_str().to_owned(),
+            path: path.to_owned(),
+            renamed_in: None,
+        }))
+    }
+
+    /// Removes the worktree at `path` that a killed git did not finish, and tells it, since a person may have put a file there. The directory goes first, since git refuses to remove one whose `.git` file it had not written yet.
+    pub fn discard_unfinished(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
+        self.check_unfinished(path)?;
+        output::notice(&format!(
+            "a run that was killed left this worktree of the repo {} unfinished, and it is removed\n{}",
+            quote(self.repo.as_str()),
+            fit("  ", &quote(&path.to_string_lossy()))
+        ));
+        fs::remove_dir_tree(path).map_err(|err| Error::dir("remove", path, err))?;
+        self.discard_worktree(lock, path)
+    }
+
+    /// Forgets the one worktree of the bare at `path`, whose directory is gone or has no change, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
+    fn forget_worktree(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
+        let out = self.git_holding(
+            lock,
+            &[
+                OsStr::new("worktree"),
+                OsStr::new("remove"),
+                path.as_os_str(),
+            ],
+        )?;
         self.succeeded("worktree remove", &out)
     }
 
     /// Forgets the worktrees of the bare whose directories are gone.
-    pub fn prune_worktrees(&self) -> Result<(), Error> {
-        let out = self.git(&[OsStr::new("worktree"), OsStr::new("prune")])?;
+    pub fn prune_worktrees(&self, lock: &Lock) -> Result<(), Error> {
+        let out = self.git_holding(lock, &[OsStr::new("worktree"), OsStr::new("prune")])?;
         self.succeeded("worktree prune", &out)
     }
 
-    /// Removes the bare with everything in it. It is renamed first, so that a stop in the middle of the removal does not leave what looks like a bare.
+    /// Removes the bare with everything in it.
     pub fn remove(&self) -> Result<(), Error> {
-        let leftover = self.leftover();
-        match fs::rename(&self.path, &leftover) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => {
-                return Err(Error::Filesystem {
-                    action: "rename",
-                    path: self.path.clone(),
-                    reason: err.to_string(),
-                });
-            }
-        }
-        self.remove_leftover()
-    }
-
-    /// Removes what is left of a removal or a making that stopped.
-    pub fn remove_leftover(&self) -> Result<(), Error> {
-        for leftover in [self.leftover(), self.making()] {
-            fs::remove_dir_tree(&leftover).map_err(|err| Error::dir("remove", &leftover, err))?;
-        }
-        Ok(())
-    }
-
-    /// The repo of an entry of `repos/` that is what a stopped run left.
-    pub fn leftover_repo(entry: &OsStr) -> Option<Name> {
-        let text = entry.to_str()?;
-        [LEFTOVER_SUFFIX, MAKING_SUFFIX]
-            .into_iter()
-            .find_map(|suffix| text.strip_suffix(suffix))
-            .and_then(|repo| Name::parse(repo).ok())
-    }
-
-    fn leftover(&self) -> PathBuf {
-        self.root
-            .join("repos")
-            .join(format!("{}{LEFTOVER_SUFFIX}", self.repo.as_str()))
-    }
-
-    fn making(&self) -> PathBuf {
-        self.root
-            .join("repos")
-            .join(format!("{}{MAKING_SUFFIX}", self.repo.as_str()))
+        fs::remove_dir_tree(&self.path).map_err(|err| Error::dir("remove", &self.path, err))
     }
 
     /// Runs git on this bare.
@@ -668,15 +706,21 @@ impl Bare {
         self.git_in(&self.path, args)
     }
 
-    /// Runs git on the bare at `dir`.
-    fn git_in(&self, dir: &Path, args: &[&OsStr]) -> Result<Output, Error> {
-        let mut all = vec![OsStr::new("--git-dir"), dir.as_os_str()];
-        all.extend_from_slice(args);
-        self.run(&all)
+    /// Runs git on this bare for a change of its worktrees, which keeps the lock until it ends.
+    fn git_holding(&self, lock: &Lock, args: &[&OsStr]) -> Result<Output, Error> {
+        let stdin = lock.stdin().map_err(|err| Error::GitSpawn {
+            reason: err.to_string(),
+        })?;
+        self.run(&on(&self.path, args), stdin)
     }
 
-    fn run(&self, args: &[&OsStr]) -> Result<Output, Error> {
-        process::container_git(&self.root, args).map_err(|err| Error::GitSpawn {
+    /// Runs git on the bare at `dir`.
+    fn git_in(&self, dir: &Path, args: &[&OsStr]) -> Result<Output, Error> {
+        self.run(&on(dir, args), Stdio::null())
+    }
+
+    fn run(&self, args: &[&OsStr], stdin: Stdio) -> Result<Output, Error> {
+        process::container_git(&self.root, args, stdin).map_err(|err| Error::GitSpawn {
             reason: err.to_string(),
         })
     }
@@ -698,4 +742,11 @@ impl Bare {
             retry: self.retry,
         })
     }
+}
+
+/// The arguments of a git that runs on the bare at `dir`.
+fn on<'a>(dir: &'a Path, args: &[&'a OsStr]) -> Vec<&'a OsStr> {
+    let mut all = vec![OsStr::new("--git-dir"), dir.as_os_str()];
+    all.extend_from_slice(args);
+    all
 }

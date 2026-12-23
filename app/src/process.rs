@@ -188,18 +188,18 @@ fn is_container_git_config(key: &str) -> bool {
         || key.starts_with("GIT_CONFIG_VALUE_")
 }
 
-/// Runs git in `cwd` in the container, where git gets its credentials from the GIT_CONFIG_ variables of the environment. They stay, and every other GIT_ variable is removed, so that no variable of the container points git to another repo. Git never asks at a terminal.
+/// Runs git in `cwd` in the container, where git gets its credentials from the GIT_CONFIG_ variables of the environment. They stay, and every other GIT_ variable is removed, so that no variable of the container points git to another repo. Git never asks at a terminal, and writes its words untranslated, since wd reads some of them.
 #[allow(clippy::disallowed_methods)]
-pub fn container_git(cwd: &Path, args: &[&OsStr]) -> io::Result<Output> {
+pub fn container_git(cwd: &Path, args: &[&OsStr], stdin: Stdio) -> io::Result<Output> {
     let mut command = Command::new("git");
     command
         .args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     remove_git_variables_except(&mut command, is_container_git_config);
-    command.env("GIT_TERMINAL_PROMPT", "0");
+    command.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
     command.output()
 }
 

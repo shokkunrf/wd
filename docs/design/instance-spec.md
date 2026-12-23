@@ -6,7 +6,7 @@ workspace層はworkspace仕様`docs/design/workspace-spec.md`が扱い、instanc
 
 ## 1. 命名
 
-instance名は[workspace仕様の名前の書式](workspace-spec.md#名前の書式)に従う。合わない名前は変換せず、名前を表示してエラーにする。instanceはrepos[]のリポと、リポごとの基点の組である。
+instance名は[workspace仕様の名前の書式](workspace-spec.md#名前の書式)に従う。合わない名前は変換せず、名前を表示してエラーにする。
 
 | 名前 | 例 | 備考 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ instance名は[workspace仕様の名前の書式](workspace-spec.md#名前の書
 
 ## 2. workspace.yamlとinstance.lock
 
-workspace.yamlはcontrolの直下にあるworkspaceの定義で、キーは`name`、`control`、`agent`、`repos`の4つである。`identity`と`image`はキーではなく、あればvalidateを通らない。名義は§5を見る。キー表、値の書式、受け付けるYAMLの書式は[workspace仕様のworkspace.yaml](workspace-spec.md#workspaceyaml)を見る。コンテナの中で読むworkspace.yamlは、`internal up`が適用して`.wd/workspace.yaml`にコピーしたもので、`internal open`はこれを読む。controlのリポ名は、コンテナの中では`/workspaces/<name>/.wd/workspace.yaml`の`control`から取る。スキルとコンテナの中の`set`と、`internal up`を除く`internal`の各動詞はそこを読む。instanceの中で`wd set`を打つと、その`control`が指す`repos/<controlのリポ名>/workspace.yaml`に書く。書く先の導き方は[workspace仕様のset](workspace-spec.md#set)を見る。適用されるのはcontrolのoriginの既定ブランチにマージされたものだけである。
+workspace.yamlはcontrolの直下にあるworkspaceの定義で、キーは`name`、`control`、`agent`、`repos`の4つである。`identity`と`image`はキーではなく、あればvalidateを通らない。名義は§5を見る。キー表、値の書式、受け付けるYAMLの書式は[workspace仕様のworkspace.yaml](workspace-spec.md#workspaceyaml)を見る。コンテナの中で読むworkspace.yamlは、`internal up`が適用して`.wd/workspace.yaml`にコピーしたものである。controlのリポ名は、コンテナの中では`/workspaces/<name>/.wd/workspace.yaml`の`control`から取る。スキルとコンテナの中の`set`と、`internal up`を除く`internal`の各動詞はそこを読む。instanceの中で`wd set`を打つと、その`control`が指す`repos/<controlのリポ名>/workspace.yaml`に書く。書く先の導き方は[workspace仕様のset](workspace-spec.md#set)を見る。適用されるのはcontrolのoriginの既定ブランチにマージされたものだけである。
 
 instance.lockは`instances/<instance名>/`にあり、`internal open`が書く。ホストは開かない。書き出すときは`set`の出力の書式を使い、読むときは受け付けるYAMLの書式で読む。例は[workspace仕様のinstanceの名前とブランチ](workspace-spec.md#instanceの名前とブランチ)を見る。instanceの記録はinstance.lockだけである。purposeはCLAUDE.mdに書くだけで、ファイルには残さない。
 

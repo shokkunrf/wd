@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::error::{DETAIL_LINES, REASON_CLIP, URL_CLIP, git_lines_up_to, quote_path};
-use crate::output::{CLIP, clip, escape, quote};
+use crate::output::{CLIP, clip, escape, fit, quote, shell_word};
 
 #[derive(Debug)]
 pub enum BareError {
@@ -30,6 +30,13 @@ pub enum BareError {
         reason: String,
         /// The command that the user runs again once the path is clear.
         retry: &'static str,
+    },
+    /// Something that is not a worktree of the repo is at the path for its worktree in an instance.
+    PathTaken {
+        repo: String,
+        path: PathBuf,
+        /// The root of the workspace, when it can be a worktree of the repo in an instance that was renamed.
+        renamed_in: Option<PathBuf>,
     },
     /// origin of a bare cannot be fetched from.
     FetchFailed {
@@ -83,7 +90,7 @@ impl fmt::Display for BareError {
             } => {
                 write!(
                     f,
-                    "the branch {} of the repo {} moved while {retry} ran, so it was not moved to the base\nrun {retry} again",
+                    "the branch {} of the repo {} moved after it was checked, so it was not moved to the base\nrun {retry} again",
                     quote(&clip(branch, CLIP)),
                     quote(repo)
                 )?;
@@ -114,6 +121,34 @@ impl fmt::Display for BareError {
                 quote_path(path),
                 escape(repo)
             ),
+            BareError::PathTaken {
+                repo,
+                path,
+                renamed_in,
+            } => {
+                write!(
+                    f,
+                    "{}\nmove it away and run wd up again",
+                    fit(
+                        &format!(
+                            "this is not a worktree that repos/{}.git has: ",
+                            escape(repo)
+                        ),
+                        &quote_path(path)
+                    )
+                )?;
+                if let Some(root) = renamed_in {
+                    let bare = root.join("repos").join(format!("{repo}.git"));
+                    let to = Path::new("../..").join(path.strip_prefix(root).unwrap_or(path));
+                    write!(
+                        f,
+                        "\nif you renamed the instance, run this instead\ncd {} && git worktree repair {}",
+                        shell_word(&bare.to_string_lossy()),
+                        shell_word(&to.to_string_lossy())
+                    )?;
+                }
+                Ok(())
+            }
             BareError::FetchFailed { repo, url, stderr } => {
                 write!(
                     f,
@@ -191,46 +226,38 @@ mod tests {
     }
 
     #[test]
-    fn the_errors_of_internal_open_about_a_branch_fit_in_lines_that_the_host_shows_whole() {
-        let moved = BareError::BranchMoved {
-            repo: long_name(),
-            branch: format!("wt/{}", long_name()),
-            stderr: "fatal: no\n".repeat(40).into_bytes(),
-            retry: "wd open",
-        };
-        let checked_out = BareError::BranchCheckedOut {
-            repo: long_name(),
-            branch: format!("wt/{}", long_name()),
-            path: long_path(),
-            retry: "wd open",
-        };
-        for err in [moved, checked_out] {
-            assert_shows_whole(&err);
-            assert!(err.to_string().contains("run wd open again"), "{err}");
-        }
-    }
-
-    #[test]
     fn the_errors_fit_in_lines_that_the_host_shows_whole() {
         for err in [
-            BareError::FetchFailed {
-                repo: "app".to_owned(),
-                url: "https://github.com/o/r".to_owned(),
-                stderr: "fatal: no\n".repeat(40).into_bytes(),
-            },
-            BareError::BareGit {
-                command: "worktree list",
-                path: PathBuf::from(format!("/workspaces/{0}/repos/{0}.git", long_name())),
-                status: "exit status: 128".to_owned(),
-                stderr: "fatal: no\n".repeat(40).into_bytes(),
-                retry: "wd up",
-            },
-            BareError::WorkspaceYamlUnreadable {
-                sha: "a".repeat(40),
-                reason: "it has no workspace.yaml".to_owned(),
-            },
-        ] {
-            assert_shows_whole(&err);
-        }
+BareError::FetchFailed {
+ repo: "app".to_owned(),
+ url: "https://github.com/o/r".to_owned(),
+ stderr: "fatal: no\n".repeat(40).into_bytes(),
+ },
+BareError::BareGit {
+            command: "worktree list",
+            path: PathBuf::from(format!("/workspaces/{0}/repos/{0}.git", long_name())),
+            status: "exit status: 128".to_owned(),
+            stderr: "fatal: no\n".repeat(40).into_bytes(),
+            retry: "wd up",
+        },
+BareError::WorkspaceYamlUnreadable {
+            sha: "a".repeat(40),
+            reason: "it has no workspace.yaml".to_owned(),
+        },
+BareError::WorktreeInTheWay {
+            repo: long_name(),
+            path: long_path(),
+            reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
+            retry: "wd up",
+        },
+BareError::stale_detached(&long_name(), &long_path(), &"a".repeat(40), &format!("origin/{}", "b".repeat(100)), "wd up"),
+BareError::PathTaken {
+            repo: long_name(),
+            path: long_path(),
+            renamed_in: None,
+        },
+    ] {
+        assert_shows_whole(&err);
+    }
     }
 }

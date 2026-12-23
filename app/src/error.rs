@@ -161,28 +161,6 @@ impl Error {
         }
     }
 
-    /// The first line of the message.
-    pub fn first_line(&self) -> String {
-        self.to_string()
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    /// Why a git call failed, in one line: the first line of its standard error, trimmed, and for another error the first line of the message.
-    pub fn reason(&self) -> String {
-        if let Error::Bare(BareError::BareGit { stderr, status, .. }) = self {
-            let line = String::from_utf8_lossy(stderr)
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(|line| line.chars().take(REASON_CHARS).collect::<String>());
-            return line.unwrap_or_else(|| status.clone());
-        }
-        self.first_line()
-    }
-
     /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
     pub fn brought_up_as(self, workspace: Closing) -> Error {
         match self {
@@ -391,9 +369,6 @@ pub fn git_lines(f: &mut fmt::Formatter<'_>, stderr: &[u8]) -> fmt::Result {
 /// The most detail lines that an error of `wd internal` has after its first line. The host shows the last 20 lines of what the container wrote, so the first line stays within them.
 pub const DETAIL_LINES: usize = 15;
 
-/// The most characters of the line of git that says why it failed.
-const REASON_CHARS: usize = 160;
-
 /// The most characters of a URL that a line of an error of `wd internal` holds.
 pub const URL_CLIP: usize = 100;
 
@@ -443,12 +418,9 @@ impl From<lexopt::Error> for Error {
 /// What the tests of the messages share.
 #[cfg(test)]
 pub mod shown {
+    use super::DETAIL_LINES;
     use std::fmt;
     use std::path::PathBuf;
-
-    use super::DETAIL_LINES;
-    use super::Error;
-    use crate::bare::error::BareError;
 
     /// Checks that every line of the error with the prefix that wd writes before it is within 190 characters, since the host cuts a line at 200.
     pub fn assert_lines_shown(err: &dyn fmt::Display) -> String {
@@ -488,15 +460,6 @@ pub mod shown {
             "/workspaces/{0}/instances/{0}/repos/{0}",
             "w".repeat(20)
         ))
-    }
-
-    pub fn fetch_failure(lines: usize) -> Error {
-        let stderr: String = (0..lines).map(|n| format!("line {n}\n")).collect();
-        Error::Bare(BareError::FetchFailed {
-            repo: "app".to_owned(),
-            url: "https://github.com/o/r".to_owned(),
-            stderr: stderr.into_bytes(),
-        })
     }
 }
 
@@ -546,113 +509,29 @@ mod tests {
     }
 
     #[test]
-    fn the_errors_of_a_branch_and_a_worktree_of_internal_up_fit_in_lines_that_the_host_shows_whole()
-    {
-        let base = format!("origin/{}", "b".repeat(100));
-        let mut errors = vec![
-        Error::Bare(BareError::WorktreeInTheWay {
+    fn the_errors_of_internal_open_about_a_branch_fit_in_lines_that_the_host_shows_whole() {
+        let moved = Error::Bare(BareError::BranchMoved {
             repo: long_name(),
-            path: long_path(),
-            reason: "git lists a worktree there, but its directory is missing or not a plain directory, and git keeps the entry, for example because it is locked".to_owned(),
-            retry: "wd up",
-        }),
-        Error::Bare(BareError::stale_detached(&long_name(), &long_path(), &"a".repeat(40), &base, "wd up")),
-        Error::Instance(InstanceError::BaseMissing {
-            repo: long_name(),
-            branch: "b".repeat(100),
-            open: true,
-        }),
-    ];
-        for push_makes_base in [false, true] {
-            errors.push(Error::Instance(InstanceError::BranchKept {
-                repo: long_name(),
-                branch: format!("wt/{}", long_name()),
-                base: base.clone(),
-                push_makes_base,
-                retry: "wd up",
-            }));
-        }
-        for err in &errors {
-            assert_shows_whole(err);
-        }
-    }
-
-    #[test]
-    fn the_errors_of_internal_open_about_the_instance_end_with_the_next_step_on_a_line_of_its_own()
-    {
-        let path = long_path().join("instance.lock");
-        let unreadable = Error::Instance(InstanceError::InstanceUnreadable {
-            instance: "work".to_owned(),
-            path,
-            reason: "it has no instance.lock".to_owned(),
+            branch: format!("wt/{}", long_name()),
+            stderr: "fatal: no\n".repeat(40).into_bytes(),
+            retry: "wd open",
         });
-        let text = unreadable.to_string();
-        assert_eq!(text.lines().count(), 6, "{text}");
-        assert_eq!(
-            text.lines().next(),
-            Some("the instance \"work\" is there, but its instance.lock cannot be used")
-        );
-        assert!(
-            text.lines()
-                .last()
-                .is_some_and(|line| line.starts_with("then remove instances/work")),
-            "{text}"
-        );
-        let differ = |requested: &[&str], recorded: &[&str]| {
-            let refs = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect();
-            Error::VerbOpen(InternalOpenError::RefsDiffer {
-                instance: "work".to_owned(),
-                requested: refs(requested),
-                recorded: refs(recorded),
-            })
-            .to_string()
-        };
-        let reopen = differ(&[], &["app=pr:7"]);
-        assert_eq!(
-            reopen.lines().skip(3).collect::<Vec<_>>(),
-            [
-                "wd open opens an instance by its name alone, so close this one by hand: check that its work is pushed",
-                "remove its worktrees with git worktree remove and its branch wt/work with git branch -D on each repos/<repo>.git",
-                "then remove instances/work once what you need from it, such as artifacts/ and NOTES.md, is moved out, and run wd open again",
-            ],
-            "{reopen}"
-        );
-        assert_eq!(
-            differ(&["app=pr:7"], &[]).lines().last(),
-            Some("open it by its name alone")
-        );
-        let claimed = Error::VerbOpen(InternalOpenError::InstanceClaimed {
-            instance: "work".to_owned(),
-            path: PathBuf::from("/workspaces/demo/instances/work"),
-        })
-        .to_string();
-        assert!(
-            claimed
-                .lines()
-                .last()
-                .is_some_and(|line| line.ends_with("run wd open again")),
-            "{claimed}"
-        );
-    }
-
-    #[test]
-    fn the_reason_of_a_failed_git_call_is_its_first_line_trimmed() {
-        let git = |stderr: &str| {
-            Error::Bare(BareError::BareGit {
-                command: "worktree remove",
-                path: PathBuf::from("/r"),
-                status: "exit status: 128".to_owned(),
-                stderr: stderr.as_bytes().to_vec(),
-                retry: "wd open",
-            })
-        };
-        assert_eq!(git("\n  fatal: locked  \nmore\n").reason(), "fatal: locked");
-        assert_eq!(git("").reason(), "exit status: 128");
-        assert!(
-            Error::Instance(InstanceError::ClockUnusable)
-                .reason()
-                .starts_with("the clock")
-        );
+        let checked_out = Error::Bare(BareError::BranchCheckedOut {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            path: long_path(),
+            retry: "wd open",
+        });
+        let kept = Error::Instance(InstanceError::BranchKept {
+            repo: long_name(),
+            branch: format!("wt/{}", long_name()),
+            base: format!("origin/{}", "b".repeat(100)),
+            retry: "wd open",
+        });
+        for err in [moved, checked_out, kept] {
+            assert_shows_whole(&err);
+            assert!(err.to_string().contains("run wd open again"), "{err}");
+        }
     }
 
     #[test]
