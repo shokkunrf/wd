@@ -64,6 +64,16 @@ pub fn values(command: &'static str, parser: &mut lexopt::Parser) -> Result<Vec<
     Ok(values)
 }
 
+/// The arguments before the first `--`, and the command after it, which is empty when there is none.
+pub fn command(parser: &mut lexopt::Parser) -> Result<(Vec<OsString>, Vec<OsString>), Error> {
+    let mut before: Vec<OsString> = parser.raw_args()?.collect();
+    let Some(split) = before.iter().position(|arg| arg == "--") else {
+        return Ok((before, Vec::new()));
+    };
+    let after = before.split_off(split).split_off(1);
+    Ok((before, after))
+}
+
 /// The workspace and the instance that `values`, which are `<name> <instance>`, point to.
 pub fn instance(command: &'static str, values: Vec<String>) -> Result<(Name, Name), Error> {
     let mut values = values.into_iter();

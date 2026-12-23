@@ -57,6 +57,11 @@ pub enum ArgsError {
     BadInstanceName {
         reason: String,
     },
+    /// `exec` was given no command after `--`.
+    MissingCommand {
+        command: &'static str,
+        takes: &'static str,
+    },
 }
 
 impl fmt::Display for ArgsError {
@@ -112,6 +117,10 @@ impl fmt::Display for ArgsError {
             ArgsError::BadInstanceName { reason } => {
                 write!(f, "the instance name is invalid: {reason}")
             }
+            ArgsError::MissingCommand { command, takes } => write!(
+                f,
+                "wd {command} needs a command after --: wd {command} {takes} -- <command>"
+            ),
         }
     }
 }
