@@ -1,17 +1,10 @@
 use std::fs;
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 
 use crate::container::{
-    REPOS, WAITING, assert_passes, assert_stops, names, point_app_to_a_missing_branch, ready,
-    start, stderr,
+    REPOS, WAITING, assert_made, assert_passes, assert_stops, names, point_app_to_a_missing_branch,
+    ready, start, stderr,
 };
-
-/// Asserts that `wd internal new` made the instance `work` and wrote only its name to standard output.
-#[allow(clippy::unwrap_used)]
-fn assert_made(out: &Output) {
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
-    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), "work\n");
-}
 
 #[test]
 fn new_makes_only_the_worktrees_and_prints_the_name_and_an_open_makes_the_files() {

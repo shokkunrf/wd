@@ -17,6 +17,7 @@ use crate::name::Name;
 use crate::output::Untrusted;
 use crate::root;
 use crate::scan;
+use crate::workspace::Agent;
 
 pub const RUNS: Runs = Runs::Host;
 
@@ -28,7 +29,13 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let (workspace, instance) = args::instance(COMMAND, values)?;
     let root = root::resolve()?;
     let found = scan::one(&root, &workspace)?;
-    containers::running(&root, &workspace)?;
+    let container = containers::running(&root, &workspace)?;
+    if container.agent.is(Agent::None.word()) {
+        return Err(Error::Open(OpenError::OpenWithoutAgent {
+            workspace: workspace.as_str().into(),
+            instance: instance.as_str().into(),
+        }));
+    }
     let place = Place::of(&root, &workspace);
     logged_in(&workspace, &place)?;
     // The name of the instance is its purpose.

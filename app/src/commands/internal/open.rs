@@ -13,7 +13,7 @@ use crate::location::{self, Runs};
 use crate::lock::Lock;
 use crate::name::Name;
 use crate::output::{self, quote};
-use crate::workspace::Workspace;
+use crate::workspace::{Agent, Workspace};
 
 mod claude;
 pub mod error;
@@ -89,6 +89,20 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     // The lock comes before the reads, so that what they find is not what a run in progress has made so far.
     let lock = Lock::take(&root)?;
     let declared = instance::applied(&root, RETRY)?;
+    let agent = location::agent();
+    if agent != declared.agent() {
+        return Err(Error::VerbOpen(InternalOpenError::AgentDiffers {
+            container: agent.word(),
+            applied: declared.agent().word(),
+        }));
+    }
+    if agent == Agent::None {
+        return Err(Error::VerbOpen(
+            InternalOpenError::InternalOpenWithoutAgent {
+                instance: args.name.as_str().to_owned(),
+            },
+        ));
+    }
     if instance::is_present(&root, &args.name)? {
         return reopen(&root, &declared, &args);
     }
