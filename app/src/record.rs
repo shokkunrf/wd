@@ -38,6 +38,10 @@ impl Record {
         &self.identity
     }
 
+    pub fn repos(&self) -> &[Name] {
+        &self.repos
+    }
+
     pub fn hash(&self) -> &str {
         &self.hash
     }

@@ -2,15 +2,20 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::bare::Bare;
+use crate::bare::{self, Bare, Lack};
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::fs::{self, DirError, Kind};
+use crate::instance::error::InstanceError;
 use crate::name::Name;
 use crate::output::quote;
-use crate::workspace::Repo;
+use crate::workspace::{self, Repo, Workspace};
+use crate::yaml;
 
 pub mod error;
+
+/// The copy of workspace.yaml that `internal up` leaves, below the root.
+const WORKSPACE_COPY: [&str; 2] = [".wd", "workspace.yaml"];
 
 /// `instances/<instance>/`.
 pub fn dir(root: &Path, name: &Name) -> PathBuf {
@@ -109,4 +114,59 @@ pub fn exists(path: &Path) -> Result<bool, Error> {
         path: path.to_owned(),
         reason: err.to_string(),
     })
+}
+
+/// The workspace.yaml that `internal up` applied last, whose every repo has a bare.
+pub fn applied(root: &Path, retry: &'static str) -> Result<Workspace, Error> {
+    let path = WORKSPACE_COPY
+        .iter()
+        .fold(root.to_owned(), |path, part| path.join(part));
+    let bytes = match fs::read_nofollow(&path, yaml::MAX_BYTES as u64) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Err(Error::Instance(InstanceError::WorkspaceCopyMissing {
+                path,
+            }));
+        }
+        Err(err) => return Err(Error::read(&path, err)),
+    };
+    let declared = workspace::read(&bytes).map_err(|problems| {
+        Error::Instance(InstanceError::WorkspaceCopyInvalid { path, problems })
+    })?;
+    for repo in declared.repos() {
+        let bare = Bare::new(root, repo.name(), retry);
+        if !bare.is_present()? {
+            return Err(Error::Instance(InstanceError::BareMissing {
+                repo: repo.name().as_str().to_owned(),
+                path: bare.path().to_owned(),
+            }));
+        }
+    }
+    Ok(declared)
+}
+
+/// The repos whose worktree the instance `name`, which is there, lacks, each with why.
+pub fn lacking(
+    root: &Path,
+    declared: &Workspace,
+    name: &Name,
+    retry: &'static str,
+) -> Result<Vec<(String, Lack)>, Error> {
+    let mut repos = Vec::new();
+    for repo in declared.repos() {
+        let listed = Bare::new(root, repo.name(), retry).worktrees()?;
+        if let Some(lack) = bare::lack_at(&listed, &worktree(root, name, repo.name())) {
+            repos.push((repo.name().as_str().to_owned(), lack));
+        }
+    }
+    Ok(repos)
+}
+
+/// What tells that a new instance goes on from the branch that origin has. The host shows it only when it is this text for a repo of the workspace.
+pub fn continued(repo: &Name, instance: &Name) -> String {
+    format!(
+        "the repo {} goes on from the branch {} that origin has",
+        quote(repo.as_str()),
+        branch(instance)
+    )
 }

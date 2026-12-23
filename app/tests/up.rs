@@ -1150,7 +1150,7 @@ fn inside_a_container_up_runs_only_on_the_host() {
         .unwrap();
     assert_fails(
         &out,
-        "wd: error: `wd up` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host, or unset WD_WORKSPACE if this is the host\n",
+        "wd: error: `wd up` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host\n",
     );
     assert_no_copy(&host);
 }
@@ -1713,7 +1713,7 @@ fn an_empty_origin_stops_up() {
     host.setup_git(&origin, &["init", "-q", "--bare"]);
     assert_fails(
         &host.up(&["https://github.com/me/control.git", "--identity", "me"]),
-        "wd: error: origin of the control \"https://github.com/me/control.git\" has no branches; in your clone of the control, write workspace.yaml and .devcontainer/devcontainer.json at its top level, check workspace.yaml with wd validate, then commit and push them\n",
+        "wd: error: origin of the control \"https://github.com/me/control.git\" has no branches; push workspace.yaml and .devcontainer/devcontainer.json to its default branch\n",
     );
 }
 
@@ -1725,9 +1725,7 @@ fn workspace_yaml_only_on_another_branch_asks_to_merge_it() {
     let missing = "wd: error: workspace.yaml is not at origin/HEAD of the control \"https://github.com/me/control.git\"";
     assert_fails(
         &host.up(&[url, "--identity", "me"]),
-        &format!(
-            "{missing}, and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\n"
-        ),
+        &format!("{missing}, and no branch has it; add it to the default branch\n"),
     );
     host.push(
         &origin,
@@ -1753,7 +1751,7 @@ fn a_workspace_yaml_that_is_not_a_regular_file_shows_its_mode() {
     host.push(&origin, "develop", &work);
     assert_fails(
         &host.up(&["https://github.com/me/control.git", "--identity", "me"]),
-        "wd: error: workspace.yaml at origin/HEAD of the control \"https://github.com/me/control.git\" does not pass validate, since it is not a regular file but has the mode 100755; in your clone of the control, make it a regular file that is not executable, then commit and push it\n",
+        "wd: error: workspace.yaml at origin/HEAD of the control \"https://github.com/me/control.git\" does not pass validate, since it is not a regular file but has the mode 100755; make it a regular file that is not executable\n",
     );
 }
 
@@ -1765,8 +1763,7 @@ fn an_invalid_workspace_yaml_shows_the_problems_that_validate_shows() {
         .replace("agent: claude\n", "");
     host.origin("me/control.git", "develop", &[("workspace.yaml", &text)]);
     let prefix = "wd: error: workspace.yaml at origin/HEAD of the control \"https://github.com/me/control.git\": ";
-    let fix =
-        "wd: error: fix workspace.yaml in your clone of the control, then commit and push it\n";
+    let fix = "wd: error: fix workspace.yaml in the control\n";
     let out = host.up(&["https://github.com/me/control.git", "--identity", "me"]);
     fs::write(host.dir.join("workspace.yaml"), &text).unwrap();
     let validate = Command::new(env!("CARGO_BIN_EXE_wd"))
@@ -1809,7 +1806,7 @@ fn a_workspace_yaml_over_the_size_limit_is_not_read() {
     assert_fails(
         &host.up(&["https://github.com/me/control.git", "--identity", "me"]),
         &format!(
-            "wd: error: workspace.yaml at origin/HEAD of the control \"https://github.com/me/control.git\": the file is {} bytes, over the limit of 1048576 bytes (1 MiB)\nwd: error: fix workspace.yaml in your clone of the control, then commit and push it\n",
+            "wd: error: workspace.yaml at origin/HEAD of the control \"https://github.com/me/control.git\": the file is {} bytes, over the limit of 1048576 bytes (1 MiB)\nwd: error: fix workspace.yaml in the control\n",
             text.len()
         ),
     );
@@ -1825,7 +1822,7 @@ fn a_control_that_names_another_repo_shows_both_identifiers() {
     );
     assert_fails(
         &host.up(&["https://github.com/me/other.git", "--identity", "me"]),
-        "wd: error: `control` of workspace.yaml at origin/HEAD of \"https://github.com/me/other.git\" names \"control\", whose url \"https://github.com/me/control.git\" gives the identifier \"github.com/me/control\", but the URL given to wd up gives \"github.com/me/other\"; fix `control` or that url in your clone of the control, or give wd up the URL of the control\n",
+        "wd: error: `control` of workspace.yaml at origin/HEAD of \"https://github.com/me/other.git\" names \"control\", whose url \"https://github.com/me/control.git\" gives the identifier \"github.com/me/control\", but the URL given to wd up gives \"github.com/me/other\"; fix `control` or that url in workspace.yaml, or give wd up the URL of the control\n",
     );
 }
 
@@ -1917,7 +1914,7 @@ fn entries_that_are_not_regular_files_stop_up_with_path_and_mode() {
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            "\".devcontainer/link\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it"
+            "\".devcontainer/link\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files; make it a regular file or remove it"
         )),
     );
 }
@@ -1937,7 +1934,7 @@ fn a_bad_path_name_and_a_compose_yaml_stop_up() {
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            "the path \".devcontainer/sub/a\\tb\" at origin/HEAD of the control \"{URL}\" cannot be copied, since it has a control character; a path has no empty component, no \".\" or \"..\" component, no \".git\" component in any case, only UTF-8 and no control character; rename it"
+            "the path \".devcontainer/sub/a\\tb\" at origin/HEAD of the control \"{URL}\" cannot be copied, since it has a control character; rename it"
         )),
     );
     host.origin(
@@ -2017,7 +2014,7 @@ fn a_symlink_as_the_lock_of_the_control_stops_up_with_path_and_mode() {
     assert_fails(
         &host.up(&[URL, "--identity", "me"]),
         &tree_error(&format!(
-            "\".devcontainer/devcontainer-lock.json\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it"
+            "\".devcontainer/devcontainer-lock.json\" at origin/HEAD of the control \"{URL}\" has the mode 120000, but wd copies only regular files; make it a regular file or remove it"
         )),
     );
     assert!(!host.root().join("workspaces/demo").exists());
@@ -2564,7 +2561,7 @@ fn scan_line(name: &str, reason: &str) -> String {
     )
 }
 
-const SCAN_END: &str = "wd: error: wd up with a URL stops until these are fixed, since it must read every workspace to know whether the control is already brought up\n";
+const SCAN_END: &str = "wd: error: wd up with a URL stops until these are fixed\n";
 
 fn scan_failure(name: &str, reason: &str) -> String {
     format!("{}{SCAN_END}", scan_line(name, reason))
@@ -2750,10 +2747,7 @@ fn a_renamed_workspace_stops_up_with_both_names() {
     );
     assert_fails(
         &host.up(&[URL]),
-        &format!(
-            "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: while its container is running, check inside it that the work of each instance is pushed, then run wd down first and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={0}/workspaces/first/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {0}/workspaces/first --config {0}/workspaces/first/.devcontainer/devcontainer.json -- sh\n",
-            host.root().display()
-        ),
+        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control\n",
     );
 }
 
@@ -2831,16 +2825,15 @@ fn a_copy_that_became_a_symlink_stops_up_for_a_brought_up_workspace() {
 }
 
 #[test]
-fn a_brought_up_workspace_whose_control_lost_workspace_yaml_gets_the_way_to_close_it() {
-    let host = Host::new("closing");
+fn a_brought_up_workspace_whose_control_lost_workspace_yaml_stops_up() {
+    let host = Host::new("lost_yaml");
     control_with_build(&host, "FROM ubuntu\n");
     assert_passes(&host.up(&[URL, "--identity", "me"]));
     host.origin("me/control.git", "develop", &[("other", "x")]);
     assert_fails(
         &host.up(&[URL]),
         &format!(
-            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead: while its container is running, check inside it that the work of each instance is pushed, then run wd down demo and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={root}/workspaces/demo/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {root}/workspaces/demo --config {root}/workspaces/demo/.devcontainer/devcontainer.json -- sh\n",
-            root = host.root().display()
+            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; add it to the default branch\n"
         ),
     );
 }
@@ -2909,7 +2902,7 @@ fn a_name_does_not_take_name_and_creates_nothing() {
     let host = Host::new("name_name");
     assert_fails(
         &host.up(&["demo", "--name", "other", "--identity", "me"]),
-        "wd: error: --name is only for wd up with a URL, since a workspace that wd up names already has its name; remove --name\n",
+        "wd: error: --name is only for wd up with a URL; remove --name\n",
     );
     assert_no_copy(&host);
     assert!(!host.root().join("workspaces/other").exists());
@@ -3017,9 +3010,7 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
         stderr(&out)
     );
     assert!(
-        stderr(&out).contains(
-            "check inside it that the work of each instance is pushed, then run wd down first and"
-        ),
+        stderr(&out).contains("restore the name with a pull request to the control"),
         "{}",
         stderr(&out)
     );

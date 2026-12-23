@@ -1,6 +1,6 @@
 # instance仕様
 
-workspace層はworkspace仕様`docs/design/workspace-spec.md`が扱い、instanceの内部はこの文書が扱う。workspace層とは、ホストの配置、controlのコピー、workspace.yaml、生成物、コマンド、コンテナの中のwdの動詞、instanceの名前とブランチの導出、`internal open`と`internal close`の手順である。instanceの内部とは、`instances/<instance名>/`の中にあるファイルとゾーン、閉じるときの検査と退避、名義と資格情報がコンテナにどう届くか、複数のマシンで作業するときの規則、検査項目である。土台はADR-0002で、ADR 0008から0016が改めた後の内容で書く。ADRと矛盾するときはADRが正で、ADRに無い細部はworkspace仕様とこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`も、そのリポのIssueである。両方に書いてある事柄はworkspace仕様が正で、この文書はその節を指す。
+workspace層はworkspace仕様`docs/design/workspace-spec.md`が扱い、instanceの内部はこの文書が扱う。workspace層とは、ホストの配置、controlのコピー、workspace.yaml、生成物、コマンド、コンテナの中のwdの動詞、instanceの名前とブランチの導出、`internal new`と`internal open`と`internal close`の手順である。instanceの内部とは、`instances/<instance名>/`の中にあるファイルとゾーン、閉じるときの検査と退避、名義と資格情報がコンテナにどう届くか、複数のマシンで作業するときの規則、検査項目である。土台はADR-0002で、ADR 0008から0016が改めた後の内容で書く。ADRと矛盾するときはADRが正で、ADRに無い細部はworkspace仕様とこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`も、そのリポのIssueである。両方に書いてある事柄はworkspace仕様が正で、この文書はその節を指す。
 
 この文書のパスはすべてコンテナの中のもので、ホストの配置は現れない。`<name>`はworkspace.yamlの`name`、`<instance名>`はinstance名、`<リポ名>`はrepos[]の`name`である。
 
@@ -14,7 +14,7 @@ instance名は[workspace仕様の名前の書式](workspace-spec.md#名前の書
 | PRから導いた`<リポ名>-<N>`。IssueかPRかで書式を変えない。別々のリポのPRが複数ならリポ名順に`-`で連結 | `wd-16`、`sandbox-12-wd-16` | 人は名付けない。導いた名前が30文字を超えればエラーにする。切り詰めない |
 
 - 名前の導出表、purposeの決め方、`open`が受ける引数の書式は、[workspace仕様のinstanceの名前とブランチ](workspace-spec.md#instanceの名前とブランチ)と[open](workspace-spec.md#open)を見る。
-- 同じ名前のinstanceがあれば、作成が完了していることを確かめてセッションを開き直す。完了していなければエラーにする。判定は[workspace仕様の作成完了の判定](workspace-spec.md#作成完了の判定)を見る。開き直しでは`internal open`はfetchもworktreeの移動もしない。
+- `open`では、同じ名前のinstanceがあれば、作成が完了していることを確かめてセッションを開き直す。完了していなければエラーにする。判定は[workspace仕様の作成完了の判定](workspace-spec.md#作成完了の判定)を見る。開き直しでは`internal open`はfetchもworktreeの移動もしない。
 - ブランチ。どのinstanceも全リポに`wt/<instance名>`を切り、どのリポを編集するかを名前で限定しない。基点は、PRを指したリポではそのPRのhead(今は対応していない。shokkunrf/wd#28で消す)、それ以外のリポでは`origin/wt/<instance名>`があればそれ、無ければdefault_refである。基点の表と、残ったローカルの`wt/<instance名>`の扱いは、[workspace仕様のブランチと基点](workspace-spec.md#ブランチと基点)を見る。
 - pre-push hookは保護ブランチへの直接pushだけを拒む。保護ブランチはそのbareの`origin/HEAD`が指すブランチである。`origin/HEAD`が無いか、originのブランチを指さないときは、保護ブランチが分からないので、すべてのpushを拒む。判定するbareは、gitがhookに渡す`GIT_DIR`である。controlの`adr/*`ブランチにもpushできる。ADRのPRを出すためである。`core.hooksPath`の設定の手順は[workspace仕様の`internal up`](workspace-spec.md#internal-up)を見る。
 - instance名に予約の接頭辞は無く、ブランチ名の書式は上の`wt/<instance名>`だけである。
@@ -49,11 +49,13 @@ instanceはコンテナの中の`/workspaces/<name>/instances/<instance名>/`に
 └── repos/<リポ名>/      # 共有bareのworktree。controlも同じ構成
 ```
 
+`wd new`で作った直後は`repos/`だけがあり、ほかは最初の`wd open`が作る。
+
 | ゾーン | 実体 | 書く者 | `close`のとき |
 | --- | --- | --- | --- |
 | 定義層 | CLAUDE.md、`.claude/` | `internal open`が作る。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く | 破棄する |
 | 人のゾーン | NOTES.md | `internal open`が空で作り、人とagentが書く | 退避の方法は未決。shokkunrf/autopilot-sandbox#49で決める |
-| 作業ゾーン | `repos/<リポ名>/`。`/workspaces/<name>/repos/<リポ名>.git`の共有bareから作ったworktree。controlも`repos/<controlのリポ名>/`で同じ構成 | `internal open`が作り、`internal up`がrepos[]の増減に合わせて足し引きする | dirtyと未pushを検査する。下を見る |
+| 作業ゾーン | `repos/<リポ名>/`。`/workspaces/<name>/repos/<リポ名>.git`の共有bareから作ったworktree。controlも`repos/<controlのリポ名>/`で同じ構成 | `internal new`か`internal open`が作り、`internal up`がrepos[]の増減に合わせて足し引きする | dirtyと未pushを検査する。下を見る |
 | 成果物ゾーン | `artifacts/` | `internal open`が空で作り、人とagentが置く。残したいものはここに置く、が唯一の規則である | 退避の方法は未決。shokkunrf/autopilot-sandbox#49で決める |
 | それ以外 | 上に無いファイルとディレクトリ | 人とagent | 退避の対象にするかは未決。shokkunrf/autopilot-sandbox#49で決める。残したいものは`artifacts/`に置く。`instances/<instance名>/`ごと消える |
 
@@ -80,7 +82,7 @@ DB名やスキーマ名の分け方はwdが定めず、workspaceのシステム�
 ## 6. 複数のマシンで作業するときの規則
 
 - workspace.yamlと`.devcontainer/`はcontrolでgitで共有し、実体は各マシンで`wd up <URL> --identity <キー>`で実体化する。実体のファイル同期はしない。別のマシンでの実体化の手順はrunbookにある。
-- `internal open`はworktreeを作る前に全リポのbareをoriginからfetchし、PRを指していないリポでは`origin/wt/<instance名>`があればそれを基点にする。pushしてあれば、別のマシンで同じ名前の`open`が続きから始まる。ホストの`open`はcontrolのコピーをfetchしない。
+- `internal new`と`internal open`はworktreeを作る前に全リポのbareをoriginからfetchし、PRを指していないリポでは`origin/wt/<instance名>`があればそれを基点にする。pushしてあれば、別のマシンで同じ名前の`new`か`open`が続きから始まる。ホストの`new`と`open`はcontrolのコピーをfetchしない。
 - 同じ`wt/<instance名>`を同時に触るのは1マシンまでである。移る前にcommitしてpushする。pushせずに移ると、移った先では古い`origin/wt/<instance名>`から切られ、元のマシンで`close`すると、残ったcommitが未pushとして検出され、エラーになる。
 - マシンを跨いで持ち運びたくなる情報は、instanceの外(リポやIssue)に出すべき情報である。NOTES.mdもDBも持ち運ばない。
 - 名義はマシンごとに選ぶ。複数のマシンが共通の名義を持つ保証は無く、同じworkspaceの成果物にマシンによって違う名義が現れうる。[workspace仕様の名義と資格情報](workspace-spec.md#名義と資格情報)を見る。

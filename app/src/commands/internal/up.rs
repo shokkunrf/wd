@@ -297,7 +297,7 @@ fn add_worktree(
         Error::Instance(InstanceError::BaseMissing {
             repo: repo.name().as_str().to_owned(),
             branch: repo.default_branch().to_owned(),
-            open: false,
+            retry: None,
         })
     })?;
     if lack != Lack::Unfinished {

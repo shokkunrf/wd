@@ -13,7 +13,7 @@ use crate::commands::internal::pre_push::error::PrePushError;
 use crate::commands::internal::up::error::InternalUpError;
 use crate::commands::open::error::OpenError;
 use crate::commands::up::error::UpError;
-use crate::control::error::{Closing, ControlError};
+use crate::control::error::ControlError;
 use crate::docker::error::DockerError;
 use crate::exec::error::ExecError;
 use crate::fs::{DirError, ReadError, WriteError};
@@ -161,24 +161,6 @@ impl Error {
         }
     }
 
-    /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
-    pub fn brought_up_as(self, workspace: Closing) -> Error {
-        match self {
-            Error::Control(ControlError::NoWorkspaceYaml {
-                url,
-                head_resolved,
-                branches,
-                ..
-            }) => Error::Control(ControlError::NoWorkspaceYaml {
-                url,
-                head_resolved,
-                branches,
-                brought_up_as: Some(Box::new(workspace)),
-            }),
-            err => err,
-        }
-    }
-
     /// `action` is the verb of the operation that met `err` at `path`.
     pub fn dir(action: &'static str, path: &Path, err: DirError) -> Error {
         let path = path.to_owned();
@@ -304,10 +286,7 @@ impl fmt::Display for Error {
                         quote(name)
                     )?;
                 }
-                write!(
-                    f,
-                    "wd up with a URL stops until these are fixed, since it must read every workspace to know whether the control is already brought up"
-                )
+                write!(f, "wd up with a URL stops until these are fixed")
             }
             Error::NotMaterialized { name } => write!(
                 f,
@@ -531,52 +510,6 @@ mod tests {
         for err in [moved, checked_out, kept] {
             assert_shows_whole(&err);
             assert!(err.to_string().contains("run wd open again"), "{err}");
-        }
-    }
-
-    #[test]
-    fn several_repos_that_stop_an_open_are_named_one_per_line_and_counted_after_fifteen() {
-        let problem = |n: usize| {
-            Error::Instance(InstanceError::BaseMissing {
-                repo: format!("r{n}"),
-                branch: "gone".to_owned(),
-                open: true,
-            })
-        };
-        let err = Error::VerbOpen(InternalOpenError::OpenBlocked {
-            instance: "work".to_owned(),
-            problems: (0..20).map(problem).collect(),
-        });
-        let text = err.to_string();
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 17, "{text}");
-        assert!(lines[0].starts_with("20 repos stop opening the instance \"work\""));
-        assert!(lines[1].contains("\"r0\""));
-        assert!(lines[2].starts_with("  fix default_ref"), "{text}");
-        assert_eq!(lines[16], "and 25 more");
-    }
-
-    #[test]
-    fn the_two_messages_that_say_how_to_close_a_workspace_give_the_same_steps() {
-        let closing = || Closing {
-            name: "demo".to_owned(),
-            workdir: "/root/workspaces/demo/.devcontainer".to_owned(),
-            enter: "enter demo".to_owned(),
-        };
-        let steps = closing().steps();
-        let renamed = Error::Up(UpError::NameChanged {
-            recorded: "other-name".to_owned(),
-            current: "other".to_owned(),
-            closing: Box::new(closing()),
-        });
-        let no_yaml = Error::Control(ControlError::NoWorkspaceYaml {
-            url: "https://github.com/o/r".to_owned(),
-            head_resolved: true,
-            branches: Vec::new(),
-            brought_up_as: Some(Box::new(closing())),
-        });
-        for err in [renamed, no_yaml] {
-            assert!(err.to_string().contains(&steps), "{err}");
         }
     }
 }

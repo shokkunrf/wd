@@ -213,7 +213,6 @@ impl ControlCopy {
                 url: url(),
                 head_resolved: head.is_some(),
                 branches: having,
-                brought_up_as: None,
             }));
         };
         if entry.mode != REGULAR_MODE {

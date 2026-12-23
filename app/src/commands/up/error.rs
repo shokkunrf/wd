@@ -3,7 +3,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::control::error::Closing;
 use crate::error::{block, quote_path};
 use crate::output::{TAIL_CUT, Untrusted, escape, quote, shell_word};
 use crate::yaml;
@@ -97,7 +96,8 @@ pub enum UpError {
     NameChanged {
         recorded: String,
         current: String,
-        closing: Box<Closing>,
+        /// The call name of the workspace.
+        workspace: String,
     },
     /// The name for the new workspace directory is used by the workspace of another control.
     NameTaken {
@@ -184,10 +184,9 @@ impl fmt::Display for UpError {
             UpError::BadIdentity { reason } => write!(f, "--identity is invalid: {reason}"),
             UpError::Precheck(lines) => write!(f, "{}", lines.join("\n")),
             UpError::BadName { reason } => write!(f, "--name is invalid: {reason}"),
-            UpError::NameWithName => write!(
-                f,
-                "--name is only for wd up with a URL, since a workspace that wd up names already has its name; remove --name"
-            ),
+            UpError::NameWithName => {
+                write!(f, "--name is only for wd up with a URL; remove --name")
+            }
             UpError::IdentityChanged {
                 recorded,
                 given,
@@ -352,14 +351,13 @@ impl fmt::Display for UpError {
             UpError::NameChanged {
                 recorded,
                 current,
-                closing,
+                workspace,
             } => write!(
                 f,
-                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: {}",
+                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control",
                 quote(current),
-                quote(&closing.name),
-                quote(recorded),
-                closing.steps()
+                quote(workspace),
+                quote(recorded)
             ),
             UpError::NameTaken { name, control } => write!(
                 f,
@@ -418,7 +416,7 @@ impl fmt::Display for UpError {
                 control_id,
             } => write!(
                 f,
-                "`control` of workspace.yaml at origin/HEAD of {} names {}, whose url {} gives the identifier {}, but the URL given to wd up gives {}; fix `control` or that url in your clone of the control, or give wd up the URL of the control",
+                "`control` of workspace.yaml at origin/HEAD of {} names {}, whose url {} gives the identifier {}, but the URL given to wd up gives {}; fix `control` or that url in workspace.yaml, or give wd up the URL of the control",
                 quote(url),
                 quote(control),
                 quote(control_url),

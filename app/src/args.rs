@@ -47,3 +47,43 @@ pub fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
         .into_string()
         .map_err(|value| Error::NotUtf8 { what, value })
 }
+
+/// The arguments that are left, for a command that takes no option.
+pub fn values(command: &'static str, parser: &mut lexopt::Parser) -> Result<Vec<String>, Error> {
+    use lexopt::prelude::*;
+
+    let mut values = Vec::new();
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(value) => values.push(value.into_string().map_err(|value| {
+                Error::Arguments(ArgsError::ArgumentNotUtf8 { command, value })
+            })?),
+            _ => return Err(arg.unexpected().into()),
+        }
+    }
+    Ok(values)
+}
+
+/// The workspace and the instance that `values`, which are `<name> <instance>`, point to.
+pub fn instance(command: &'static str, values: Vec<String>) -> Result<(Name, Name), Error> {
+    let mut values = values.into_iter();
+    let first = values
+        .next()
+        .ok_or(Error::Arguments(ArgsError::MissingInstanceTarget {
+            command,
+        }))?;
+    let workspace = name_only(command, &first)?;
+    let rest: Vec<String> = values.collect();
+    let instance = match rest.as_slice() {
+        [] => return Err(Error::Arguments(ArgsError::NoInstance { command })),
+        [one] => Name::parse(one)
+            .map_err(|reason| Error::Arguments(ArgsError::BadInstanceName { reason }))?,
+        _ => {
+            return Err(Error::Arguments(ArgsError::ManyInstances {
+                command,
+                names: rest,
+            }));
+        }
+    };
+    Ok((workspace, instance))
+}

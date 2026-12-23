@@ -6,19 +6,8 @@ use std::path::PathBuf;
 use crate::control::devcontainer;
 use crate::control::devcontainer::Problem;
 use crate::error::{git_lines, quote_path};
-use crate::output::{escape, quote, shell_word};
+use crate::output::{escape, quote};
 use crate::yaml;
-
-/// A workspace whose control no longer says what it was brought up from, which a message tells how to close by hand.
-#[derive(Debug)]
-pub struct Closing {
-    /// The call name, which `wd down` takes.
-    pub name: String,
-    /// The directory of the generated files, which compose records on the containers as their working directory.
-    pub workdir: String,
-    /// The command line that enters the container of the workspace.
-    pub enter: String,
-}
 
 #[derive(Debug)]
 pub enum ControlError {
@@ -41,8 +30,6 @@ pub enum ControlError {
         head_resolved: bool,
         /// The branches of origin that have workspace.yaml.
         branches: Vec<String>,
-        /// The workspace that was brought up from the control, if there is one.
-        brought_up_as: Option<Box<Closing>>,
     },
     WorkspaceYamlMode {
         url: String,
@@ -58,21 +45,6 @@ pub enum ControlError {
         url: String,
         problem: Problem,
     },
-}
-
-impl Closing {
-    /// The steps for a running, a stopped and a removed container, then the command line that enters a running one on a line of its own.
-    pub fn steps(&self) -> String {
-        let name = escape(&self.name);
-        let filter = shell_word(&format!(
-            "label=com.docker.compose.project.working_dir={}",
-            self.workdir
-        ));
-        format!(
-            "while its container is running, check inside it that the work of each instance is pushed, then run wd down {name} and remove the workspace directory by hand; docker ps -a --filter {filter} shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nto enter the running container: {}",
-            self.enter
-        )
-    }
 }
 
 impl fmt::Display for ControlError {
@@ -102,14 +74,13 @@ impl fmt::Display for ControlError {
             }
             ControlError::OriginEmpty { url } => write!(
                 f,
-                "origin of the control {} has no branches; in your clone of the control, write workspace.yaml and .devcontainer/devcontainer.json at its top level, check workspace.yaml with wd validate, then commit and push them",
+                "origin of the control {} has no branches; push workspace.yaml and .devcontainer/devcontainer.json to its default branch",
                 quote(url)
             ),
             ControlError::NoWorkspaceYaml {
                 url,
                 head_resolved,
                 branches,
-                brought_up_as,
             } => {
                 if *head_resolved {
                     write!(
@@ -125,10 +96,7 @@ impl fmt::Display for ControlError {
                     )?;
                 }
                 if branches.is_empty() {
-                    write!(
-                        f,
-                        ", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch"
-                    )?;
+                    write!(f, ", and no branch has it; add it to the default branch")?;
                 } else {
                     let names: Vec<String> = branches.iter().map(|b| quote(b)).collect();
                     write!(
@@ -137,19 +105,11 @@ impl fmt::Display for ControlError {
                         names.join(", ")
                     )?;
                 }
-                if let Some(workspace) = brought_up_as {
-                    write!(
-                        f,
-                        "\nto close the workspace {} that was brought up from this control instead: {}",
-                        quote(&workspace.name),
-                        workspace.steps()
-                    )?;
-                }
                 Ok(())
             }
             ControlError::WorkspaceYamlMode { url, mode } => write!(
                 f,
-                "workspace.yaml at origin/HEAD of the control {} does not pass validate, since it is not a regular file but has the mode {}; in your clone of the control, make it a regular file that is not executable, then commit and push it",
+                "workspace.yaml at origin/HEAD of the control {} does not pass validate, since it is not a regular file but has the mode {}; make it a regular file that is not executable",
                 quote(url),
                 escape(mode)
             ),
@@ -161,10 +121,7 @@ impl fmt::Display for ControlError {
                         quote(url)
                     )?;
                 }
-                write!(
-                    f,
-                    "fix workspace.yaml in your clone of the control, then commit and push it"
-                )
+                write!(f, "fix workspace.yaml in the control")
             }
             ControlError::DevcontainerTree { url, problem } => {
                 let url = quote(url);
@@ -180,13 +137,13 @@ impl fmt::Display for ControlError {
                     ),
                     Problem::Mode { path, mode } => write!(
                         f,
-                        "{} at origin/HEAD of the control {url} has the mode {}, but wd copies only regular files, whose modes are 100644 and 100755 (120000 is a symlink and 160000 a submodule); make it a regular file or remove it",
+                        "{} at origin/HEAD of the control {url} has the mode {}, but wd copies only regular files; make it a regular file or remove it",
                         quote(path),
                         escape(mode)
                     ),
                     Problem::Path { path, reason } => write!(
                         f,
-                        "the path {} at origin/HEAD of the control {url} cannot be copied, since {reason}; a path has no empty component, no \".\" or \"..\" component, no \".git\" component in any case, only UTF-8 and no control character; rename it",
+                        "the path {} at origin/HEAD of the control {url} cannot be copied, since {reason}; rename it",
                         quote(path)
                     ),
                     Problem::TooManyFiles { path } => write!(

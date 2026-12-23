@@ -16,10 +16,6 @@ pub struct TmuxNext {
 
 #[derive(Debug)]
 pub enum OpenError {
-    /// `wd open` was given a `<repo>#<N>` reference.
-    OpenReference { arg: String },
-    /// `wd open` was given several names.
-    OpenManyNames { names: Vec<String> },
     /// `claude auth status` in the container ended without success, and nothing in its output says that the command could not run.
     NotLoggedIn {
         name: String,
@@ -37,17 +33,6 @@ pub enum OpenError {
         name: String,
         status: String,
         stderr: Vec<Untrusted>,
-        stderr_cut: bool,
-        stdout: Vec<Untrusted>,
-    },
-    /// `wd internal open` in the container ended without success.
-    InternalOpen {
-        workspace: String,
-        instance: String,
-        status: Box<str>,
-        /// The last lines that `devcontainer exec` wrote to its standard error, which hold what `wd internal open` wrote.
-        stderr: Vec<Untrusted>,
-        /// Whether more lines came before those.
         stderr_cut: bool,
         stdout: Vec<Untrusted>,
     },
@@ -83,19 +68,6 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OpenError::OpenReference { arg } => write!(
-                f,
-                "{} is a reference to an issue or a pull request, which wd open does not support yet; give the name of the instance instead: wd open <name> <instance>",
-                quote(arg)
-            ),
-            OpenError::OpenManyNames { names } => {
-                let names: Vec<String> = names.iter().map(|name| quote(name)).collect();
-                write!(
-                    f,
-                    "wd open takes one instance name, but it was given {}; give one: wd open <name> <instance>",
-                    names.join(", ")
-                )
-            }
             OpenError::NotLoggedIn {
                 name,
                 status,
@@ -122,29 +94,6 @@ impl fmt::Display for OpenError {
                     f,
                     "claude auth status could not run in the container of the workspace {} and ended with {status}, so it is unknown whether Claude is logged in; fix the cause that its output shows and run wd open again",
                     quote(name)
-                )?;
-                write_output(f, stderr, *stderr_cut, stdout)
-            }
-            OpenError::InternalOpen {
-                workspace,
-                instance,
-                status,
-                stderr,
-                stderr_cut,
-                stdout,
-            } => {
-                let shows = if stderr.is_empty() && stdout.is_empty() {
-                    ""
-                } else {
-                    " that its output below shows"
-                };
-                write!(
-                    f,
-                    "wd internal open failed with {status} in the container of the workspace {}, so the instance {} is not opened; fix the cause{shows} and run wd open {} {} again",
-                    quote(workspace),
-                    quote(instance),
-                    escape(workspace),
-                    escape(instance)
                 )?;
                 write_output(f, stderr, *stderr_cut, stdout)
             }

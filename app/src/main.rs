@@ -7,6 +7,7 @@ mod commit_id;
 mod config;
 mod containers;
 mod control;
+mod create;
 mod docker;
 mod error;
 mod exec;
@@ -69,6 +70,7 @@ fn run(args: Vec<OsString>) -> Result<(), Error> {
                 Some("down") => ("down", commands::down::RUNS, commands::down::run),
                 Some("init") => ("init", commands::init::RUNS, commands::init::run),
                 Some("internal") => return internal(&mut parser),
+                Some("new") => ("new", commands::new::RUNS, commands::new::run),
                 Some("open") => ("open", commands::open::RUNS, commands::open::run),
                 Some("up") => ("up", commands::up::RUNS, commands::up::run),
                 Some("validate") => (
@@ -105,6 +107,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             "internal gh",
             commands::internal::gh::RUNS,
             commands::internal::gh::run,
+        ),
+        Some("new") => (
+            "internal new",
+            commands::internal::new::RUNS,
+            commands::internal::new::run,
         ),
         Some("open") => (
             "internal open",

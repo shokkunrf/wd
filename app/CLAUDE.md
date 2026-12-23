@@ -29,6 +29,7 @@ CIは`RUSTFLAGS=-D warnings`で走る。`wd --version`が出すバージョン�
 ## 実装規約
 
 - エラーは自前のenumと手で書いた`Display`で表す。thiserrorとanyhowは使わない
+- エラーの文は、対象、原因、打ったコマンドを通すための対処だけにする。ツールの使い方、対処が要る理由、別の目的の手順は書かない。作業を失うおそれがあるときだけ、その注意を足す
 - 標準出力のパイプの読み取り側が先に閉じたとき（`BrokenPipe`）は、エラーを出さずに0で終わる。`wd … | head`のような使い方と、`pipefail`のscriptを失敗させないため
 - unwrap、expect、`panic!`、`todo!`、`unreachable!`、`let _ =`でResultを捨てることを禁じる。テストのコードでは許す。`print!`、`println!`、`eprint!`、`eprintln!`は書き込みに失敗するとpanicし、終了コードが0と1から外れるので、clippyの`print_stdout`と`print_stderr`で禁じ、出力は書き込みのエラーを扱う形で行う
 - 警告をエラーにするのはCIの指定だけで、Cargo.tomlには書かない。clippyは既定のlintグループに個別のlintを足し、pedanticは入れない

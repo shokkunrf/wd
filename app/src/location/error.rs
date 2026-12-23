@@ -24,7 +24,12 @@ impl fmt::Display for LocationError {
         match self {
             LocationError::WrongPlace { command } => write!(
                 f,
-                "`wd {command}` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host, or unset WD_WORKSPACE if this is the host"
+                "`wd {command}` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host{}",
+                if *command == "new" {
+                    "; inside the container, wd internal new <instance> makes an instance"
+                } else {
+                    ""
+                }
             ),
             LocationError::NotInContainer { command } => write!(
                 f,

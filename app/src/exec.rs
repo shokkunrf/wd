@@ -1,13 +1,14 @@
-//! The paths that the devcontainer CLI is pointed to for a workspace, and `devcontainer exec` in its container.
+//! The paths that the devcontainer CLI is pointed to for a workspace, and `devcontainer exec` in its container, also to run the wd that is there.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::exec::error::ExecError;
+use crate::instance;
 use crate::lock;
 use crate::name::Name;
-use crate::output::shell_word;
+use crate::output::{Untrusted, shell_word};
 use crate::process::{self, Logged};
 use crate::root::Root;
 
@@ -55,8 +56,15 @@ impl Place {
     }
 }
 
-/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it, and wd in the container that waits for the lock is told of at once.
-pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Error> {
+/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it, and a notice of wd in the container is shown at once when it waits for the lock or is one of `notices`.
+pub fn run(
+    name: &Name,
+    place: &Place,
+    command: &[&OsStr],
+    notices: &[String],
+) -> Result<Logged, Error> {
+    let mut live = vec![lock::WAITING.to_owned()];
+    live.extend_from_slice(notices);
     let mut args = vec![
         OsStr::new("exec"),
         OsStr::new("--workspace-folder"),
@@ -66,10 +74,47 @@ pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Err
         OsStr::new("--"),
     ];
     args.extend_from_slice(command);
-    process::devcontainer(&name.project(), &args, place.cwd(), Some(lock::WAITING)).map_err(|err| {
+    process::devcontainer(&name.project(), &args, place.cwd(), &live).map_err(|err| {
         Error::DevcontainerExec(ExecError::DevcontainerSpawn {
             command: "devcontainer exec",
             reason: err.to_string(),
         })
     })
+}
+
+/// Runs `wd internal <verb>` with `args`, which makes `instance` when it is not there, and shows which of `repos` go on from the branch that origin has, or what it stops with.
+pub fn make(
+    workspace: &Name,
+    place: &Place,
+    repos: &[Name],
+    verb: &'static str,
+    instance: &Name,
+    args: &[&str],
+) -> Result<(), Error> {
+    let mut command = vec![
+        OsStr::new(CONTAINER_WD),
+        OsStr::new("internal"),
+        OsStr::new(verb),
+    ];
+    command.extend(args.iter().map(OsStr::new));
+    let notices: Vec<String> = repos
+        .iter()
+        .map(|repo| instance::continued(repo, instance))
+        .collect();
+    let logged = run(workspace, place, &command, &notices)?;
+    if logged.status.success() {
+        return Ok(());
+    }
+    Err(Error::DevcontainerExec(ExecError::InternalFailed {
+        verb,
+        workspace: workspace.as_str().into(),
+        instance: instance.as_str().into(),
+        status: logged.status.to_string().into(),
+        stderr: logged.stderr.into_iter().map(Untrusted::new).collect(),
+        stderr_cut: logged.stderr_cut,
+        stdout: String::from_utf8_lossy(&logged.stdout)
+            .lines()
+            .map(|line| Untrusted::new(line.to_owned()))
+            .collect(),
+    }))
 }

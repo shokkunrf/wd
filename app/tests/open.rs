@@ -189,11 +189,15 @@ impl Host {
         fs::read_to_string(self.dir.join("unexpected.log")).unwrap_or_default()
     }
 
-    /// `wd open` with only HOME, PATH and WD_ROOT set; add or remove variables on the result.
     fn command(&self, args: &[&str]) -> Command {
+        self.command_of("open", args)
+    }
+
+    /// The command `name` of wd with only HOME, PATH and WD_ROOT set; add or remove variables on the result.
+    fn command_of(&self, name: &str, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_wd"));
         command
-            .arg("open")
+            .arg(name)
             .args(args)
             .current_dir(&self.dir)
             .env_clear()
@@ -206,6 +210,10 @@ impl Host {
 
     fn open(&self, args: &[&str]) -> Output {
         self.command(args).output().unwrap()
+    }
+
+    fn new_instance(&self, args: &[&str]) -> Output {
+        self.command_of("new", args).output().unwrap()
     }
 
     /// The line that `wd open` writes when it stops, which is the first one of its standard error.
@@ -379,7 +387,7 @@ fn a_url_as_the_first_argument_stops_and_says_to_point_by_name() {
         );
         assert!(text.contains(url), "{text}");
     }
-    let text = host.stops(&["https://github.com/me/control", "sandbox#60"]);
+    let text = host.stops(&["https://github.com/me/control", "work"]);
     assert!(text.contains("points to a workspace by its name"), "{text}");
     assert!(host.docker_calls().is_empty() && host.exec_calls().is_empty());
 }
@@ -420,27 +428,9 @@ fn a_missing_workspace_name_or_instance_stops() {
     );
     let text = host.stops(&["demo"]);
     assert!(
-        first_line(&text).contains("needs the name of an instance or a reference"),
+        first_line(&text).contains("needs the name of an instance: wd open <name> <instance>"),
         "{text}"
     );
-    assert!(host.docker_calls().is_empty());
-}
-
-#[test]
-fn a_reference_stops_until_it_is_supported_after_the_first_argument_is_checked() {
-    let host = Host::new("reference");
-    for args in [
-        vec!["demo", "sandbox#60"],
-        vec!["demo", "sandbox#12", "wd#16"],
-        vec!["demo", "work", "wd#16"],
-    ] {
-        let text = host.stops(&args);
-        assert!(first_line(&text).contains("does not support yet"), "{text}");
-    }
-    let text = host.stops(&["demo", "sandbox#60"]);
-    assert!(text.contains("\"sandbox#60\""), "{text}");
-    let text = host.stops(&["Demo", "sandbox#60"]);
-    assert!(text.contains("neither the URL"), "{text}");
     assert!(host.docker_calls().is_empty());
 }
 
@@ -509,7 +499,7 @@ fn without_a_running_container_of_this_root_open_stops_and_starts_nothing() {
         let text = host.stops(&["demo", "work"]);
         assert_eq!(
             text,
-            "wd: error: the workspace \"demo\" has no running container of this root; run wd up demo first, which wd open does not do for you\n"
+            "wd: error: the workspace \"demo\" has no running container of this root; run wd up demo first\n"
         );
     }
     assert!(host.exec_calls().is_empty());
@@ -708,7 +698,7 @@ fn a_stop_of_internal_open_shows_what_it_wrote_as_a_quote_block() {
     );
     let text = host.stops(&["demo", "work"]);
     let expected = [
-        "wd internal open failed with exit status: 1 in the container of the workspace \"demo\", so the instance \"work\" is not opened; fix the cause that its output below shows and run wd open demo work again",
+        "wd internal open failed with exit status: 1 in the container of the workspace \"demo\" for the instance \"work\"; its output below shows the cause",
         "its standard error:",
         "> wd: error: the repo \"sandbox\" does not reach origin",
         "> and more",
@@ -1325,4 +1315,106 @@ fn nothing_of_the_session_is_started_when_internal_open_stops() {
     host.answers("wd-open", "no\n", "", 1);
     host.stops(&["demo", "work"]);
     assert!(host.commands_of("tmux").is_empty());
+}
+
+#[test]
+fn new_makes_the_instance_in_the_container_without_a_login_or_a_session_and_prints_its_name() {
+    let host = Host::new("new");
+    host.workspace("demo");
+    host.running("demo");
+    host.answers("claude-auth-status", "", "", 1);
+    host.answers("wd-new", "", "work\n", 0);
+    let out = host.new_instance(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), "work\n");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(host.commands(), ["/usr/local/wd/wd internal new work"]);
+}
+
+#[test]
+fn a_repo_that_goes_on_from_the_branch_of_origin_is_told_by_new_and_by_open_and_nothing_else_is() {
+    let host = Host::new("goes-on");
+    host.ready();
+    let told = "wd: the repo \"control\" goes on from the branch wt/work that origin has\n";
+    let written = format!(
+        "{told}wd: the repo \"other\" goes on from the branch wt/work that origin has\nwd: a line of something else\n"
+    );
+    host.answers("wd-new", &written, "work\n", 0);
+    host.answers("wd-open", &written, "", 0);
+    let out = host.new_instance(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stderr(&out), told);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{told}wd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
+}
+
+#[test]
+fn a_stop_of_new_names_new_and_shows_what_the_container_wrote() {
+    let host = Host::new("new-stops");
+    host.workspace("demo");
+    let stops = |args: &[&str]| {
+        let out = host.new_instance(args);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let text = stderr(&out);
+        assert!(!text.contains("wd open"), "{text}");
+        text
+    };
+    for (args, part) in [
+        (
+            vec![],
+            "wd new needs the name of a workspace: wd new <name>",
+        ),
+        (vec!["demo"], "wd new needs the name of an instance: wd new"),
+        (vec!["demo", "one", "two"], "wd new takes one instance name"),
+        (
+            vec!["demo", "wd#16"],
+            "the instance name is invalid: \"wd#16\"",
+        ),
+        (vec!["demo", "Work"], "the instance name is invalid"),
+        (vec!["gone", "work"], "gone"),
+        (vec!["demo", "work"], "run wd up demo first"),
+    ] {
+        let text = stops(&args);
+        assert!(first_line(&text).contains(part), "{text}");
+    }
+    assert!(host.exec_calls().is_empty());
+    host.running("demo");
+    host.answers("wd-new", "wd: error: it is there already\n", "", 1);
+    let text = stops(&["demo", "work"]);
+    assert!(
+        first_line(&text).ends_with("; its output below shows the cause"),
+        "{text}"
+    );
+    assert!(text.contains("> wd: error: it is there already"), "{text}");
+    host.answers("wd-new", "", "", 1);
+    let text = stops(&["demo", "work"]);
+    assert!(
+        text.ends_with("it wrote nothing; run wd new demo work again\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn new_inside_the_container_stops_and_tells_of_internal_new() {
+    let host = Host::new("new-inside");
+    let out = host
+        .command_of("new", &["demo", "work"])
+        .env("WD_WORKSPACE", "demo")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    assert!(
+        text.starts_with("wd: error: `wd new` runs only on the host"),
+        "{text}"
+    );
+    assert!(text.contains("wd internal new <instance>"), "{text}");
 }

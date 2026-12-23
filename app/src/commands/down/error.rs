@@ -90,7 +90,7 @@ impl fmt::Display for DownError {
                 }
                 write!(
                     f,
-                    "then run wd down {} --force, since running it again stops the same way\nthe containers:\n{}",
+                    "then run wd down {} --force\nthe containers:\n{}",
                     escape(name),
                     block(containers)
                 )

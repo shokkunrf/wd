@@ -5,40 +5,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::container::{
-    CONTROL_URL, Container, REPOS, assert_leaves, assert_passes, assert_stops, names, ready,
-    real_git, stderr, workspace_yaml,
+    CONTROL_URL, Container, REPOS, WAITING, assert_passes, assert_stops, names,
+    point_app_to_a_missing_branch, ready, real_git, start, stderr, tree, workspace_yaml,
 };
 
-/// Starts `command` and returns it with the first line that it writes to its standard error.
-#[allow(clippy::unwrap_used, clippy::panic)]
-fn start(command: &mut Command) -> (std::process::Child, String) {
-    use std::io::BufRead;
-
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut written = child.stderr.take().unwrap();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        std::io::BufReader::with_capacity(1, &mut written)
-            .read_line(&mut line)
-            .unwrap();
-        sender.send((line, written))
-    });
-    let Ok((line, written)) = receiver.recv_timeout(std::time::Duration::from_secs(60)) else {
-        child.kill().unwrap();
-        panic!("it wrote no line");
-    };
-    child.stderr = Some(written);
-    (child, line)
+/// Like `assert_stops`, for a stop that leaves an instance and tells so.
+fn assert_leaves(out: &Output, parts: &[&str]) -> String {
+    let text = stderr(out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains(" is left without some of its worktrees; wd up on the host makes the rest\n"),
+        "{text}"
+    );
+    for part in parts {
+        assert!(text.contains(part), "{part:?} is not in {text}");
+    }
+    text
 }
-
-const WAITING: &str =
-    "wd: another operation of wd is running in this workspace; waiting for it to end\n";
 
 /// Runs `verb` while the test holds the lock, and lets it go on after `change`.
 #[allow(clippy::unwrap_used)]
@@ -50,36 +33,6 @@ fn run_after(container: &Container, verb: &str, args: &[&str], change: impl Fn()
     change();
     drop(lock);
     child.wait_with_output().unwrap()
-}
-
-/// Makes the default branch of `app` in the copy of workspace.yaml one that origin does not have.
-#[allow(clippy::unwrap_used)]
-fn point_app_to_a_missing_branch(container: &Container) {
-    let copy = container.root().join(".wd/workspace.yaml");
-    let text = fs::read_to_string(&copy).unwrap();
-    fs::write(&copy, text.replace("branch:main", "branch:gone")).unwrap();
-}
-
-/// The files under `dir` with their paths relative to it, and the directories apart from `dir` itself.
-#[allow(clippy::unwrap_used)]
-fn tree(dir: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
-    let (mut files, mut dirs) = (Vec::new(), Vec::new());
-    let mut pending = vec![PathBuf::new()];
-    while let Some(rel) = pending.pop() {
-        for entry in fs::read_dir(dir.join(&rel)).unwrap() {
-            let path = rel.join(entry.unwrap().file_name());
-            let name = path.to_str().unwrap().to_owned();
-            if dir.join(&path).is_dir() {
-                dirs.push(name);
-                pending.push(path);
-            } else {
-                files.push((name, fs::read(dir.join(&path)).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    dirs.sort();
-    (files, dirs)
 }
 
 #[test]
@@ -231,12 +184,11 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_before_anything
             "\"wt/work\"",
             "\"app\"",
             "push the branch to origin, where it becomes the base",
-            "lost for good",
             "run wd open again",
         ],
     );
     assert!(!text.contains("pull request"), "{text}");
-    assert_eq!(text.lines().count(), 4, "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
     assert!(!container.instance_dir("work").exists());
     for (repo, _) in REPOS {
         assert_eq!(container.worktrees(repo), Vec::<String>::new());
@@ -258,7 +210,7 @@ fn an_instance_that_is_open_is_not_touched_and_nothing_is_fetched() {
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
-        "wd: the instance \"work\" is open already, so nothing was changed\n"
+        "wd: the instance \"work\" is there already, so nothing was changed\n"
     );
     let log = container.git_log();
     assert_eq!(log.lines().count(), REPOS.len(), "{log}");
@@ -328,7 +280,7 @@ fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_af
     let text = assert_stops(
         &container.open(&["work", "p"]),
         &[
-            "the instance \"work\" is not complete",
+            "the instance \"work\" is there but is not complete",
             "the repo \"control\": a run that was making its worktree was killed",
             "the repo \"app\": its worktree is gone or broken",
             "the repo \"tool\": it has no worktree in the instance",
@@ -421,7 +373,7 @@ fn a_stop_while_the_files_are_made_keeps_the_instance_and_the_next_open_makes_on
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
-        "wd: the instance \"work\" is open already, so only the files that it lacked were made\n"
+        "wd: the instance \"work\" is there already, so only the files that it lacked were made\n"
     );
     for path in ["NOTES.md", ".claude/skills/adr/SKILL.md", "artifacts/kept"] {
         assert_eq!(fs::read_to_string(dir.join(path)).unwrap(), "mine");
@@ -529,7 +481,10 @@ fn what_changes_while_a_run_waits_for_the_lock_is_what_it_reads() {
     let out = run_after(&container, "open", &["other", "p"], || {
         fs::create_dir(container.instance_dir("other")).unwrap();
     });
-    assert_stops(&out, &["the instance \"other\" is not complete"]);
+    assert_stops(
+        &out,
+        &["the instance \"other\" is there but is not complete"],
+    );
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     let args = ["demo", &sha, "control", CONTROL_URL];
     let out = run_after(&container, "up", &args, || {
@@ -712,7 +667,7 @@ fn a_long_invalid_instance_or_repo_name_is_shown_cut() {
         let text = assert_stops(&container.open(&args), &["is not a canonical name"]);
         assert!(text.contains(&format!("{}...", "X".repeat(60))), "{text}");
         assert!(!text.contains(&"X".repeat(61)), "{text}");
-        assert_eq!(text.lines().count(), 4, "{text}");
+        assert_eq!(text.lines().count(), 3, "{text}");
     }
     assert!(!container.root().join("instances").exists());
 }
@@ -824,14 +779,14 @@ fn every_repo_that_stops_the_open_is_named_at_once_and_nothing_is_made() {
     let text = assert_stops(
         &container.open(&["work", "p"]),
         &[
-            "3 repos stop opening the instance \"work\"",
+            "3 repos stop the making of the instance \"work\"",
             "the branch \"wt/work\" of the repo \"control\" is checked out in another worktree",
             "elsewhere",
             "the branch \"wt/work\" of the repo \"app\" has commits that its base lacks",
             "origin of the repo \"tool\" has no branch \"gone\"",
         ],
     );
-    assert_eq!(text.lines().count(), 10, "{text}");
+    assert_eq!(text.lines().count(), 9, "{text}");
     assert!(!container.root().join("instances").exists());
     assert!(!container.git_log().contains("worktree add"));
     assert!(!container.git_log().contains("worktree remove"));
@@ -1071,7 +1026,7 @@ fn a_locked_entry_at_the_path_is_in_the_way_and_is_not_removed() {
         &[
             shown,
             "does not prune",
-            "git worktree unlock",
+            "remove that worktree from repos/app.git",
             "run wd open again",
         ],
     );
@@ -1097,7 +1052,7 @@ fn up_adds_the_worktree_of_a_new_repo_to_an_instance_that_open_made() {
     assert_eq!(container.head("work", "extra", "HEAD"), extra);
     let out = container.open(&["work", "p"]);
     assert_passes(&out);
-    assert!(stderr(&out).contains("open already"));
+    assert!(stderr(&out).contains("there already"));
 }
 
 #[test]
