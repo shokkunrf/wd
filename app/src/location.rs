@@ -78,6 +78,11 @@ fn not_utf8(value: &OsStr) -> String {
     )
 }
 
+/// Whether this is the inside of a container.
+pub fn is_container() -> bool {
+    std::env::var_os(WORKSPACE_VAR).is_some()
+}
+
 pub fn check(command: &'static str, runs: Runs) -> Result<(), Error> {
     decide(command, runs, std::env::var_os(WORKSPACE_VAR).as_deref())
 }

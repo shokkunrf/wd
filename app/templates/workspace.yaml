@@ -1,0 +1,11 @@
+# The definition of the workspace. Replace every CHANGE_ME, and check the file with wd validate.
+name: {{name}}
+# The repo below that holds this file.
+control: CHANGE_ME
+# The coding agent that wd installs and starts: claude, or none to install one in .devcontainer/ or to use none.
+agent: none
+repos:
+  # Copy the three lines for each further repo of the workspace.
+  - name: CHANGE_ME # The name of its directory. Lowercase letters, digits and hyphens.
+    url: CHANGE_ME # https://github.com/<owner>/<repo>.git or git@github.com:<owner>/<repo>.git
+    default_ref: CHANGE_ME # branch:<the branch that the work starts from>

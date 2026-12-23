@@ -585,6 +585,67 @@ fn up_creates_and_fetches_the_control_copy_silently() {
 }
 
 #[test]
+fn a_control_made_from_the_templates_of_init_is_brought_up_with_and_without_its_example() {
+    for example in [false, true] {
+        let host = Host::new(&format!("from_init_{example}"));
+        let made = host.dir.join("made");
+        fs::create_dir(&made).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_wd"))
+            .args(["init", "--workspace", "demo"])
+            .current_dir(&made)
+            .env_clear()
+            .env("HOME", host.home())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        let read = |file: &str| fs::read_to_string(made.join(file)).unwrap();
+        let yaml = read("workspace.yaml")
+            .replace("url: CHANGE_ME", "url: https://github.com/me/control.git")
+            .replace("default_ref: CHANGE_ME", "default_ref: branch:develop")
+            .replace("CHANGE_ME", "control");
+        let mut json = read(".devcontainer/devcontainer.json");
+        if example {
+            json = json
+                .lines()
+                .filter(|line| !line.contains("// With "))
+                .map(|line| line.replacen("//", "", 1) + "\n")
+                .collect();
+        }
+        host.origin(
+            "me/control.git",
+            "develop",
+            &[
+                ("workspace.yaml", &yaml),
+                (".devcontainer/devcontainer.json", &json),
+                (
+                    ".devcontainer/Dockerfile",
+                    &read(".devcontainer/Dockerfile"),
+                ),
+            ],
+        );
+        let out = host.up(&["https://github.com/me/control.git", "--identity", "me"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        let generated = host.root().join("workspaces/demo/.devcontainer");
+        let dockerfile = fs::read_to_string(generated.join("Dockerfile")).unwrap();
+        for part in [
+            " ca-certificates curl gh git \\\n",
+            "useradd --create-home --shell /bin/bash developer\n",
+        ] {
+            assert!(dockerfile.contains(part), "{dockerfile}");
+        }
+        let json = fs::read_to_string(generated.join("devcontainer.json")).unwrap();
+        for part in [
+            "devcontainer-features/claude-code:1",
+            "/workspaces/demo/.wd/auth/claude",
+            "postCreateCommand",
+        ] {
+            assert_eq!(json.contains(part), example, "{part}: {json}");
+        }
+        assert!(json.contains("developer"), "{json}");
+    }
+}
+
+#[test]
 fn urls_differing_only_in_case_and_form_share_one_copy_and_keep_the_url_first_given() {
     let host = Host::new("case");
     host.control();

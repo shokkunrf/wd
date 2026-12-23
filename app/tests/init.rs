@@ -2,7 +2,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -414,17 +414,24 @@ fn a_file_in_place_of_workspaces_is_refused() {
     );
 }
 
+const USAGE: &str = "\
+wd: error: wd init needs one of --root and --workspace, so nothing was created
+wd: error: wd init --root <dir> makes the directory where wd keeps controls/ and workspaces/ on this host; give its absolute path
+wd: error: wd init --workspace <name> makes the templates of workspace.yaml and .devcontainer/ in the current directory, which is to be the worktree of the control
+";
+
 #[test]
 fn the_root_flag_is_required_once_and_nothing_else_is_accepted() {
     let dir = dir("args");
     let root = dir.join("root");
-    assert_fails(
-        &init(&dir, &[]),
-        "wd: error: wd init needs --root <dir>; give the absolute path of the directory where wd keeps controls/ and workspaces/\n",
-    );
+    assert_fails(&init(&dir, &[]), USAGE);
     assert_fails(
         &init(&dir, &["--root", text(&root), "--root", text(&root)]),
         "wd: error: --root is given more than once; give it once\n",
+    );
+    assert_fails(
+        &init(&dir, &["--root", text(&root), "--workspace", "demo"]),
+        USAGE,
     );
     assert_fails(
         &init(&dir, &["extra"]),
@@ -438,7 +445,7 @@ fn the_root_flag_is_required_once_and_nothing_else_is_accepted() {
 }
 
 #[test]
-fn inside_a_container_it_runs_only_on_the_host() {
+fn a_root_is_made_only_on_the_host() {
     let dir = dir("container");
     let root = dir.join("root");
     let out = command(&dir, &["--root", text(&root)])
@@ -447,7 +454,194 @@ fn inside_a_container_it_runs_only_on_the_host() {
         .unwrap();
     assert_fails(
         &out,
-        "wd: error: `wd init` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host\n",
+        "wd: error: `wd init --root` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host\n",
     );
     assert!(!root.exists());
+}
+
+/// Runs `wd init --workspace <name>` in `control/` of the test, which is made.
+#[allow(clippy::unwrap_used)]
+fn init_workspace(dir: &Path, name: &str) -> Output {
+    fs::create_dir_all(dir.join("control")).unwrap();
+    command(dir, &["--workspace", name])
+        .current_dir(dir.join("control"))
+        .output()
+        .unwrap()
+}
+
+fn validate(dir: &Path) -> Output {
+    #[allow(clippy::unwrap_used)]
+    Command::new(env!("CARGO_BIN_EXE_wd"))
+        .arg("validate")
+        .current_dir(dir.join("control"))
+        .output()
+        .unwrap()
+}
+
+#[allow(clippy::unwrap_used)]
+fn read(dir: &Path, file: &str) -> String {
+    fs::read_to_string(dir.join("control").join(file)).unwrap()
+}
+
+const FILES: [&str; 3] = [
+    "workspace.yaml",
+    ".devcontainer/devcontainer.json",
+    ".devcontainer/Dockerfile",
+];
+
+const CREATED: &str = "\
+wd: created workspace.yaml
+wd: created .devcontainer/devcontainer.json
+wd: created .devcontainer/Dockerfile
+wd: replace every CHANGE_ME in workspace.yaml, check it with wd validate, and merge the files into the default branch of the control, from which wd up reads them
+";
+
+#[test]
+fn the_templates_fail_validate_at_every_value_to_replace_and_pass_once_they_are_replaced() {
+    for name in ["demo", "true", "null"] {
+        let dir = dir(&format!("templates_{name}"));
+        let out = init_workspace(&dir, name);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert!(out.stdout.is_empty());
+        assert_eq!(stderr(&out), CREATED);
+        let yaml = read(&dir, "workspace.yaml");
+        let places: Vec<usize> = (1..)
+            .zip(yaml.lines())
+            .filter(|(_, line)| line.contains(": CHANGE_ME"))
+            .map(|(number, _)| number)
+            .collect();
+        assert_eq!(places.len(), 4);
+        let out = validate(&dir);
+        assert_eq!(out.status.code(), Some(1));
+        let told = stderr(&out);
+        for line in places {
+            assert!(told.contains(&format!("line {line}, ")), "{line}: {told}");
+        }
+        let filled = yaml
+            .replace("control: CHANGE_ME", "control: sandbox")
+            .replace("name: CHANGE_ME", "name: sandbox")
+            .replace("url: CHANGE_ME", "url: https://github.com/me/sandbox.git")
+            .replace("default_ref: CHANGE_ME", "default_ref: branch:main");
+        fs::write(dir.join("control/workspace.yaml"), filled).unwrap();
+        assert_passes(&validate(&dir));
+    }
+}
+
+#[test]
+fn a_file_or_a_dangling_symlink_in_place_of_one_of_the_templates_stops_before_anything_is_made() {
+    for (at, file) in FILES.into_iter().enumerate() {
+        for link in [false, true] {
+            let dir = dir(&format!("there_{at}_{link}"));
+            let control = dir.join("control");
+            fs::create_dir_all(control.join(".devcontainer")).unwrap();
+            if link {
+                symlink("gone", control.join(file)).unwrap();
+            } else {
+                fs::write(control.join(file), "mine").unwrap();
+            }
+            assert_fails(
+                &init_workspace(&dir, "demo"),
+                &format!(
+                    "wd: error: wd init writes over no file, and there is already: {file}; remove or edit by hand what is there\n"
+                ),
+            );
+            for other in FILES {
+                let there = fs::symlink_metadata(control.join(other)).is_ok();
+                assert_eq!(there, other == file, "{other}");
+            }
+            if !link {
+                assert_eq!(read(&dir, file), "mine");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symlink_in_place_of_devcontainer_is_not_followed() {
+    let dir = dir("link");
+    fs::create_dir_all(dir.join("control")).unwrap();
+    fs::create_dir(dir.join("elsewhere")).unwrap();
+    symlink("../elsewhere", dir.join("control/.devcontainer")).unwrap();
+    let out = init_workspace(&dir, "demo");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("symlink"), "{}", stderr(&out));
+    assert!(!dir.join("control/workspace.yaml").exists());
+    assert_eq!(fs::read_dir(dir.join("elsewhere")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_stop_in_the_middle_leaves_no_file_that_would_stop_the_next_run() {
+    let dir = dir("middle");
+    let devcontainer = dir.join("control/.devcontainer");
+    fs::create_dir_all(&devcontainer).unwrap();
+    fs::set_permissions(&devcontainer, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = init_workspace(&dir, "demo");
+    fs::set_permissions(&devcontainer, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(!dir.join("control/workspace.yaml").exists());
+    assert_eq!(init_workspace(&dir, "demo").status.code(), Some(0));
+}
+
+#[test]
+fn a_bad_or_repeated_workspace_name_makes_nothing() {
+    let dir = dir("bad_name");
+    for name in ["Demo", "", "a", "../x"] {
+        let out = init_workspace(&dir, name);
+        assert_eq!(out.status.code(), Some(1));
+        let text = stderr(&out);
+        assert!(
+            text.starts_with("wd: error: --workspace is invalid: "),
+            "{text}"
+        );
+    }
+    let repeated = command(&dir, &["--workspace", "demo", "--workspace", "demo"])
+        .current_dir(dir.join("control"))
+        .output()
+        .unwrap();
+    assert_fails(
+        &repeated,
+        "wd: error: --workspace is given more than once; give it once\n",
+    );
+    assert_eq!(fs::read_dir(dir.join("control")).unwrap().count(), 0);
+}
+
+#[test]
+fn the_templates_are_not_written_in_the_root_on_the_host_but_are_inside_a_container() {
+    let dir = dir("in_root");
+    let root = dir.join("root");
+    assert_passes(&init(&dir, &["--root", text(&root)]));
+    symlink("root", dir.join("link")).unwrap();
+    let inside = root.join("workspaces/demo");
+    fs::create_dir(&inside).unwrap();
+    let run = |cwd: &Path, root: &Path, container: bool| {
+        let mut command = command(&dir, &["--workspace", "demo"]);
+        command.current_dir(cwd).env("WD_ROOT", root);
+        if container {
+            command.env("WD_WORKSPACE", "demo");
+        }
+        command.output().unwrap()
+    };
+    for (cwd, root) in [
+        (&inside, &root),
+        (&root, &root),
+        (&inside, &dir.join("link")),
+    ] {
+        let out = run(cwd, root, false);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr(&out).contains("which only wd writes to"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(!cwd.join("workspace.yaml").exists());
+        assert!(!cwd.join(".devcontainer").exists());
+    }
+    let control = dir.join("control");
+    fs::create_dir(&control).unwrap();
+    let out = run(&control, &dir.join("gone"), false);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("gone"), "{}", stderr(&out));
+    assert_eq!(fs::read_dir(&control).unwrap().count(), 0);
+    assert_eq!(run(&inside, &root, true).status.code(), Some(0));
+    assert!(inside.join("workspace.yaml").exists());
 }
