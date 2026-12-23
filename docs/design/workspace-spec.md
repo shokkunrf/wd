@@ -720,11 +720,11 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
    - 名義を決める。`--identity`があればその値、無ければ記録の名義台帳のキー。どちらも無ければエラーにする。
    - 前提検査を行う。項目と順序は[前提検査](#前提検査)を見る。全件を集めてから、欠けたものを示してエラーにする。controlのコピーを作る前、fetchする前に行う。
 2. controlのコピーの作成とfetch。未実体化、または実体化済みでcontrolのコピーが無いとき、controlのコピーを作る。作り方は[controlのコピーの作り方](#controlのコピーの作り方)を見る。続けてfetchとset-headを打つ。命令とエラーは[fetchのたびに行うこと](#fetchのたびに行うこと)を見る。gitの打ち方は[ホストのgitの実行の仕方](#ホストのgitの実行の仕方)を、資格情報の渡し方は[資格情報](#資格情報)を見る。資格情報は手順1で決めた名義から決め、github-app型のトークンはcontrolのURLの`<repo>`だけに限定して得る。
-3. workspace.yamlと`.devcontainer/`の読み出し。命令とエラーは[workspace.yamlの読み出し](#workspaceyamlの読み出し)と、[`.devcontainer/`の読み出し](#devcontainerの読み出し)を見る。最初に`origin/HEAD`が指すcommitのSHAを`git --git-dir=<controlのコピー> rev-parse origin/HEAD`で取る。workspace.yamlも`.devcontainer/`もこの`<SHA>`から読み、手順12に渡す。実体化済みのworkspaceが「`origin/HEAD`にworkspace.yamlが無い」というエラーになったときは、[controlのworkspace.yamlを消した後の閉じ方](#controlのworkspaceyamlを消した後の閉じ方)も案内する。
+3. workspace.yamlと`.devcontainer/`の読み出し。命令とエラーは[workspace.yamlの読み出し](#workspaceyamlの読み出し)と、[`.devcontainer/`の読み出し](#devcontainerの読み出し)を見る。最初に`origin/HEAD`が指すcommitのSHAを`git --git-dir=<controlのコピー> rev-parse origin/HEAD`で取る。workspace.yamlも`.devcontainer/`もこの`<SHA>`から読み、手順12に渡す。
 4. `validate`と、controlのdevcontainer.jsonの検査。`validate`は、キー表と値の書式の表の検査、`control:`の参照切れ、repos[]の`name`の重複、URLの識別子の重複、repos[]が空、を含む。通らなければ欠けたキーと不正な値の一覧を出してエラーにする。規則は[validate](#validate)と[値の書式の表](#値の書式の表)を見る。`validate`を通ったら、controlのdevcontainer.jsonを検査し、生成の入力を組む。規則は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。通らなければ何も書かずにエラーにする。
 5. 識別子と`name`の一致。
    - workspace.yamlの`control:`が指すrepos[]の`url`の識別子と、controlのコピーの識別子が一致することを検査する。違えば両方の識別子を表示してエラーにする。
-   - 実体化済みなら、workspace.yamlの`name`が記録の`name`と一致することを検査する。違えば両方の値を表示してエラーにする。対処として2つを案内する。元の`name`に戻すPRをマージすること。[controlのworkspace.yamlを消した後の閉じ方](#controlのworkspaceyamlを消した後の閉じ方)と同じ手順で消してから`wd up <URL> --identity <キー>`で作り直すこと。名前を変えたworkspaceは別のworkspaceとして扱う。
+   - 実体化済みなら、workspace.yamlの`name`が記録の`name`と一致することを検査する。違えば両方の値を表示してエラーにする。対処として、元の`name`に戻すPRをマージするよう案内する。名前を変えたworkspaceは別のworkspaceとして扱う。新しい名前にするには、[controlのworkspace.yamlを消した後の閉じ方](#controlのworkspaceyamlを消した後の閉じ方)と同じ手順で消してから`wd up <URL> --identity <キー>`で作り直す。
 6. 呼び名の決定。未実体化のときだけ行う。`--name`があればその値、無ければworkspace.yamlの`name`。`$WD_ROOT/workspaces/<呼び名>/`が既にあればエラーにする。手順1の走査により、あるとすれば別のURLのworkspaceなので、`--name`を案内する。
 7. 同名projectのラベル照合。compose project `wd-<呼び名>`のコンテナ、停止中を含む、を列挙し、ラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致することを確かめる。照合の規則は[自分のrootの照合](#自分のrootの照合)を見る。一致しないコンテナがあれば「別の場所のworkspaceが同名で存在する」というエラーにする。呼び名が決まった直後、生成物を書く前に行うので、ここでエラーになってもworkspaceのディレクトリと生成物は残らない。
 8. 名義の変更の判定。`--identity`の値が記録の名義台帳のキーと違えば、名義の変更として扱う。手順9で記録を書き換え、コンテナの`wd.identity`のラベルが新しい名義と違えば、手順10が再作成の案内を出してエラーにする。[名義の選び直し](#名義の選び直し)を見る。
@@ -1712,6 +1712,7 @@ compose project名`wd-<呼び名>`はホスト全体で1つなので、以前の
 | 状態 | 手順 |
 | --- | --- |
 | コンテナが稼働中 | `down`より先に`wd close <呼び名> <instance名>`を各instanceに打ち、次に`wd down <呼び名>`を打つ。どちらも`--force`を付けない。dirtyと未pushの検査が行われる。最後にディレクトリを手で消す。[workspaceをホストから消す](#workspaceをホストから消す)を見る |
+| コンテナが停止中 | `up`では起動できない。`docker ps -a --filter label=com.docker.compose.project.working_dir=$WD_ROOT/workspaces/<呼び名>/.devcontainer`でIDを調べ、`docker start <ID>`で起動してから、稼働中の手順を行う |
 | コンテナを消した後 | `up`で起動できない。ディレクトリを手で消す。未pushの作業の検査は行われない |
 
 実体化の後にworkspace.yamlの`name`が変わったworkspaceを作り直すときも同じ手順で消し、`wd up <URL> --identity <キー>`で作り直す。

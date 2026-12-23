@@ -6,19 +6,8 @@ use std::path::PathBuf;
 use crate::control::devcontainer;
 use crate::control::devcontainer::Problem;
 use crate::error::{git_lines, quote_path};
-use crate::output::{escape, quote, shell_word};
+use crate::output::{escape, quote};
 use crate::yaml;
-
-/// A workspace whose control no longer says what it was brought up from, which a message tells how to close by hand.
-#[derive(Debug)]
-pub struct Closing {
-    /// The call name, which `wd down` takes.
-    pub name: String,
-    /// The directory of the generated files, which compose records on the containers as their working directory.
-    pub workdir: String,
-    /// The command line that enters the container of the workspace.
-    pub enter: String,
-}
 
 #[derive(Debug)]
 pub enum ControlError {
@@ -41,8 +30,6 @@ pub enum ControlError {
         head_resolved: bool,
         /// The branches of origin that have workspace.yaml.
         branches: Vec<String>,
-        /// The workspace that was brought up from the control, if there is one.
-        brought_up_as: Option<Box<Closing>>,
     },
     WorkspaceYamlMode {
         url: String,
@@ -58,21 +45,6 @@ pub enum ControlError {
         url: String,
         problem: Problem,
     },
-}
-
-impl Closing {
-    /// The steps for a running, a stopped and a removed container, then the command line that enters a running one on a line of its own.
-    pub fn steps(&self) -> String {
-        let name = escape(&self.name);
-        let filter = shell_word(&format!(
-            "label=com.docker.compose.project.working_dir={}",
-            self.workdir
-        ));
-        format!(
-            "while its container is running, check inside it that the work of each instance is pushed, then run wd down {name} and remove the workspace directory by hand; docker ps -a --filter {filter} shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nto enter the running container: {}",
-            self.enter
-        )
-    }
 }
 
 impl fmt::Display for ControlError {
@@ -109,7 +81,6 @@ impl fmt::Display for ControlError {
                 url,
                 head_resolved,
                 branches,
-                brought_up_as,
             } => {
                 if *head_resolved {
                     write!(
@@ -135,14 +106,6 @@ impl fmt::Display for ControlError {
                         f,
                         ", but the branches {} have it; merge the pull request that brings it to the default branch",
                         names.join(", ")
-                    )?;
-                }
-                if let Some(workspace) = brought_up_as {
-                    write!(
-                        f,
-                        "\nto close the workspace {} that was brought up from this control instead: {}",
-                        quote(&workspace.name),
-                        workspace.steps()
                     )?;
                 }
                 Ok(())

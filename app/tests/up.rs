@@ -2750,10 +2750,7 @@ fn a_renamed_workspace_stops_up_with_both_names() {
     );
     assert_fails(
         &host.up(&[URL]),
-        &format!(
-            "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: while its container is running, check inside it that the work of each instance is pushed, then run wd down first and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={0}/workspaces/first/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {0}/workspaces/first --config {0}/workspaces/first/.devcontainer/devcontainer.json -- sh\n",
-            host.root().display()
-        ),
+        "wd: error: `name` of workspace.yaml is now \"renamed\" but the workspace \"first\" was brought up as \"demo\"; restore the name with a pull request to the control\n",
     );
 }
 
@@ -2831,16 +2828,15 @@ fn a_copy_that_became_a_symlink_stops_up_for_a_brought_up_workspace() {
 }
 
 #[test]
-fn a_brought_up_workspace_whose_control_lost_workspace_yaml_gets_the_way_to_close_it() {
-    let host = Host::new("closing");
+fn a_brought_up_workspace_whose_control_lost_workspace_yaml_stops_up() {
+    let host = Host::new("lost_yaml");
     control_with_build(&host, "FROM ubuntu\n");
     assert_passes(&host.up(&[URL, "--identity", "me"]));
     host.origin("me/control.git", "develop", &[("other", "x")]);
     assert_fails(
         &host.up(&[URL]),
         &format!(
-            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\nwd: error: to close the workspace \"demo\" that was brought up from this control instead: while its container is running, check inside it that the work of each instance is pushed, then run wd down demo and remove the workspace directory by hand; docker ps -a --filter label=com.docker.compose.project.working_dir={root}/workspaces/demo/.devcontainer shows the ID of a stopped container, and docker start <ID> starts it first; once the container is gone, remove the directory by hand, though the work can then no longer be checked inside the container\nwd: error: to enter the running container: devcontainer exec --workspace-folder {root}/workspaces/demo --config {root}/workspaces/demo/.devcontainer/devcontainer.json -- sh\n",
-            root = host.root().display()
+            "wd: error: workspace.yaml is not at origin/HEAD of the control \"{URL}\", and no branch has it; in your clone of the control, write workspace.yaml at its top level and check it with wd validate, then commit and push it to the default branch\n"
         ),
     );
 }
@@ -3017,9 +3013,7 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
         stderr(&out)
     );
     assert!(
-        stderr(&out).contains(
-            "check inside it that the work of each instance is pushed, then run wd down first and"
-        ),
+        stderr(&out).contains("restore the name with a pull request to the control"),
         "{}",
         stderr(&out)
     );

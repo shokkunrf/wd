@@ -3,7 +3,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::control::error::Closing;
 use crate::error::{block, quote_path};
 use crate::output::{TAIL_CUT, Untrusted, escape, quote, shell_word};
 use crate::yaml;
@@ -97,7 +96,8 @@ pub enum UpError {
     NameChanged {
         recorded: String,
         current: String,
-        closing: Box<Closing>,
+        /// The call name of the workspace.
+        workspace: String,
     },
     /// The name for the new workspace directory is used by the workspace of another control.
     NameTaken {
@@ -352,14 +352,13 @@ impl fmt::Display for UpError {
             UpError::NameChanged {
                 recorded,
                 current,
-                closing,
+                workspace,
             } => write!(
                 f,
-                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control, or bring it up again with wd up <URL> --identity <key> once the workspace is closed: {}",
+                "`name` of workspace.yaml is now {} but the workspace {} was brought up as {}; restore the name with a pull request to the control",
                 quote(current),
-                quote(&closing.name),
-                quote(recorded),
-                closing.steps()
+                quote(workspace),
+                quote(recorded)
             ),
             UpError::NameTaken { name, control } => write!(
                 f,

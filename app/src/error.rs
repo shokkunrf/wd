@@ -13,7 +13,7 @@ use crate::commands::internal::pre_push::error::PrePushError;
 use crate::commands::internal::up::error::InternalUpError;
 use crate::commands::open::error::OpenError;
 use crate::commands::up::error::UpError;
-use crate::control::error::{Closing, ControlError};
+use crate::control::error::ControlError;
 use crate::docker::error::DockerError;
 use crate::exec::error::ExecError;
 use crate::fs::{DirError, ReadError, WriteError};
@@ -158,24 +158,6 @@ impl Error {
                 path,
                 reason: "something other than a regular file is there".to_owned(),
             },
-        }
-    }
-
-    /// Names the workspace that was brought up from the control when workspace.yaml is not at origin/HEAD.
-    pub fn brought_up_as(self, workspace: Closing) -> Error {
-        match self {
-            Error::Control(ControlError::NoWorkspaceYaml {
-                url,
-                head_resolved,
-                branches,
-                ..
-            }) => Error::Control(ControlError::NoWorkspaceYaml {
-                url,
-                head_resolved,
-                branches,
-                brought_up_as: Some(Box::new(workspace)),
-            }),
-            err => err,
         }
     }
 
@@ -554,29 +536,5 @@ mod tests {
         assert!(lines[1].contains("\"r0\""));
         assert!(lines[2].starts_with("  fix default_ref"), "{text}");
         assert_eq!(lines[16], "and 25 more");
-    }
-
-    #[test]
-    fn the_two_messages_that_say_how_to_close_a_workspace_give_the_same_steps() {
-        let closing = || Closing {
-            name: "demo".to_owned(),
-            workdir: "/root/workspaces/demo/.devcontainer".to_owned(),
-            enter: "enter demo".to_owned(),
-        };
-        let steps = closing().steps();
-        let renamed = Error::Up(UpError::NameChanged {
-            recorded: "other-name".to_owned(),
-            current: "other".to_owned(),
-            closing: Box::new(closing()),
-        });
-        let no_yaml = Error::Control(ControlError::NoWorkspaceYaml {
-            url: "https://github.com/o/r".to_owned(),
-            head_resolved: true,
-            branches: Vec::new(),
-            brought_up_as: Some(Box::new(closing())),
-        });
-        for err in [renamed, no_yaml] {
-            assert!(err.to_string().contains(&steps), "{err}");
-        }
     }
 }
