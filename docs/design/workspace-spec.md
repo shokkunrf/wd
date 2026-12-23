@@ -2,7 +2,7 @@
 
 ## 目的と範囲
 
-この文書はwdのworkspace層の仕様である。workspace層とは、ホストの上にcontrolのコピーとworkspaceのディレクトリを置き、開発コンテナを起動し、instanceを開く入口までを指す。instanceの内部のうちゾーンと退避は`docs/design/instance-spec.md`が扱う。instanceの名前とブランチ、instance.lock、ポート帯はこの文書が扱う。ホスト準備、ホストでの作業の規約、新しいworkspaceの流れ、別のマシンでの実体化は`docs/runbook.md`が扱う。
+この文書はwdのworkspace層の仕様である。workspace層とは、ホストの上にcontrolのコピーとworkspaceのディレクトリを置き、開発コンテナを起動し、instanceを開く入口までを指す。instanceの内部のうちゾーンと退避は`docs/design/instance-spec.md`が扱う。instanceの名前とブランチはこの文書が扱う。ホスト準備、ホストでの作業の規約、新しいworkspaceの流れ、別のマシンでの実体化は`docs/runbook.md`が扱う。
 
 この文書は、コマンド名、フラグ名、workspace.yamlのキー名、パスを具体的に挙げて書く。wdのコマンドが「エラーにする」「エラーになる」とは、表示する文を標準エラーに出し、終了コード1で終わることである。エラーにするときに示すもの、表示するもの、案内するものは、すべてその表示する文に含める。表示する文には、エラーの対象と、wdに分かる対処を書く。
 
@@ -91,8 +91,8 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
     │   ├── Dockerfileなど          # controlの.devcontainer/から写したファイル
     │   └── devcontainer-lock.json   # controlのlockを種にし、CLIが書き足す
     ├── repos/<name>.git         # 全リポの共有bare。controlも部品もここ
-    ├── instances/<instance>/    # repos/<name>/ instance.lock CLAUDE.md .claude/ NOTES.md artifacts/
-    └── .wd/                     # port.lockとworkspace.yamlとclaude/。ポート帯のロックと、internal upが適用したworkspace.yamlのコピーと、Claude Codeの認証と設定の置き場。コンテナの中のwdとスキルはcontrolのリポ名をここから取る。コンテナ所有
+    ├── instances/<instance>/    # repos/<name>/ CLAUDE.md .claude/ NOTES.md artifacts/
+    └── .wd/                     # lockとworkspace.yamlとclaude/。instanceのworktreeを変える操作のロックと、internal upが適用したworkspace.yamlのコピーと、Claude Codeの認証と設定の置き場。コンテナの中のwdとスキルはcontrolのリポ名をここから取る。コンテナ所有
 ```
 
 各ディレクトリの書く者と消す者は次のとおりである。
@@ -105,7 +105,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer-lock.json` | featureの版の固定。コンテナを作るときにwdがcontrolのlockと同じにし、その後はdevcontainer CLIが書き足す。生成物の比較の外 | wdとdevcontainer CLI | wdがコンテナを作るときの規則で書き、消す。人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/repos/<name>.git` | 全リポの共有bare。controlも部品も同じ構成 | コンテナの中のwd | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/instances/<instance>/` | instance。中身はinstance仕様 | コンテナの中のwd | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
-| `$WD_ROOT/workspaces/<呼び名>/.wd/` | `port.lock`と`workspace.yaml`と`claude/`。ポート帯の割り当てのロックと、`internal up`が適用したworkspace.yamlのコピーと、Claude Codeの認証と利用者単位の設定と会話の記録。コンテナの中の`set`とスキルと、`internal up`を除く`internal`の各動詞は、controlのリポ名をこのコピーの`control:`から取る。`claude/`は環境変数`CLAUDE_CONFIG_DIR`が指す場所で、ホストは作らず、読まず、検査しない | コンテナの中のwdと、コンテナの中のClaude Code | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
+| `$WD_ROOT/workspaces/<呼び名>/.wd/` | `lock`と`workspace.yaml`と`claude/`。instanceのworktreeを変える操作のロックと、`internal up`が適用したworkspace.yamlのコピーと、Claude Codeの認証と利用者単位の設定と会話の記録。コンテナの中の`set`とスキルと、`internal up`を除く`internal`の各動詞は、controlのリポ名をこのコピーの`control:`から取る。`claude/`は環境変数`CLAUDE_CONFIG_DIR`が指す場所で、ホストは作らず、読まず、検査しない | コンテナの中のwdと、コンテナの中のClaude Code | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
 
 所有の規則は次のとおりである。
 
@@ -156,7 +156,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | `$WD_ROOT/workspaces/<呼び名>/` | 直下のエントリ名だけ | 想定内は`.devcontainer`・`repos`・`instances`・`.wd`の4つ。`up`と`up --check`は想定外のエントリを名前で表示する。`.git`や`.devcontainer.json`があっても消さず、表示するだけ。名前はコンテナ由来の文字列として引用ブロックで出す | エラーにしない。続行する |
 | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/` | 生成物と、その中の記録 | 読む前にも書く前にも、`.devcontainer`が実ディレクトリでsymlinkでないこと、配下の各エントリが通常ファイルか実ディレクトリで、symlinkでないことを、再帰して確かめる。想定外の名前でも通常ファイルなら通す。symlinkと、通常ファイルでも実ディレクトリでもないものがあれば、名前を表示してエラーにする。今ある生成物は、計算した生成物と同じかを比べるためだけに読み、生成の入力にしない。入力にするのは記録だけで、読むたびに検査する。項目と検査は[生成物の記録項目](#生成物の記録項目)を見る。`devcontainer-lock.json`は読まない | 読まず書かずにエラーにする。記録が無いか検査を通らなければ「記録なし」というエラーにし、`down`してからディレクトリを手で消し、`up <URL>`で作り直すことを案内する。`ls`だけはエラーにせず、その行を「記録なし」として出す。[ls](#ls)を見る |
 | `$WD_ROOT/workspaces/<呼び名>/instances/` | 直下のエントリ名だけ | `O_NOFOLLOW`と`O_DIRECTORY`で開く。symlinkなら列挙しない。書式に合わない名前は「不正な名前」の1語で表示する | 列挙しない |
-| `$WD_ROOT/workspaces/<呼び名>/instances/<instance>/`配下 | 読まない | instance.lockを含め、配下のファイルはホストが開かない |  |
+| `$WD_ROOT/workspaces/<呼び名>/instances/<instance>/`配下 | 読まない | 配下のファイルはホストが開かない |  |
 | `$WD_ROOT/workspaces/<呼び名>/repos/`と`.wd/` | 読まない |  |  |
 
 `up <URL>`の走査は、`$WD_ROOT/workspaces/`の直下の各ディレクトリの記録を読み、controlの識別子を比べる。読めないディレクトリ、記録が無いか検査を通らないディレクトリ、書式に合わない名前のどれかがあれば、その名前を表示してエラーにする。記録が壊れたディレクトリには`down`してからディレクトリを手で消して`up <URL>`で作り直すことを、書式に合わない名前には手で消すことを案内する。呼び名で指す`up`は自分の記録だけを読むので、他のworkspaceが壊れていても動く。
@@ -358,7 +358,7 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 
 | キー | 意味 | 値の書式 |
 | --- | --- | --- |
-| `name` | リポの名前。コンテナの中の共有bare`repos/<name>.git`とworktree`repos/<name>/`のパス、instance.lockの`refs:`と`sha:`のキー、生成物の記録にあるリポ名の一覧の要素になる | 名前の書式。repos[]の中で一意 |
+| `name` | リポの名前。コンテナの中の共有bare`repos/<name>.git`とworktree`repos/<name>/`のパス、生成物の記録にあるリポ名の一覧の要素になる | 名前の書式。repos[]の中で一意 |
 | `url` | originのURL | URLの2つの書式のどちらか。URLから導く識別子がrepos[]の中で一意 |
 | `default_ref` | instanceのworktreeの基点にするブランチ。使い方は[instanceの名前とブランチ](#instanceの名前とブランチ)を見る | `branch:<ブランチ名>` |
 
@@ -429,7 +429,7 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 
 ### 受け付けるYAMLの書式
 
-workspace.yamlは、YAML 1.2の文書を1つだけ受け付ける。名義台帳、`config.yaml`、`internal open`が書き出すinstance.lockも同じである。ホスト、コンテナ、CIのwdは同じパーサを使う。受け付けないときはエラーにし、行番号と列番号と理由を示す。ファイルが1 MiBを超えるときは、行番号と列番号の代わりにファイルの大きさを示す。
+workspace.yamlは、YAML 1.2の文書を1つだけ受け付ける。名義台帳と`config.yaml`も同じである。ホスト、コンテナ、CIのwdは同じパーサを使う。受け付けないときはエラーにし、行番号と列番号と理由を示す。ファイルが1 MiBを超えるときは、行番号と列番号の代わりにファイルの大きさを示す。
 
 文字コードはUTF-8である。先頭のBOM、引用符、flow style、block scalar、コメント、CRLFの改行は、YAMLの仕様どおりに読む。キーの順は問わない。コメントと空行だけで文書が無いファイルは、空のmappingとして読む。
 
@@ -450,7 +450,7 @@ workspace.yamlは、YAML 1.2の文書を1つだけ受け付ける。名義台帳
 
 YAML 1.2のcore schemaのtag（`!!str`、`!!int`、`!!float`、`!!bool`、`!!null`、`!!map`、`!!seq`）は、YAMLの仕様どおりにその型の値として読み、下の型の規則を適用する。たとえば`!!str true`は文字列の`true`で、文字列を取るキーに書いてよい。`!!int 5`を文字列を取るキーに書けば、型の不一致である。
 
-型。整数を取るのは、名義台帳の`app_id`と`installation_id`、instance.lockの`port_base`の値である。mappingやsequenceを取るキーは各キー表に示す。mappingのキーと、整数を取る値を除く値は、すべて文字列である。
+型。整数を取るのは、名義台帳の`app_id`と`installation_id`の値である。mappingやsequenceを取るキーは各キー表に示す。mappingのキーと、整数を取る値を除く値は、すべて文字列である。
 
 | 型 | 規則 |
 | --- | --- |
@@ -477,7 +477,7 @@ repos:
 
 `wd validate [<パス>]`。`<パス>`が無ければ今いるディレクトリの`workspace.yaml`を読む。
 
-workspace.yamlを検査する。ファイルだけを読み、何も書かない。ホスト、コンテナ、CIのどこでも同じに動く。`$WD_ROOT`も`~/.config/wd/`も読まず、git、docker、ネットワークのどれも使わない。対象はworkspace.yamlだけで、instance.lockは対象にしない。controlの`.devcontainer/`の検査は`up`が手順3と手順4で行い、`validate`は行わない。
+workspace.yamlを検査する。ファイルだけを読み、何も書かない。ホスト、コンテナ、CIのどこでも同じに動く。`$WD_ROOT`も`~/.config/wd/`も読まず、git、docker、ネットワークのどれも使わない。対象はworkspace.yamlだけである。controlの`.devcontainer/`の検査は`up`が手順3と手順4で行い、`validate`は行わない。
 
 `set`は書く前に、`up`は手順4で、controlのCIはマージの前に、同じ検査を呼ぶ。
 
@@ -754,7 +754,7 @@ repos[]の変更は、増減とも、生成composeを変えるので手順10で�
 | 発行ソケットに接続できない | 「発行ソケットが無効になっている。`down`してから`up`」 |
 | 終了1か、書式に合わない行を返した | dirty・未pushは不明として「先にコンテナ内で退避を確かめてから`down --force`」 |
 
-`listen`の行はエラーにするかの判断に使わず、引用ブロックで表示するだけである。dirtyと未pushの判定は[コンテナの中のwd](#コンテナの中のwd)を見る。
+dirtyと未pushの判定は[コンテナの中のwd](#コンテナの中のwd)を見る。
 
 ### 名義の選び直し
 
@@ -816,7 +816,7 @@ repos[]の変更は、増減とも、生成composeを変えるので手順10で�
 
 1. 記録を読む。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。記録が無いか検査を通らなければ「記録なし」と表示して進む。`down`は記録が無くても、コンテナとネットワークを自分のrootの照合だけで見つけて消す。壊れたworkspaceを片づける経路がこれだけになるためである。workspace.yamlは読まず、controlのコピーにも触れない。
 2. 対象のコンテナを決める。compose project `wd-<呼び名>`のコンテナ、停止中を含む、のうちラベルが一致するものだけを対象にする。ラベルの照合は[自分のrootの照合](#自分のrootの照合)を見る。一致しないものは「別の場所のworkspace」として止めも消しもせず、表示する。対象が無ければ「コンテナなし」と表示して手順5に進み、0で終わる。
-3. dirtyと未pushの表示と、不一致の検査。対象のコンテナが稼働中なら、`wd internal check`を引数なしで読むだけ実行し、`dirty`と`unpushed`と`listen`の行を引用ブロックで表示する。終了1か、書式に合わない行を返したなら「dirtyと未pushは不明」と表示する。次に、対象のコンテナのハッシュのラベルと、今の生成物のハッシュのラベルを比べる。記録が無ければ比べず、表示するだけで進む。違いがあり稼働中なら、`up`の手順10と同じく外す予定のリポ名を導き、`internal check`の結果のうちそのリポの行だけで判定する。旧集合はコンテナのラベル、新集合は今の生成物のラベルから取る。dirtyか未pushがあれば「退避されていない作業がある」というエラーにする。終了1か、書式に合わない行を返していたなら不明として「先にコンテナ内で退避を確かめてから`down --force`」というエラーにする。発行ソケットが無効になったという報告では`down`をエラーにしない。停止中のコンテナでは検査できないので、表示せずに進む。`--force`では検査の結果でエラーにしないが、`internal check`を読んで表示することは飛ばさない。
+3. dirtyと未pushの表示と、不一致の検査。対象のコンテナが稼働中なら、`wd internal check`を引数なしで読むだけ実行し、`dirty`と`unpushed`の行を引用ブロックで表示する。終了1か、書式に合わない行を返したなら「dirtyと未pushは不明」と表示する。次に、対象のコンテナのハッシュのラベルと、今の生成物のハッシュのラベルを比べる。記録が無ければ比べず、表示するだけで進む。違いがあり稼働中なら、`up`の手順10と同じく外す予定のリポ名を導き、`internal check`の結果のうちそのリポの行だけで判定する。旧集合はコンテナのラベル、新集合は今の生成物のラベルから取る。dirtyか未pushがあれば「退避されていない作業がある」というエラーにする。終了1か、書式に合わない行を返していたなら不明として「先にコンテナ内で退避を確かめてから`down --force`」というエラーにする。発行ソケットが無効になったという報告では`down`をエラーにしない。停止中のコンテナでは検査できないので、表示せずに進む。`--force`では検査の結果でエラーにしないが、`internal check`を読んで表示することは飛ばさない。
 4. 対象のコンテナをIDで指定して止め、消す。`docker compose down`相当をコンテナIDで行い、project名だけで`compose down`しない。生成composeはnamed volumeを宣言しないので、`down`が残すvolumeは無い。コンテナに付いていたvolumeはコンテナと一緒に消す。
 5. ネットワーク`wd-<呼び名>_default`を消す。ラベル`wd.workdir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致し、記録があればラベル`wd.control`と`wd.name`も記録と一致し、接続中のコンテナが無いときだけ、IDで指定して消す。`wd.workdir`が一致しなければ、手順2のコンテナと同じく「別の場所のworkspaceのネットワーク」と表示し、消さずに進む。`wd.workdir`が一致し、`wd.control`か`wd.name`が記録と一致しなければ「記録と一致しないネットワーク」と両方の値を表示してエラーにし、接続中のコンテナが無いことを確かめて`docker network rm`で消してから`up`を打つよう案内する。ラベルが合っていても、接続中のコンテナがあれば、その名前を表示してエラーにし、そのコンテナを止めて消してからやり直すよう案内する。ネットワークが無ければ何もしない。`--force`でも同じである。
 
@@ -1277,25 +1277,7 @@ wd自身の開発では、コンテナの中の実行ファイルの変更は公
 
 ## ポート帯
 
-ポート帯は全instanceに割り当てる。ポートを使うかどうかをworkspace.yamlで宣言するキーは無い。割り当てと排他は`wd internal open`がコンテナの中で行い、ホストは関与しない。検査の範囲は同じworkspaceの中だけである。コンテナごとにネットワークが分かれ、wdはホストにポートを公開しないので、他のworkspaceとの競合とホストの競合は扱わない。
-
-| 項目 | 値 |
-| --- | --- |
-| 開始番号 | 10000から100刻み。10000、10100、10200の順 |
-| 幅 | 100。帯は開始番号から開始番号に99を足したポートまで |
-| 開始番号の上限 | 32600。空きが無ければ「ポート帯が尽きた」というエラーにする |
-| ロック | `/workspaces/<name>/.wd/port.lock`。順番待ちの排他にだけ使い、中身は持たない |
-| 記録 | instanceの`instance.lock`の`port_base`に開始番号を書く。キーは[instanceの名前とブランチ](#instanceの名前とブランチ)を見る |
-
-| 順 | すること |
-| --- | --- |
-| 1 | `.wd/`が無ければ作り、`.wd/port.lock`を排他ロックする。ロックは手順5まで保つ |
-| 2 | `instances/*/instance.lock`の`port_base`を集める |
-| 3 | 10000から100刻みで、2に無い最小の開始番号を候補にする |
-| 4 | 候補の帯の100個のポートに、コンテナの中でLISTEN中のTCPポートが1つでもあれば、次の開始番号を候補にして4を繰り返す。LISTENの実測はLinuxの`/proc/net/tcp`と`/proc/net/tcp6`で行う |
-| 5 | 新しいinstanceの`instance.lock`に`port_base`を書き、ロックを外す |
-
-既存のinstanceを開き直すときは割り当てない。instanceを消せば`instance.lock`も消えるので、その帯は次の割り当てで再利用する。帯の中のどのポートを何に使うかはwdが定めない。workspaceのシステムの側が`port_base`からの決まった差で決める。`.wd/`はコンテナ所有で、ホストは読まない。
+instanceにポート帯を割り当てるかどうかは未決。shokkunrf/wd#31で決める。
 
 ## コンテナの中のwd
 
@@ -1311,7 +1293,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 
 - ホストが渡す引数は、`internal`にとってデータである。動詞ごとの書式で検査し、合わなければ引数を示してエラーにする。引数をコマンド名にせず、シェルの文字列に埋め込まない。
 - `internal`が返すものは、ホストにとってデータである。ホストがそれを使うのは3つに限る。コンテナの削除を進めるかやめるかの判断、コンテナの中で実行するコマンドの引数、形式を検査したうえでの表示。ホストのファイルへの書き込み、生成物の内容、ホストで実行するコマンドの選択には使わない。
-- 標準出力はデータ、標準エラーは表示する文である。終了コードは0と1だけで、行うことを終えれば0、それ以外は1。ホストは標準出力も標準エラーも引用ブロックで表示する。書式は[コンテナ由来の文字列](#コンテナ由来の文字列)を見る。ホストの案内文にコンテナ由来の文字列を埋め込まない。
+- 標準出力はデータ、標準エラーは表示する文である。終了コードは0と1だけで、行うことを終えれば0、それ以外は1。ホストは標準出力も標準エラーも引用ブロックで表示する。ただし、[排他](#排他)の、待っていることを示す1行は、そのまま表示する。書式は[コンテナ由来の文字列](#コンテナ由来の文字列)を見る。ホストの案内文にコンテナ由来の文字列を埋め込まない。
 - `internal`の結果が守るのは、正常に動いているときにagent自身の作業を取りこぼさないことだけである。ホストの安全の根拠にしない。
 
 ### 引数の書式
@@ -1329,7 +1311,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 | 動詞 | 呼ぶホストのコマンド | 行うこと |
 | --- | --- | --- |
 | `internal up <name> <SHA> <controlのリポ名> <controlのURL>` | `up`の手順12 | ツールを確かめ、全リポの共有bareを作りfetchし、`core.hooksPath`を設定し、既存のinstanceにworktreeを足し、repos[]から外れたリポを除く |
-| `internal check [<リポ名>…]` | `up`の手順10、`down` | dirtyと未push、発行ソケットが無効になっていること、instance.lockに無い帯のLISTENを調べて報告する。何も変えない |
+| `internal check [<リポ名>…]` | `up`の手順10、`down` | dirtyと未push、発行ソケットが無効になっていることを調べて報告する。何も変えない |
 | `internal ref <リポ名> <N>` | `open` | IssueかPRの種別と題名を返す |
 | `internal open <instance名> <purpose> [<リポ名>=pr:<N>…]` | `open` | instanceのworktreeとファイルを作る |
 | `internal close <instance名> [--force]` | `close` | instanceを検査し、退避し、worktreeを外し、消す |
@@ -1341,26 +1323,26 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 
 ### `internal up`
 
-行う順は次のとおりである。途中でエラーになれば終了1で、それまでに変えたものは戻さない。次の`internal up`がやり直す。
+行う順は次のとおりである。途中でエラーになれば終了1で、それまでに変えたものは戻さない。次の`internal up`がやり直す。手順4から手順12までは、下の[排他](#排他)のロックを持つ。
 
 1. 引数を書式で検査する。`<name>`が`WD_WORKSPACE`と違えば両方を表示してエラーにする。
 2. `git`と`gh`と`tmux`が実行できることを、`PATH`を探して、実行できるファイルがあることを確かめる。`gh`は、`PATH`から`/usr/local/wd`を除いて探す。`gh`のshimではなく本来のツールを確かめるためである。無いものを全部挙げて「imageに要るツールが無い」というエラーにする。ツールの一覧は[imageに要るもの](#imageに要るもの)を見る。続けて`git --version`が示すバージョンが2.36以上であることを確かめ、古ければ見つけたバージョンを表示して「コンテナのgitが古い」というエラーにする。どちらの対処も、controlのDockerfileかimageを直し、`down`してから`up`でコンテナを作り直すことである。
 3. 発行ソケット`/wd/token.sock`に接続を試す。失敗すれば「発行ソケットが無効になっている。`down`してから`up`」というエラーにする。
-4. controlのbare `repos/<controlのリポ名>.git`を揃える。無ければ`git init --bare`と`git remote add origin <controlのURL>`で作る。あれば`remote.origin.url`の識別子が`<controlのURL>`の識別子と一致することを確かめる。無いか違えば、下のoriginの直し方による。
+4. controlのbare `repos/<controlのリポ名>.git`を揃える。無いか、作っている途中で強制終了されてgitがリポとして開けなければ、`git init --bare`を打つ。新しく作ったbareでは`git remote add origin <controlのURL>`を打ち、前からあったbareでは`remote.origin.url`の識別子が`<controlのURL>`の識別子と一致することを確かめる。無いか違えば、下のoriginの直し方による。
 5. controlのbareで`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればURLを示して「originに届かない」というエラーにする。
 6. `<SHA>`がcontrolのbareにあることを`git cat-file -e <SHA>^{commit}`で確かめる。無ければ「originとホストのcontrolのコピーが一致していない。ホストで`wd up`をやり直す」というエラーにする。
 7. `<SHA>:workspace.yaml`を読む。`git ls-tree <SHA> -- workspace.yaml`でmodeが`100644`であることを確かめ、`git cat-file blob <SHA>:workspace.yaml`で読み、`validate`を通す。通らなければエラーにする。workspace.yamlの`name`が`<name>`と、`control:`が`<controlのリポ名>`と、`control:`が指すrepos[]の`url`の識別子が`<controlのURL>`の識別子と一致することを確かめ、違えば両方を表示してエラーにする。一致しない引数でcontrolのbareを除去の対象にしないためである。
 8. 除去の対象を決める。`repos/`直下の`<リポ名>.git`のうち、読んだworkspace.yamlのrepos[]に名前が無いものが対象である。`.git`を除いた名前が名前の書式に合わないエントリと、`.git`で終わらないエントリは触らず、名前を表示して続ける。対象があれば、`internal check <対象のリポ名…>`と同じ検査を行い、`dirty`か`unpushed`が1件でもあれば「退避されていない作業がある」と表示してエラーにする。
-9. repos[]の各リポについて`repos/<リポ名>.git`を揃える。無ければ`git init --bare`と`git remote add origin <url>`で作る。あれば`remote.origin.url`の識別子が`url`の識別子と一致することを確かめる。無いか違えば、下のoriginの直し方による。`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればリポ名を表示してエラーにする。`git config core.hooksPath /usr/local/wd/hooks`を書く。
-10. 既存のinstanceにworktreeを足す。`instances/`直下の各ディレクトリについてinstance.lockを読み、repos[]のリポで`sha:`に無いものにworktreeを作る。基点はdefault_refの`origin/<branch>`で、作り方は`internal open`の手順4と同じである。instance.lockの`sha:`にそのリポの基点のSHAを足す。書式に合わない名前のエントリと、instance.lockが読めないエントリは触らず、名前を表示して続ける。
-11. 除去の対象のリポについて、各instanceの`repos/<リポ名>/`を`git worktree remove`で外し、`git worktree prune`を打ち、instance.lockの`sha:`からそのリポのエントリを消し、`refs:`にあれば消し、`repos/<リポ名>.git`を消す。
+9. repos[]の各リポについて`repos/<リポ名>.git`を、手順4と同じに揃える。識別子は`url`のものと比べる。`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればリポ名を表示してエラーにする。`git config core.hooksPath /usr/local/wd/hooks`を書く。
+10. 既存のinstanceに足りないworktreeを作る。`instances/`直下の、名前が書式に合うディレクトリをすべてinstanceとして扱い、repos[]の各リポのworktreeが下の作成完了の判定を満たさなければ、下の[worktreeの修復](#worktreeの修復)のとおりに作る。NOTES.mdなどのファイルは作らない。次の`internal open`が作る。書式に合わない名前のエントリと、ディレクトリでないエントリは触らず、名前を表示して続ける。
+11. 除去の対象のリポについて、各instanceの`repos/<リポ名>/`を`git worktree remove`で外し、`git worktree prune`を打ち、`repos/<リポ名>.git`を消す。
 12. 読んだworkspace.yamlを`.wd/workspace.yaml`にコピーする。`internal open`はこれを読む。
 
 手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。対処は、コンテナの中でそのbareのworktreeの作業を保存し、bareを消してから`wd up <呼び名>`を打つことである。打ち直すだけでは同じところでエラーになる。
 
-除去の対象のbareを消す前に、手順8と、bareを消す直前の2回、そのbareの`git worktree list --porcelain`を読み、bare自身のほかにworktreeが残っていれば消さずにエラーにし、そのパスを示す。instance.lockが読めずに飛ばしたinstanceや、`instances/`の外のworktreeを壊さないためである。消す直前には未pushの検査もやり直す。bareは、bareに見えない名前に変えてから消す。消す途中で中断しても、次の`internal up`がbareと取り違えずに消し終える。
+除去の対象のbareを消す前に、手順8と、bareを消す直前の2回、そのbareの`git worktree list --porcelain`を読み、bare自身のほかにworktreeが残っていれば消さずにエラーにし、そのパスを示す。名前が書式に合わずに飛ばしたディレクトリや、`instances/`の外のworktreeを壊さないためである。消す直前には未pushの検査もやり直す。`locked initializing`のworktreeは、dirtyを検査せずに外す。そこで作ったcommitは、bareの未pushの検査の対象になる。worktreeのパスに、そのbareのworktreeでないものがあれば、消さずにエラーにする。bareを消す途中で強制終了されると、壊れたbareが残ることがある。次の`internal up`がそのbareでエラーになったら、人が消す。worktreeを外す途中で強制終了されて残ったディレクトリも、人が消す。手順8の検査の前に強制終了されたときも同じエラーになるので、消す前に、`git status`が示すのが削除だけであることを確かめる。`config.lock`が残ったbareは、`config.lock`だけを人が消せば、次の`internal up`が続きを行う。
 
-dirtyの検査は`git status --porcelain --untracked-files=all --ignore-submodules=none`と`git ls-files --others --exclude-per-directory=.gitignore`で行い、利用者やbareのgitの設定でuntrackedのファイルが隠れないようにする。後者は、利用者の`core.excludesFile`とbareの`info/exclude`を使わず、リポの`.gitignore`だけで除いたuntrackedのファイルを出す。リポの`.gitignore`が無視するファイルはdirtyに数えず、worktreeを外すと一緒に消える。worktreeを作るときは追跡の設定を付けず、作ったブランチのupstreamを既定ブランチにしない。手順10で、worktreeを作ったのにinstance.lockに書く前に中断したときは、次の`internal up`が、そのパスがそのbareの同じブランチのworktreeであることを確かめてinstance.lockに書く。
+dirtyの検査は`git status --porcelain --untracked-files=all --ignore-submodules=none`と`git ls-files --others --exclude-per-directory=.gitignore`で行い、利用者やbareのgitの設定でuntrackedのファイルが隠れないようにする。後者は、利用者の`core.excludesFile`とbareの`info/exclude`を使わず、リポの`.gitignore`だけで除いたuntrackedのファイルを出す。リポの`.gitignore`が無視するファイルはdirtyに数えず、worktreeを外すと一緒に消える。worktreeを作るときは追跡の設定を付けず、作ったブランチのupstreamを既定ブランチにしない。
 
 `internal`の各動詞のエラーは、見出しの1行の後の詳細を15行までにし、超えた分は数で示す。ホストは`devcontainer exec`の出力を、ツールのログとして最後の20行で示すので、見出しが切れないようにするためである。
 
@@ -1368,22 +1350,58 @@ bareのfetch refspecは`+refs/heads/*:refs/remotes/origin/*`だけで、control�
 
 `core.hooksPath`で設定するhookはpre-pushだけである。本体は`install.sh --container`が置く`/usr/local/wd/hooks/pre-push`に1つだけあり、bareの`hooks/`にはコピーしない。各bareのconfigに書いた`core.hooksPath`で、そのbareの全worktreeからのpushで動く。書くのは`internal up`のたびで、`git config`1回で冪等である。hookは保護ブランチへの直接pushを拒む。保護ブランチはそのbareの`origin/HEAD`が指すブランチである。
 
+### 作成完了の判定
+
+instanceの作成は、repos[]の全リポについて、そのinstanceのworktreeが次のすべてを満たせば完了とする。
+
+- `git worktree list --porcelain`にあり、ディレクトリもある
+- `prunable`でない
+- `locked initializing`でない。これはgitがworktreeを作る間だけ付けるロックで、強制終了すると残る。この文字列が翻訳されないように、コンテナの中のwdはgitを`LC_ALL=C`で呼ぶ
+
+利用者が付けたロックと、チェックアウトしているブランチは問わない。
+
+### worktreeの修復
+
+`internal up`は、作成完了の判定を満たさないworktreeを次のとおりに作る。
+
+1. 基点を決める。[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従い、`internal open`と同じである。
+2. `locked initializing`なら、そのことを表示し、ディレクトリを消し、`git worktree remove --force --force`で登録を外す。排他のロックを取れたので、作っていたgitは終わっている。ディレクトリを消すのは、作りかけのworktreeだと確かめられたとき、つまり、`.git`がこの登録を指しているか、gitが`.git`を書く前か書く途中のときだけである。それ以外は人が置いたものなので、消さずにエラーにする。
+3. それ以外で、パスに空のディレクトリでないものがあれば、消さずにエラーにする。instanceのディレクトリを改名したときもこのエラーになるので、`git worktree repair`を案内する。このコマンドはbareの全worktreeのリンクを書き換えるので、`locked initializing`のworktreeがあるbareでは案内しない。
+4. `prunable`なら`git worktree remove`で登録を外す。利用者がロックしていれば、外さずにエラーにする。
+5. ローカルの`wt/<instance名>`が無いか、基点に含まれていれば、`internal open`の手順4と同じに作る。基点に無いcommitを持っていれば、ブランチを動かさずに`git worktree add <path> wt/<instance名>`でチェックアウトする。
+
+手順2と手順4では、ブランチをチェックアウトしておらず、HEADのcommitが基点から届かなければ、外すとcommitを失うので、外さずにエラーにする。
+
+作れなければ、リポ名とinstance名と理由を表示し、残りの処理を続ける。作れないworktreeがあっても、`internal up`は終了0である。
+
+### 排他
+
+instanceのworktreeを変える操作は、workspaceごとに1つのロック`/workspaces/<name>/.wd/lock`を取り、同時に1つだけが行う。`internal close`も始めから終わりまで持つ。
+
+| 操作 | ロックを持つ範囲 |
+| --- | --- |
+| `internal up` | 手順4から、`.wd/workspace.yaml`を書き終えるまで |
+| `internal open` | `.wd/workspace.yaml`と`instances/<instance名>/`の有無を読む前から、終わるまで |
+
+- ロックは`flock`で取る。ファイルの中身は使わない。プロセスが強制終了されても解放される。
+- ロックは、worktreeを作るgitと外すgitに引き継ぐ。wdだけが強制終了されても、そのgitが終わるまで解放されないようにするためである。`git fetch`には引き継がない。fetchが裏で始める`git gc`が終わるまで、解放されなくなるためである。
+- 別の操作が持っていれば、実行中であることを表示して待つ。ホストのwdは、その1行を受け取るとすぐに表示する。
+- 同じ名前の`wd open`を2つ同時に打つと、後の`internal open`は、先のものが終わるのを待ち、できたinstanceを開く。
+
 ### `internal check`
 
 - 対象は、引数が無ければ`repos/`直下の全bare、あればそのリポだけである。bareが無いリポ名は何も調べない。
 - dirtyは、instanceのworktreeで、[`internal up`](#internal-up)のdirtyの検査の2つの命令のどちらかが1行でも出すことである。untrackedのファイルを含み、リポの`.gitignore`が無視するファイルは含まない。
-- 未pushは、bareにあるcommitのうち、originのどのrefからも、各instanceのinstance.lockに記録した基点のSHAからも届かないものがあることである。ブランチ、全worktreeのHEAD、stashを含む。命令はbareごとに`git --git-dir=repos/<リポ名>.git rev-list --all --not --remotes=origin <そのリポの全instance.lockのSHA>`の1つで、1行でも出れば未pushである。
+- 未pushは、bareにあるcommitのうち、originのどのrefからも届かないものがあることである。ブランチ、全worktreeのHEAD、stashを含む。命令はbareごとに`git --git-dir=repos/<リポ名>.git rev-list --all --not --remotes=origin`の1つで、1行でも出れば未pushである。
 - 発行ソケット`/wd/token.sock`に接続を試す。
-- 開始番号が10000から32600の帯のうち、どのinstance.lockの`port_base`でもない帯に、コンテナの中でLISTEN中のTCPポートがあるかを見る。LISTENの実測は[ポート帯](#ポート帯)と同じで、`/proc/net/tcp`と`/proc/net/tcp6`で行う。
 - 何も変えない。fetchもしない。
-- 出力は標準出力に1行1件で、書式は次の4つだけである。何も無ければ空である。
+- 出力は標準出力に1行1件で、書式は次の3つだけである。何も無ければ空である。
 
 | 行 | 意味 |
 | --- | --- |
 | `dirty <リポ名> <instance名>` | そのinstanceのそのリポのworktreeがdirty |
 | `unpushed <リポ名>` | そのリポのbareに未pushのcommitがある |
 | `socket` | 発行ソケットに接続できない |
-| `listen <ポート>` | どのinstance.lockの`port_base`でもない帯のそのポートがLISTEN中。1ポート1行 |
 
 - 終了コードは、検査を終えれば件数によらず0、検査を終えられなければ1である。ホストは、この書式に合わない行があるときと終了1のときを「dirtyと未pushは不明」として扱う。
 
@@ -1395,21 +1413,20 @@ bareのfetch refspecは`+refs/heads/*:refs/remotes/origin/*`だけで、control�
 
 ### `internal open`
 
-行う順は次のとおりである。途中でエラーになったときは、作ったworktreeを外し、`instances/<instance名>/`を消してからエラーにする。
+行う順は次のとおりである。途中でエラーになっても、作ったところまでは消さない。手順4でworktreeを作る途中なら、残りのworktreeを`wd up`で作るよう案内する。
 
-1. 引数を書式で検査する。`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。`<リポ名>=pr:<N>`の`<リポ名>`はrepos[]にあること。
-2. `instances/<instance名>/`があれば、引数の`<リポ名>=pr:<N>`の組がinstance.lockの`refs`と同じであることを確かめ、違えば両方を表示してエラーにする。同じなら何も変えずに終了0である。fetchもworktreeの移動もinstance.lockの書き換えもしない。instance.lockが読めなければinstance名を表示してエラーにする。
-3. controlのbareを含む全リポのbareで`git fetch --prune origin`を打つ。`<リポ名>=pr:<N>`のあるリポでは`git fetch origin refs/pull/<N>/head`を打ち、FETCH_HEADのSHAを基点にする。fetchが失敗すればリポ名を表示して「originに届かない」というエラーにする。ホストのcontrolのコピーはfetchしない。
-4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。
-5. ポート帯を割り当てる。手順と上限と文言は[ポート帯](#ポート帯)を見る。
-6. ファイルを書く。instance.lock、CLAUDE.md、`.claude/`、空のNOTES.md、空の`artifacts/`である。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、雛形に埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く。purposeはCLAUDE.mdにだけ書き、他のファイルには残さない。hookはbareの`core.hooksPath`で設定してあるので、instanceごとには置かない。
+1. 引数を書式で検査する。`<リポ名>=pr:<N>`があれば、対応していないというエラーにする。この引数はshokkunrf/wd#28で消す。[排他](#排他)のロックを取り、`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。
+2. `instances/<instance名>/`があれば、作成完了の判定を行う。満たさないリポがあれば、リポ名を表示し、`wd up`を案内してエラーにする。満たしていれば、CLAUDE.mdがあれば何も変えず、無ければ手順5のうち無いものを作り、終了0である。fetchもworktreeの移動もしない。
+3. controlのbareを含む全リポのbareで`git fetch --prune origin`を打つ。fetchが失敗すればリポ名を表示して「originに届かない」というエラーにする。ホストのcontrolのコピーはfetchしない。
+4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。パスに、ディレクトリの無い登録か`locked initializing`の登録が残っていれば、[worktreeの修復](#worktreeの修復)の手順2と手順4と同じに外してから作る。
+5. ファイルを、空のNOTES.md、空の`artifacts/`、`.claude/`、CLAUDE.mdの順に作る。既にあるものは上書きせず、`.claude/`は中のファイルごとに見て、無いものを作る。CLAUDE.mdを最後にするのは、途中でエラーになったときに、次の`internal open`が残りを作るためである。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、雛形に埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く。purposeはCLAUDE.mdにだけ書き、他のファイルには残さない。hookはbareの`core.hooksPath`で設定してあるので、instanceごとには置かない。
 
 ### `internal close`
 
 行う順は次のとおりである。途中でエラーになれば終了1で、それまでに外したworktreeは戻さず、`instances/<instance名>/`は消さない。次の`internal close`がやり直す。
 
 1. `instances/<instance名>/`が無ければinstance名を表示してエラーにする。
-2. `--force`が無ければ検査する。dirtyの判定は`internal check`と同じである。未pushは、そのinstanceの各worktreeのHEADから届くcommitのうち、originのどのrefからも、instance.lockの基点のSHAからも届かないものがあることで、命令はworktreeごとに`git rev-list HEAD --not --remotes=origin <lockのSHA>`である。1件でもあれば、`internal check`と同じ書式の行を標準出力に出し、「退避されていない作業がある」というエラーにする。
+2. `--force`が無ければ検査する。dirtyの判定は`internal check`と同じである。未pushは、そのinstanceの各worktreeのHEADから届くcommitのうち、originのどのrefからも届かないものがあることで、命令はworktreeごとに`git rev-list HEAD --not --remotes=origin`である。1件でもあれば、`internal check`と同じ書式の行を標準出力に出し、「退避されていない作業がある」というエラーにする。
 3. 退避する。中身は未決。shokkunrf/autopilot-sandbox#49で決める。`--force`のときの退避も未決。shokkunrf/autopilot-sandbox#49で決める。
 4. tmuxのセッション`wd-<instance名>`があれば`tmux kill-session -t wd-<instance名>`で終える。
 5. 各リポのworktreeを`git worktree remove`で外し、`git worktree prune`を打つ。`--force`では`git worktree remove --force`にする。
@@ -1431,7 +1448,7 @@ instance名はホストが引数と種別から導く。コンテナが返した
 
 名前を与えたときは導出しない。名前と`<リポ名>#<N>`は併用できない。purposeは題名から制御文字と改行を除き、200文字で切ったものである。
 
-同じ名前のinstanceを開き直すときは、要求した`refs`がinstance.lockの`refs`と同じならセッションを開き直し、違えば両方を表示してエラーにする。
+`refs`があるときは、`internal open`が対応していないというエラーにする。`refs`とPRの引数はshokkunrf/wd#28で消す。同じ名前のinstanceがあれば、セッションを開き直す。
 
 ### ブランチと基点
 
@@ -1454,31 +1471,6 @@ ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、
 | --- | --- | --- |
 | `docs/adr/README.md` | ADRの規約とテンプレート。番号の付け方を必ず書く | adr、conclude |
 | `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと、Issueに付けるラベル。GitHubのIssueテンプレートの形式で書き、人がGitHubの画面から起票するときにも使う。front matterの`labels`に付けるラベルを書く | topic、conclude |
-
-### instance.lock
-
-`instances/<instance名>/`にあり、`internal open`が書く。ホストは開かない。instanceの記録はこのファイルだけである。`internal open`は`set`の出力の書式で書き出し、読むときは受け付けるYAMLの書式で読む。値の書式は[値の書式の表](#値の書式の表)を見る。
-
-instance.lockのキーは次の4つである。
-
-| キー | 値 |
-| --- | --- |
-| `created_at` | 作成時刻。UTCのISO 8601。例は`2026-09-30T12:34:56Z` |
-| `port_base` | 割り当てたポート帯の開始番号 |
-| `refs` | キーはrepos[]の`name`、値は`pr:<N>`。PRを指したリポだけを書く。PRを指したリポが無ければ`refs`は書かない |
-| `sha` | キーはrepos[]の`name`、値は作成時の基点のcommitの40桁のSHA。全リポを持つ |
-
-```yaml
-created_at: 2026-09-30T12:34:56Z
-port_base: 10000
-refs:
-  wd: pr:16
-sha:
-  sandbox: 0123456789abcdef0123456789abcdef01234567
-  wd: 89abcdef0123456789abcdef0123456789abcdef
-```
-
-`sha`の値は未pushの検査で基点として使う。`internal up`がworktreeを足すと`sha`にエントリが増え、リポを除くと`sha`と`refs`からエントリが減る。
 
 ## open
 
@@ -1534,14 +1526,14 @@ sha:
 
 ### instanceの作成
 
-instance名、purpose、refsを名前の導出表で決め、コンテナの中で`internal open <instance名> <purpose> [<リポ名>=pr:<N>…]`を呼ぶ。instance.lock、CLAUDE.md、`.claude/`、NOTES.md、`artifacts/`、worktree、ポート帯の割り当ては、すべて`internal open`がコンテナの中で行う。既存のinstanceでは、要求したrefsがinstance.lockの`refs`と同じなら`internal open`は何も変えず、セッションの起動に進む。違えば`internal open`が両方を表示してエラーにする。
+instance名、purpose、refsを名前の導出表で決め、コンテナの中で`internal open <instance名> <purpose> [<リポ名>=pr:<N>…]`を呼ぶ。worktree、NOTES.md、`artifacts/`、`.claude/`、CLAUDE.mdは、すべて`internal open`がコンテナの中で作る。
 
 ### セッションの起動
 
 tmuxとclaudeの起動は`devcontainer exec`で行う。セッション名は`wd-<instance名>`、作業ディレクトリは`/workspaces/<name>/instances/<instance名>`である。`<name>`は生成物の記録にあるworkspace.yamlの`name`である。
 
 1. `tmux has-session -t =wd-<instance名>`でセッションがあれば「既に起動済み」と表示し、接続のコマンド行を標準エラーに出して終了0。
-2. 無ければ`tmux new-session -d -x 250 -y 50 -s wd-<instance名> -c /workspaces/<name>/instances/<instance名> claude --continue --remote-control --name <name>/<instance名>`で起動する。画面の幅を広く取るのは、信頼の確認のパスと接続URLが折り返されないようにするためである。`--continue`は、そのinstanceの作業ディレクトリの最後の会話を続ける（ADR-0036）。起動した直後の画面の読み取りで、セッションが消えていれば、`--continue`を外した同じコマンド行で1回だけ起動し直し、新しい会話で始める。会話がまだ無いinstanceでは、`--continue`が続ける会話を見つけられずにclaudeが終わるためである。起動し直したセッションも消えれば、「claudeが起動してすぐ終わった」と、最後に読んだ画面の末尾を表示してエラーにする。
+2. 無ければ`tmux new-session -d -x 250 -y 50 -s wd-<instance名> -c /workspaces/<name>/instances/<instance名> claude --continue --remote-control --name <name>/<instance名>`で起動する。画面の幅を広く取るのは、信頼の確認のパスと接続URLが折り返されないようにするためである。`--continue`は、そのinstanceの作業ディレクトリの最後の会話を続ける（ADR-0036）。起動した直後の画面の読み取りで、セッションが消えていれば、`--continue`を外した同じコマンド行で1回だけ起動し直し、新しい会話で始める。会話がまだ無いinstanceでは、`--continue`が続ける会話を見つけられずにclaudeが終わるためである。起動し直したセッションも消えれば、「claudeが起動してすぐ終わった」と、最後に読んだ画面の末尾を表示してエラーにする。`new-session`が失敗したときは、別の`wd open`が先にセッションを起動していることがあるので、もう一度`tmux has-session`で確かめ、あれば手順1と同じに終わる。
 3. claudeがテーマ選択などのログイン後の初回画面を出せば、`open`が既定のまま進める。進められなければ画面の末尾を引用ブロックで表示し、接続のコマンド行を案内してエラーにする。
 4. claudeがフォルダを信頼するかの確認を出せば、`open`が信頼すると答える。答えるのは、画面が示す作業ディレクトリがそのinstanceのディレクトリで、選択肢が信頼の選択肢のときだけである。答えられなければ接続のコマンド行を案内してエラーにする。
 5. 画面に出た文字列のうち、`https://claude.ai/code/[A-Za-z0-9_-]+`に一致するものだけを接続URLとして表示する。一致するものが無ければ、画面の末尾を引用ブロックで表示する。
@@ -1616,7 +1608,7 @@ workspaceをホストから消すコマンドは無い。wdはworkspaceのディ
 
 ### `wd ls <呼び名>`
 
-instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。コンテナの稼働の有無によらず、コンテナの中のwdは呼ばず、`instances/`の直下のエントリ名を1行1つで標準出力に出す。列挙の仕方は[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。`instances`がsymlinkなら列挙せず、そのことを表示する。書式に合わない名前は「不正な名前」の1語で出す。instance.lockなど`instances/`の配下のファイルはホストは開かない。
+instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。コンテナの稼働の有無によらず、コンテナの中のwdは呼ばず、`instances/`の直下のエントリ名を1行1つで標準出力に出す。列挙の仕方は[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。`instances`がsymlinkなら列挙せず、そのことを表示する。書式に合わない名前は「不正な名前」の1語で出す。`instances/`の配下のファイルはホストは開かない。
 
 ## init
 
@@ -1736,6 +1728,7 @@ compose project名`wd-<呼び名>`はホスト全体で1つなので、以前の
 | --- | --- | --- |
 | 発行サービスのサブコマンドの名前 | #24 | 発行サービスのファイルの段落。unitが起動するサブコマンド |
 | トークンを取得するコマンドの仕様と名前 | #31 | ADR-0020が挙げる3つ目の補助。この文書ではcredential helperと`gh`のshimが発行ソケットから直接トークンを得る |
+| ポート帯の割り当て | #31 | [ポート帯](#ポート帯) |
 | controlのdevcontainer.jsonから通すキーの許可 | shokkunrf/autopilot-sandbox#128。shokkunrf/autopilot-sandbox#62と合わせる | [生成物](#生成物)の、controlのdevcontainer.jsonの検査の表の下にある、上に無いキーの一覧。controlのfeatureのメタデータが宣言する`mounts`、`privileged`、`capAdd`、`entrypoint`も含む。決まるまで、wdは通すキーを検査しない |
 | closeの退避 | shokkunrf/autopilot-sandbox#49 | `close`が何をどこへ退避し、どのブランチにcommitするか |
 | controlのworkspace.yamlを消した後の閉じ方 | shokkunrf/autopilot-sandbox#66 | [同期](#同期)の暫定の手順 |
