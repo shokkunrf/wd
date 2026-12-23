@@ -8,7 +8,10 @@ use crate::error::Error;
 use crate::fs;
 use crate::name::Name;
 use crate::output::quote;
+use crate::root::error::RootError;
 use crate::unwritable;
+
+pub mod error;
 
 const ROOT_VAR: &str = "WD_ROOT";
 
@@ -70,9 +73,9 @@ pub fn resolve() -> Result<Root, Error> {
             match config::read_root(&config_yaml)? {
                 Some(value) => (value, Source::Config(config_yaml)),
                 None => {
-                    return Err(Error::RootUndecided {
+                    return Err(Error::Root(RootError::Undecided {
                         config: config_yaml,
-                    });
+                    }));
                 }
             }
         }
@@ -82,7 +85,7 @@ pub fn resolve() -> Result<Root, Error> {
         Ok(true) => Ok(root),
         Ok(false) => match fs::entry_exists(root.path()) {
             Ok(true) => Err(Error::NotDir { path: root.0 }),
-            Ok(false) => Err(Error::RootMissing { root: root.0, from }),
+            Ok(false) => Err(Error::Root(RootError::Missing { root: root.0, from })),
             Err(err) => Err(Error::Filesystem {
                 action: "check",
                 path: root.0,
@@ -101,11 +104,11 @@ pub fn resolve() -> Result<Root, Error> {
 pub fn check(value: &str, from: &Source) -> Result<Root, Error> {
     let path = absolute(value, from)?;
     if has_parent_dir(&path) {
-        return Err(Error::RootDotDot {
+        return Err(Error::Root(RootError::DotDot {
             from: from.clone(),
             value: value.to_owned(),
             resolved: nearest_realpath(&path)?,
-        });
+        }));
     }
     no_git_above(&path, &path)?;
     let real = nearest_realpath(&path)?;
@@ -134,17 +137,17 @@ pub fn check_for_init(value: &str, from: &Source) -> Result<(Root, String), Erro
 
 fn absolute(value: &str, from: &Source) -> Result<PathBuf, Error> {
     if !value.starts_with('/') {
-        return Err(Error::RootNotAbsolute {
+        return Err(Error::Root(RootError::NotAbsolute {
             from: from.clone(),
             value: value.to_owned(),
-        });
+        }));
     }
     if let Some(found) = value.chars().find(|c| unwritable::is_unwritable(*c)) {
-        return Err(Error::RootUnwritableChar {
+        return Err(Error::Root(RootError::UnwritableChar {
             from: from.clone(),
             value: value.to_owned(),
             found,
-        });
+        }));
     }
     Ok(PathBuf::from(value))
 }
@@ -161,10 +164,10 @@ fn no_git_above(root: &Path, start: &Path) -> Result<(), Error> {
         match fs::entry_exists(&git) {
             Ok(false) => {}
             Ok(true) => {
-                return Err(Error::RootInGit {
+                return Err(Error::Root(RootError::InGit {
                     root: root.to_owned(),
                     found: git,
-                });
+                }));
             }
             Err(err) => {
                 return Err(Error::Filesystem {

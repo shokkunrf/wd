@@ -5,15 +5,19 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use crate::bare::error::BareError;
 use crate::commit_id::CommitId;
 use crate::control::{REGULAR_MODE, TreeEntry};
 use crate::error::Error;
 use crate::fs;
+use crate::instance::error::InstanceError;
 use crate::name::Name;
 use crate::output::{self, CLIP, clip, fit, quote};
 use crate::process;
 use crate::repo_url::RepoUrl;
 use crate::yaml;
+
+pub mod error;
 
 const WORKSPACE_YAML: &str = "workspace.yaml";
 /// The end of the name that the bare has while it is being removed, which is not that of a bare.
@@ -211,11 +215,11 @@ impl Bare {
             OsStr::new("origin"),
         ])?;
         if !out.status.success() {
-            return Err(Error::FetchFailed {
+            return Err(Error::Bare(BareError::FetchFailed {
                 repo: self.repo.as_str().to_owned(),
                 url: url.as_str().to_owned(),
                 stderr: out.stderr,
-            });
+            }));
         }
         Ok(())
     }
@@ -260,9 +264,11 @@ impl Bare {
 
     /// The bytes of workspace.yaml in the commit, which must be a regular file of a size that the parser takes.
     pub fn workspace_yaml(&self, sha: &CommitId) -> Result<Vec<u8>, Error> {
-        let unreadable = |reason: String| Error::WorkspaceYamlUnreadable {
-            sha: sha.as_str().to_owned(),
-            reason,
+        let unreadable = |reason: String| {
+            Error::Bare(BareError::WorkspaceYamlUnreadable {
+                sha: sha.as_str().to_owned(),
+                reason,
+            })
         };
         let out = self.git(&[
             OsStr::new("ls-tree"),
@@ -332,13 +338,13 @@ impl Bare {
                 reason: err.to_string(),
             })?;
             if !out.status.success() {
-                return Err(Error::BareGit {
+                return Err(Error::Bare(BareError::BareGit {
                     command,
                     path: worktree.to_owned(),
                     status: out.status.to_string(),
                     stderr: out.stderr,
                     retry: self.retry,
-                });
+                }));
             }
             if !out.stdout.is_empty() {
                 return Ok(true);
@@ -374,13 +380,13 @@ impl Bare {
             Local::Absent => None,
             Local::Contained(tip) => Some(tip),
             Local::Kept => {
-                return Err(Error::BranchKept {
+                return Err(Error::Instance(InstanceError::BranchKept {
                     repo: self.repo.as_str().to_owned(),
                     branch: branch.to_owned(),
                     base: base_name.to_owned(),
                     push_makes_base: false,
                     retry: self.retry,
-                });
+                }));
             }
         };
         self.add_worktree_over(path, branch, base.as_str(), tip.as_ref())
@@ -416,12 +422,12 @@ impl Bare {
         tip: Option<&CommitId>,
     ) -> Result<(), Error> {
         if let Some(other) = self.branch_worktree(branch, path)? {
-            return Err(Error::BranchCheckedOut {
+            return Err(Error::Bare(BareError::BranchCheckedOut {
                 repo: self.repo.as_str().to_owned(),
                 branch: branch.to_owned(),
                 path: other.path,
                 retry: self.retry,
-            });
+            }));
         }
         let out = match tip {
             None => self.git(&[
@@ -445,12 +451,12 @@ impl Bare {
                     if self.resolve(&full)?.as_ref() == Some(tip) {
                         return Err(self.failed("update-ref", &moved));
                     }
-                    return Err(Error::BranchMoved {
+                    return Err(Error::Bare(BareError::BranchMoved {
                         repo: self.repo.as_str().to_owned(),
                         branch: branch.to_owned(),
                         stderr: moved.stderr,
                         retry: self.retry,
-                    });
+                    }));
                 }
                 self.clear_upstream(branch)?;
                 self.git(&[
@@ -684,12 +690,12 @@ impl Bare {
     }
 
     fn failed(&self, command: &'static str, out: &Output) -> Error {
-        Error::BareGit {
+        Error::Bare(BareError::BareGit {
             command,
             path: self.path.clone(),
             status: out.status.to_string(),
             stderr: out.stderr.clone(),
             retry: self.retry,
-        }
+        })
     }
 }

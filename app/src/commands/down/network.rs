@@ -1,8 +1,11 @@
 //! Step 5: the network `wd-<name>_default` is removed by its ID when its labels are this root's and no container is connected to it. One of another place stays, and one of this root that differs from the record stops down.
 
 use super::remove::id_argument;
+use crate::commands::down::error::DownError;
+use crate::commands::down::error::LabelDiff;
+use crate::docker::error::DockerError;
 use crate::docker::unquote;
-use crate::error::{Error, LabelDiff};
+use crate::error::Error;
 use crate::name::Name;
 use crate::output::{self, Untrusted};
 use crate::process;
@@ -46,21 +49,21 @@ pub(super) fn run(root: &Root, name: &Name, record: Option<&Record>) -> Result<(
     }
     let differing = record.map_or_else(Vec::new, |record| differences(&here, record));
     if !differing.is_empty() {
-        return Err(Error::NetworkDiffers {
+        return Err(Error::Down(DownError::NetworkDiffers {
             name: network_name,
             workspace: name.as_str().to_owned(),
             labels: differing,
-        });
+        }));
     }
     let connected: Vec<Untrusted> = here
         .iter()
         .flat_map(|network| network.connected.iter().cloned())
         .collect();
     if !connected.is_empty() {
-        return Err(Error::NetworkInUse {
+        return Err(Error::Down(DownError::NetworkInUse {
             name: network_name,
             containers: connected,
-        });
+        }));
     }
     for network in &here {
         let id = id_argument("network ls", &network.id)?;
@@ -165,28 +168,30 @@ fn parse(listed_id: &str, listed_name: &str, line: &str) -> Result<Network, Erro
 }
 
 fn unreadable(command: &'static str, line: &str) -> Error {
-    Error::DockerOutput {
+    Error::Docker(DockerError::DockerOutput {
         command,
         lines: vec![Untrusted::new(line.to_owned())],
-    }
+    })
 }
 
 /// Runs docker and returns its standard output.
 fn call(command: &'static str, args: &[&str]) -> Result<String, Error> {
-    let out = process::capture("docker", args).map_err(|err| Error::DockerNetwork {
-        command,
-        reason: format!("cannot run docker: {err}"),
-        stderr: Vec::new(),
+    let out = process::capture("docker", args).map_err(|err| {
+        Error::Down(DownError::DockerNetwork {
+            command,
+            reason: format!("cannot run docker: {err}"),
+            stderr: Vec::new(),
+        })
     })?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
-    Err(Error::DockerNetwork {
+    Err(Error::Down(DownError::DockerNetwork {
         command,
         reason: format!("docker ended with {}", out.status),
         stderr: String::from_utf8_lossy(&out.stderr)
             .lines()
             .map(|line| Untrusted::new(line.to_owned()))
             .collect(),
-    })
+    }))
 }

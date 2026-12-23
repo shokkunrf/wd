@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 
+use crate::commands::up::error::UpError;
 use crate::error::Error;
 use crate::exec::{self, CONTAINER_WD, Place};
 use crate::name::Name;
@@ -48,13 +49,13 @@ pub(super) fn run(workspace: &Name, place: &Place, call: &Call) -> Result<(), Er
         show("what it wrote to its standard output", &stdout, false);
         return Ok(());
     }
-    Err(Error::InternalUp {
+    Err(Error::Up(UpError::InternalUp {
         name: workspace.as_str().to_owned(),
         status: logged.status.to_string(),
         stderr,
         stderr_cut: logged.stderr_cut,
         stdout,
-    })
+    }))
 }
 
 /// Writes `lines` as a block under `heading`, or nothing when there is none.

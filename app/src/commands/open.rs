@@ -1,14 +1,18 @@
 //! `wd open <name> <instance>`: makes an instance in the container of a brought-up workspace and starts its session.
 
+pub mod error;
 mod screen;
 mod session;
 
 use std::ffi::OsStr;
 
 use self::session::Session;
+use crate::args::error::ArgsError;
 use crate::args::{self, utf8};
+use crate::commands::open::error::OpenError;
 use crate::containers;
 use crate::docker::Container;
+use crate::docker::error::DockerError;
 use crate::error::Error;
 use crate::exec::{self, CONTAINER_WD, Place};
 use crate::location::Runs;
@@ -55,21 +59,24 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
         }
     }
     let mut values = values.into_iter();
-    let first = values.next().ok_or(Error::MissingName {
-        command: "open",
-        usage: USAGE,
-    })?;
+    let first = values
+        .next()
+        .ok_or(Error::Arguments(ArgsError::MissingName {
+            command: "open",
+            usage: USAGE,
+        }))?;
     let workspace = args::name_only("open", &first)?;
     let rest: Vec<String> = values.collect();
     if let Some(reference) = rest.iter().find(|arg| arg.contains('#')) {
-        return Err(Error::OpenReference {
+        return Err(Error::Open(OpenError::OpenReference {
             arg: reference.clone(),
-        });
+        }));
     }
     let instance = match rest.as_slice() {
-        [] => return Err(Error::OpenNoInstance),
-        [one] => Name::parse(one).map_err(|reason| Error::BadInstanceName { reason })?,
-        _ => return Err(Error::OpenManyNames { names: rest }),
+        [] => return Err(Error::Arguments(ArgsError::OpenNoInstance)),
+        [one] => Name::parse(one)
+            .map_err(|reason| Error::Arguments(ArgsError::BadInstanceName { reason }))?,
+        _ => return Err(Error::Open(OpenError::OpenManyNames { names: rest })),
     };
     Ok(Args {
         workspace,
@@ -83,9 +90,9 @@ fn running_container(root: &Root, name: &Name) -> Result<(), Error> {
     if own.iter().any(Container::is_running) {
         return Ok(());
     }
-    Err(Error::NoRunningContainer {
+    Err(Error::Docker(DockerError::NoRunningContainer {
         name: name.as_str().to_owned(),
-    })
+    }))
 }
 
 /// Stops unless `claude auth status` succeeds in the container, naming the command that logs in. An exit that the devcontainer CLI or the shell caused, such as a missing container or a missing `claude`, is told from a login that is missing, since the output shows which it was.
@@ -112,22 +119,22 @@ fn logged_in(name: &Name, place: &Place) -> Result<(), Error> {
             line.contains("Dev container not found") || line.contains("\"outcome\":\"error\"")
         });
     if exec_failed {
-        return Err(Error::ClaudeCheckFailed {
+        return Err(Error::Open(OpenError::ClaudeCheckFailed {
             name,
             status,
             stderr,
             stderr_cut: logged.stderr_cut,
             stdout,
-        });
+        }));
     }
-    Err(Error::NotLoggedIn {
+    Err(Error::Open(OpenError::NotLoggedIn {
         name,
-        status,
+        status: status.into(),
         login: place.command_line(&["claude", "auth", "login"]),
         stderr,
         stderr_cut: logged.stderr_cut,
         stdout,
-    })
+    }))
 }
 
 /// Runs `wd internal open` with the name of the instance as its purpose, which shows what it stops with.
@@ -144,15 +151,15 @@ fn make_instance(args: &Args, place: &Place) -> Result<(), Error> {
     if logged.status.success() {
         return Ok(());
     }
-    Err(Error::InternalOpen {
+    Err(Error::Open(OpenError::InternalOpen {
         workspace: args.workspace.as_str().to_owned(),
         instance: instance.to_owned(),
-        status: logged.status.to_string(),
+        status: logged.status.to_string().into(),
         stderr: logged.stderr.into_iter().map(Untrusted::new).collect(),
         stderr_cut: logged.stderr_cut,
         stdout: String::from_utf8_lossy(&logged.stdout)
             .lines()
             .map(|line| Untrusted::new(line.to_owned()))
             .collect(),
-    })
+    }))
 }

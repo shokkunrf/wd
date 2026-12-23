@@ -1,7 +1,9 @@
 //! The containers of the project of a workspace, which belong to this root or to a workspace of the same name in another place.
 
+use crate::commands::up::error::Recreate;
+use crate::commands::up::error::UpError;
 use crate::containers::{self, Own};
-use crate::error::{Error, Recreate};
+use crate::error::Error;
 use crate::name::Name;
 use crate::root::Root;
 
@@ -11,7 +13,7 @@ pub(super) fn of_this_root(root: &Root, name: &Name, new: bool) -> Result<Vec<Ow
     if other.is_empty() {
         return containers::checked(name, own);
     }
-    Err(Error::OtherPlace {
+    Err(Error::Up(UpError::OtherPlace {
         name: name.as_str().to_owned(),
         expected: root.workdir(name).to_string_lossy().into_owned(),
         containers: other
@@ -19,7 +21,7 @@ pub(super) fn of_this_root(root: &Root, name: &Name, new: bool) -> Result<Vec<Ow
             .map(|container| (container.id, container.working_dir))
             .collect(),
         new,
-    })
+    }))
 }
 
 /// What step 10 compares the containers of this root with.
@@ -63,12 +65,12 @@ pub(super) fn match_generated(own: &[Own], generated: &Generated) -> Result<(), 
                     made_with.push(identity.to_owned());
                 }
             }
-            return Err(Error::IdentityChanged {
+            return Err(Error::Up(UpError::IdentityChanged {
                 recorded: recorded.as_str().to_owned(),
                 given: generated.identity.as_str().to_owned(),
                 made_with,
                 recreate: Box::new(describe(&other)),
-            });
+            }));
         }
     }
     let differing: Vec<&Own> = own
@@ -78,7 +80,7 @@ pub(super) fn match_generated(own: &[Own], generated: &Generated) -> Result<(), 
     if differing.is_empty() {
         return Ok(());
     }
-    Err(Error::Differs {
+    Err(Error::Up(UpError::Differs {
         recreate: Box::new(describe(&differing)),
-    })
+    }))
 }

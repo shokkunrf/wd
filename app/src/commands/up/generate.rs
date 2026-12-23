@@ -6,6 +6,7 @@ use super::features;
 use super::inspect::{Build, Checked, Source};
 use super::jsonc::{self, Member, Value};
 use super::sha256;
+use crate::commands::up::error::UpError;
 use crate::control::devcontainer::File;
 use crate::error::Error;
 use crate::name::Name;
@@ -103,9 +104,11 @@ pub(super) fn run(
 
 /// The path of the token socket as it can be a source of a volume in compose.yaml.
 fn host_path(path: &Path) -> Result<&str, Error> {
-    let fail = |found| Error::SocketPath {
-        path: path.to_string_lossy().into_owned(),
-        found,
+    let fail = |found| {
+        Error::Up(UpError::SocketPath {
+            path: path.to_string_lossy().into_owned(),
+            found,
+        })
     };
     let text = path.to_str().ok_or_else(|| fail(None))?;
     match text
@@ -699,7 +702,10 @@ networks:
             let mut resolved = resolved();
             resolved.socket = PathBuf::from(path);
             let err = run(&workspace(), &resolved, &checked, &[], None).unwrap_err();
-            assert!(matches!(err, Error::SocketPath { .. }), "{path:?}");
+            assert!(
+                matches!(err, Error::Up(UpError::SocketPath { .. })),
+                "{path:?}"
+            );
             assert!(err.to_string().contains(shown), "{path:?}: {err}");
         }
     }

@@ -1,6 +1,8 @@
 //! Step 4: each container of the workspace is stopped and removed by its ID, never through the compose project, with the anonymous volumes that it has.
 
+use crate::commands::down::error::DownError;
 use crate::docker::Container;
+use crate::docker::error::DockerError;
 use crate::error::Error;
 use crate::output::{self, Untrusted};
 use crate::process;
@@ -27,25 +29,27 @@ pub(super) fn id_argument(command: &'static str, id: &Untrusted) -> Result<Strin
     if text.len() == ID_LENGTH && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Ok(text.to_owned());
     }
-    Err(Error::DockerOutput {
+    Err(Error::Docker(DockerError::DockerOutput {
         command,
         lines: vec![Untrusted::new(format!(
             "an ID that is not 64 lowercase hexadecimal digits: {text}"
         ))],
-    })
+    }))
 }
 
 fn call(id: &Untrusted, command: &'static str, args: &[&str]) -> Result<(), Error> {
-    let out = process::capture("docker", args).map_err(|err| Error::DockerRemove {
-        command,
-        id: id.clone(),
-        reason: format!("cannot run docker: {err}"),
-        stderr: Vec::new(),
+    let out = process::capture("docker", args).map_err(|err| {
+        Error::Down(DownError::DockerRemove {
+            command,
+            id: id.clone(),
+            reason: format!("cannot run docker: {err}"),
+            stderr: Vec::new(),
+        })
     })?;
     if out.status.success() {
         return Ok(());
     }
-    Err(Error::DockerRemove {
+    Err(Error::Down(DownError::DockerRemove {
         command,
         id: id.clone(),
         reason: format!("docker ended with {}", out.status),
@@ -53,5 +57,5 @@ fn call(id: &Untrusted, command: &'static str, args: &[&str]) -> Result<(), Erro
             .lines()
             .map(|line| Untrusted::new(line.to_owned()))
             .collect(),
-    })
+    }))
 }

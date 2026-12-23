@@ -4,8 +4,11 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use crate::error::Error;
+use crate::location::error::LocationError;
 use crate::name::Name;
 use crate::output::{CLIP, clip, quote};
+
+pub mod error;
 
 const WORKSPACE_VAR: &str = "WD_WORKSPACE";
 const WORKSPACES: &str = "/workspaces";
@@ -19,15 +22,21 @@ pub enum Runs {
 
 /// The workspace that the container is of. Only a command that runs in the container may call this, since `check` has then found the value canonical.
 pub fn workspace() -> Result<Name, Error> {
-    let value = std::env::var_os(WORKSPACE_VAR).ok_or(Error::NotInContainer {
-        command: "internal",
-    })?;
+    let value =
+        std::env::var_os(WORKSPACE_VAR).ok_or(Error::Location(LocationError::NotInContainer {
+            command: "internal",
+        }))?;
     value
         .to_str()
-        .ok_or_else(|| Error::BadWorkspaceVar {
-            reason: not_utf8(&value),
+        .ok_or_else(|| {
+            Error::Location(LocationError::BadWorkspaceVar {
+                reason: not_utf8(&value),
+            })
         })
-        .and_then(|text| parse_var(text).map_err(|reason| Error::BadWorkspaceVar { reason }))
+        .and_then(|text| {
+            parse_var(text)
+                .map_err(|reason| Error::Location(LocationError::BadWorkspaceVar { reason }))
+        })
 }
 
 /// `/workspaces/<name>`, the root of the workspace in the container. Only a build with debug assertions, which the tests use, lets WD_TEST_WORKSPACES name another directory for `/workspaces`, so that a release build has the one fixed path.
@@ -65,16 +74,18 @@ pub fn check(command: &'static str, runs: Runs) -> Result<(), Error> {
 
 fn decide(command: &'static str, runs: Runs, workspace: Option<&OsStr>) -> Result<(), Error> {
     match (runs, workspace) {
-        (Runs::Host, Some(_)) => Err(Error::WrongPlace { command }),
-        (Runs::Container, None) => Err(Error::NotInContainer { command }),
+        (Runs::Host, Some(_)) => Err(Error::Location(LocationError::WrongPlace { command })),
+        (Runs::Container, None) => Err(Error::Location(LocationError::NotInContainer { command })),
         (Runs::Container, Some(value)) => {
             // The value only marks the place, but a malformed one means the generated files are not what wd wrote.
             match value.to_str().map(parse_var) {
                 Some(Ok(_)) => Ok(()),
-                Some(Err(reason)) => Err(Error::BadWorkspaceVar { reason }),
-                None => Err(Error::BadWorkspaceVar {
+                Some(Err(reason)) => {
+                    Err(Error::Location(LocationError::BadWorkspaceVar { reason }))
+                }
+                None => Err(Error::Location(LocationError::BadWorkspaceVar {
                     reason: not_utf8(value),
-                }),
+                })),
             }
         }
         (Runs::Host, None) | (Runs::Anywhere, _) => Ok(()),

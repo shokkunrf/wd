@@ -4,7 +4,9 @@ use std::ffi::OsStr;
 use std::time::Duration;
 
 use super::screen::{Screen, Trust};
-use crate::error::{Error, TmuxNext};
+use crate::commands::open::error::OpenError;
+use crate::commands::open::error::TmuxNext;
+use crate::error::Error;
 use crate::exec::{self, Place};
 use crate::name::Name;
 use crate::output::{self, TAIL_CUT, Untrusted};
@@ -88,7 +90,7 @@ impl Session {
                 .command_line(&["tmux", "kill-session", "-t", &self.target()]);
             (self.attach_line(), kill)
         });
-        Error::TmuxFailed {
+        Error::Open(OpenError::TmuxFailed {
             what,
             session: self.tmux_name(),
             status: logged.status.to_string(),
@@ -99,7 +101,7 @@ impl Session {
                 instance: self.instance.as_str().to_owned(),
                 running,
             }),
-        }
+        })
     }
 
     fn has_session(&self) -> Result<bool, Error> {
@@ -141,7 +143,7 @@ pub fn start(session: &Session) -> Result<(), Error> {
     }
     let screen = match drive_new(session, &attach, true) {
         // A conversation to continue may not exist, which ends claude at once, so one more start without it has a fresh budget of looks.
-        Err(Error::ClaudeExited { .. }) => {
+        Err(Error::Open(OpenError::ClaudeExited { .. })) => {
             drive_new(session, &attach, false).map_err(exited_again)?
         }
         other => other?,
@@ -193,14 +195,14 @@ fn drive_new(session: &Session, attach: &str, resume: bool) -> Result<Screen, Er
 /// The stop for the session that is gone again after the start without `--continue`.
 fn exited_again(err: Error) -> Error {
     match err {
-        Error::ClaudeExited {
+        Error::Open(OpenError::ClaudeExited {
             session, tail, cut, ..
-        } => Error::ClaudeExited {
+        }) => Error::Open(OpenError::ClaudeExited {
             session,
             tail,
             cut,
             without_continue: true,
-        },
+        }),
         other => other,
     }
 }
@@ -246,12 +248,12 @@ fn drive(session: &Session, attach: &str) -> Result<Screen, Error> {
         return Err(not_approved(session, attach));
     }
     let (tail, cut) = last.tail();
-    Err(Error::FirstRunStuck {
+    Err(Error::Open(OpenError::FirstRunStuck {
         session: session.tmux_name(),
         tail,
         cut,
         attach: attach.to_owned(),
-    })
+    }))
 }
 
 /// The screen now, or the stop when the session is gone, which names the last screen that was seen.
@@ -263,12 +265,12 @@ fn look(session: &Session, last: &Screen) -> Result<Screen, Error> {
                 return Err(err);
             }
             let (tail, cut) = last.tail();
-            Err(Error::ClaudeExited {
+            Err(Error::Open(OpenError::ClaudeExited {
                 session: session.tmux_name(),
                 tail,
                 cut,
                 without_continue: false,
-            })
+            }))
         }
     }
 }
@@ -286,10 +288,10 @@ fn wait_for_url(session: &Session, mut screen: Screen) -> Result<Screen, Error> 
 }
 
 fn not_approved(session: &Session, attach: &str) -> Error {
-    Error::TrustNotApproved {
+    Error::Open(OpenError::TrustNotApproved {
         session: session.tmux_name(),
         attach: attach.to_owned(),
-    }
+    })
 }
 
 fn shown(lines: &[Untrusted], cut: bool) -> String {

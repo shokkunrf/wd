@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
+use crate::commands::up::error::UpError;
 use crate::config;
 use crate::control::Auth;
 use crate::error::Error;
@@ -36,7 +37,7 @@ pub(super) fn run(identity: &Name, url: &RepoUrl) -> Result<(Auth, Identity), Er
             Kind::App => Ok((Auth::App(token), entry)),
             Kind::User => Ok((Auth::User, entry)),
         },
-        _ => Err(Error::Precheck(missing)),
+        _ => Err(Error::Up(UpError::Precheck(missing))),
     }
 }
 

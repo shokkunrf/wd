@@ -2,11 +2,14 @@
 
 use std::path::Path;
 
+use crate::commands::init::error::InitError;
 use crate::config;
 use crate::error::Error;
 use crate::fs;
 use crate::location::Runs;
 use crate::root::{self, Root, Source};
+
+pub mod error;
 
 pub const RUNS: Runs = Runs::Host;
 
@@ -47,7 +50,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             _ => return Err(arg.unexpected().into()),
         }
     }
-    let value = value.ok_or(Error::MissingRootFlag)?;
+    let value = value.ok_or(Error::Init(InitError::MissingRootFlag))?;
     let value = value.into_string().map_err(|value| Error::NotUtf8 {
         what: "the value of --root",
         value,
@@ -99,12 +102,12 @@ fn same_root(
     if Path::new(recorded) == Path::new(given) || Path::new(recorded) == root.path() {
         Ok(())
     } else {
-        Err(Error::RootConflict {
+        Err(Error::Init(InitError::RootConflict {
             config: config_yaml.to_owned(),
             recorded: recorded.to_owned(),
             given: given.to_owned(),
             resolved: (resolved != given).then(|| resolved.to_owned()),
-        })
+        }))
     }
 }
 

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::generate::{Generated, Output};
+use crate::commands::up::error::UpError;
 use crate::error::Error;
 use crate::fs::{self, DirError, TreeError};
 use crate::output::{notice, quote, quote_block};
@@ -34,11 +35,11 @@ pub(super) fn run(
             reason: err.to_string(),
         },
         TreeError::Dir(err) => not_usable(&dir, err),
-        TreeError::Unexpected { path, what } => Error::DevcontainerEntry {
+        TreeError::Unexpected { path, what } => Error::Up(UpError::DevcontainerEntry {
             workspace: workspace_name(&dir),
             path,
             what: what.to_owned(),
-        },
+        }),
     })?;
     let lock = generated.lock.iter().filter(|_| reset_lock);
     let wanted: HashSet<PathBuf> = lock
@@ -102,16 +103,16 @@ fn not_usable(dir: &Path, err: DirError) -> Error {
             path: dir.to_owned(),
             reason: err.to_string(),
         },
-        DirError::Symlink => Error::DevcontainerEntry {
+        DirError::Symlink => Error::Up(UpError::DevcontainerEntry {
             workspace: workspace_name(dir),
             path: dir.to_owned(),
             what: "a symlink".to_owned(),
-        },
-        DirError::NotDir => Error::DevcontainerEntry {
+        }),
+        DirError::NotDir => Error::Up(UpError::DevcontainerEntry {
             workspace: workspace_name(dir),
             path: dir.to_owned(),
             what: "not a directory".to_owned(),
-        },
+        }),
     }
 }
 
@@ -381,7 +382,7 @@ mod tests {
         let files = generated(&[("compose.yaml", "c", 0o644)]);
         let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
-            matches!(&err, Error::DevcontainerEntry { what, .. } if what == "a symlink"),
+            matches!(&err, Error::Up(UpError::DevcontainerEntry { what, .. }) if what == "a symlink"),
             "{err}"
         );
         assert_eq!(scratch.names(""), ["sub"]);
@@ -395,7 +396,7 @@ mod tests {
         let files = generated(&[("compose.yaml", "c", 0o644)]);
         let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
-            matches!(&err, Error::DevcontainerEntry { what, .. } if what == "a symlink"),
+            matches!(&err, Error::Up(UpError::DevcontainerEntry { what, .. }) if what == "a symlink"),
             "{err}"
         );
         assert_eq!(
@@ -408,7 +409,7 @@ mod tests {
         fs::write_replace(&other.devcontainer(), b"x", 0o644).unwrap();
         let err = run(&other.workspace(), &files, false).unwrap_err();
         assert!(
-            matches!(&err, Error::DevcontainerEntry { what, .. } if what == "not a directory"),
+            matches!(&err, Error::Up(UpError::DevcontainerEntry { what, .. }) if what == "not a directory"),
             "{err}"
         );
         assert_eq!(fs::list_dir(&other.workspace()).unwrap().len(), 1);
@@ -422,7 +423,7 @@ mod tests {
         let files = generated(&[("compose.yaml", "c", 0o644)]);
         let err = run(&scratch.workspace(), &files, false).unwrap_err();
         assert!(
-            matches!(&err, Error::DevcontainerEntry { what, .. } if what == "neither a regular file nor a directory"),
+            matches!(&err, Error::Up(UpError::DevcontainerEntry { what, .. }) if what == "neither a regular file nor a directory"),
             "{err}"
         );
         assert_eq!(scratch.names(""), ["sub"]);

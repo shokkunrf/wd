@@ -3,12 +3,15 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::bare::error::BareError;
 use crate::bare::{Bare, Listed, Origin, same_path};
+use crate::commands::internal::up::error::InternalUpError;
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::executable;
 use crate::fs::{self, Kind};
 use crate::git_version;
+use crate::instance::error::InstanceError;
 use crate::instance::{self, Instance};
 use crate::location::{self, Runs};
 use crate::name::Name;
@@ -17,6 +20,8 @@ use crate::process;
 use crate::repo_url::RepoUrl;
 use crate::token;
 use crate::workspace::{self, Workspace};
+
+pub mod error;
 
 pub const RUNS: Runs = Runs::Container;
 
@@ -47,10 +52,10 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let workspace = location::workspace()?;
     // Step 1: the name of the host is the name of this container.
     if args.name != workspace {
-        return Err(Error::NameDiffers {
+        return Err(Error::VerbUp(InternalUpError::NameDiffers {
             given: args.name.as_str().to_owned(),
             workspace: workspace.as_str().to_owned(),
-        });
+        }));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     check_tools(&path)?;
@@ -79,17 +84,17 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
 fn control_bare(root: &Path, args: &Args) -> Result<Bare, Error> {
     let bare = Bare::new(root, &args.control, RETRY);
     if let Origin::Differs(found) = bare.ensure(&args.control_url)? {
-        return Err(Error::ControlOriginDiffers {
+        return Err(Error::VerbUp(InternalUpError::ControlOriginDiffers {
             repo: args.control.as_str().to_owned(),
             expected: args.control_url.identifier().to_owned(),
             found,
-        });
+        }));
     }
     bare.fetch(&args.control_url)?;
     if !bare.has_commit(&args.sha)? {
-        return Err(Error::CommitMissing {
+        return Err(Error::VerbUp(InternalUpError::CommitMissing {
             sha: args.sha.as_str().to_owned(),
-        });
+        }));
     }
     Ok(bare)
 }
@@ -134,12 +139,12 @@ impl Unsaved {
         if self.dirty.is_empty() && self.unpushed.is_empty() && self.worktrees.is_empty() {
             Ok(())
         } else {
-            Err(Error::UnsavedWork {
+            Err(Error::VerbUp(InternalUpError::UnsavedWork {
                 dirty: self.dirty,
                 unpushed: self.unpushed,
                 worktrees: self.worktrees,
                 worktrees_removed,
-            })
+            }))
         }
     }
 }
@@ -221,29 +226,33 @@ fn add_worktrees(
             }
             let bare = Bare::new(root, repo.name(), RETRY);
             let base = format!("refs/remotes/origin/{}", repo.default_branch());
-            let sha = bare.resolve(&base)?.ok_or_else(|| Error::BaseMissing {
-                repo: repo.name().as_str().to_owned(),
-                branch: repo.default_branch().to_owned(),
-                open: false,
+            let sha = bare.resolve(&base)?.ok_or_else(|| {
+                Error::Instance(InstanceError::BaseMissing {
+                    repo: repo.name().as_str().to_owned(),
+                    branch: repo.default_branch().to_owned(),
+                    open: false,
+                })
             })?;
             let branch = format!("wt/{}", instance.name().as_str());
             let path = instance.worktree(root, repo.name());
-            let in_the_way = |reason: String| Error::WorktreeInTheWay {
-                repo: repo.name().as_str().to_owned(),
-                path: path.clone(),
-                reason,
-                retry: RETRY,
+            let in_the_way = |reason: String| {
+                Error::Bare(BareError::WorktreeInTheWay {
+                    repo: repo.name().as_str().to_owned(),
+                    path: path.clone(),
+                    reason,
+                    retry: RETRY,
+                })
             };
             // The entry of a worktree whose directory is gone is stale, so it is forgotten, and the worktree is made again.
             let listed = match bare.forget_stale_at(&path, &base)? {
                 Listed::StaleDetached(head) => {
-                    return Err(Error::stale_detached(
+                    return Err(Error::Bare(BareError::stale_detached(
                         repo.name().as_str(),
                         &path,
                         head.as_str(),
                         &format!("origin/{}", repo.default_branch()),
                         RETRY,
-                    ));
+                    )));
                 }
                 Listed::Live(worktree) => Some(worktree),
                 Listed::Free => None,
@@ -326,7 +335,7 @@ fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Re
             let worktree = instance.worktree(root, repo);
             if exists(&worktree)? {
                 if !bare.remove_worktree(&worktree)? {
-                    return Err(Error::UnsavedWork {
+                    return Err(Error::VerbUp(InternalUpError::UnsavedWork {
                         dirty: vec![(
                             repo.as_str().to_owned(),
                             instance.name().as_str().to_owned(),
@@ -334,7 +343,7 @@ fn remove_repos(root: &Path, removed: &[Name], instances: &mut [Instance]) -> Re
                         unpushed: Vec::new(),
                         worktrees: Vec::new(),
                         worktrees_removed,
-                    });
+                    }));
                 }
                 worktrees_removed = true;
             }
@@ -377,11 +386,11 @@ fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(),
         }
         let bare = Bare::new(root, repo.name(), RETRY);
         if let Origin::Differs(found) = bare.ensure(repo.url())? {
-            return Err(Error::RepoOriginDiffers {
+            return Err(Error::VerbUp(InternalUpError::RepoOriginDiffers {
                 repo: repo.name().as_str().to_owned(),
                 expected: repo.url().identifier().to_owned(),
                 found,
-            });
+            }));
         }
         bare.fetch(repo.url())?;
         bare.set_hooks_path(HOOKS)?;
@@ -392,13 +401,17 @@ fn set_up_bares(root: &Path, declared: &Workspace, control: &Bare) -> Result<(),
 /// Step 7: workspace.yaml of the commit passes validate and is the workspace that the arguments name.
 fn read_workspace(control: &Bare, args: &Args) -> Result<(Workspace, Vec<u8>), Error> {
     let bytes = control.workspace_yaml(&args.sha)?;
-    let workspace = workspace::read(&bytes).map_err(|problems| Error::WorkspaceInvalid {
-        sha: args.sha.as_str().to_owned(),
-        problems,
+    let workspace = workspace::read(&bytes).map_err(|problems| {
+        Error::VerbUp(InternalUpError::WorkspaceInvalid {
+            sha: args.sha.as_str().to_owned(),
+            problems,
+        })
     })?;
-    let differs = |reason: String| Error::WorkspaceDiffers {
-        sha: args.sha.as_str().to_owned(),
-        reason,
+    let differs = |reason: String| {
+        Error::VerbUp(InternalUpError::WorkspaceDiffers {
+            sha: args.sha.as_str().to_owned(),
+            reason,
+        })
     };
     if *workspace.name() != args.name {
         return Err(differs(format!(
@@ -441,7 +454,7 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
 }
 
 fn bad(what: &'static str, reason: String) -> Error {
-    Error::BadArgument { what, reason }
+    Error::VerbUp(InternalUpError::BadArgument { what, reason })
 }
 
 /// The next argument, which must be UTF-8.
@@ -456,7 +469,7 @@ fn argument(parser: &mut lexopt::Parser, what: &'static str) -> Result<String, E
             )
         }),
         Some(arg) => Err(arg.unexpected().into()),
-        None => Err(Error::MissingArgument { what }),
+        None => Err(Error::VerbUp(InternalUpError::MissingArgument { what })),
     }
 }
 
@@ -473,15 +486,19 @@ fn check_tools(path: &OsStr) -> Result<(), Error> {
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(Error::ToolsMissing { names: missing })
+        Err(Error::VerbUp(InternalUpError::ToolsMissing {
+            names: missing,
+        }))
     }
 }
 
 /// Step 2, the second part: the git of the container is at least `MIN_GIT`.
 fn check_git_version() -> Result<(), Error> {
-    let unreadable = |reason: String| Error::GitVersionUnreadable {
-        reason,
-        minimum: MIN_GIT,
+    let unreadable = |reason: String| {
+        Error::VerbUp(InternalUpError::GitVersionUnreadable {
+            reason,
+            minimum: MIN_GIT,
+        })
     };
     // The version does not depend on the directory, so any that exists will do.
     let out =
@@ -497,10 +514,10 @@ fn check_git_version() -> Result<(), Error> {
     let line = text.lines().next().unwrap_or_default().trim();
     match git_version::parse(line) {
         Some(version) if version >= MIN_GIT => Ok(()),
-        Some(_) => Err(Error::GitTooOld {
+        Some(_) => Err(Error::VerbUp(InternalUpError::GitTooOld {
             printed: line.to_owned(),
             minimum: MIN_GIT,
-        }),
+        })),
         None => Err(unreadable(format!("printed {}", quote(&clip(line, CLIP))))),
     }
 }
@@ -508,10 +525,10 @@ fn check_git_version() -> Result<(), Error> {
 /// Step 3: something answers at the token socket, which is gone when the issuer on the host was restarted.
 fn check_socket() -> Result<(), Error> {
     let socket = token::container_socket();
-    fs::connect(&socket)
-        .map(drop)
-        .map_err(|err| Error::SocketGone {
+    fs::connect(&socket).map(drop).map_err(|err| {
+        Error::VerbUp(InternalUpError::SocketGone {
             socket,
             reason: format!("cannot connect: {err}"),
         })
+    })
 }

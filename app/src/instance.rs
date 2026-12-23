@@ -6,9 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::fs::{self, DirError, Kind};
+use crate::instance::error::InstanceError;
 use crate::name::Name;
 use crate::output::quote;
 use crate::yaml::{self, MAX_BYTES};
+
+pub mod error;
 
 const FILE: &str = "instance.lock";
 const KEYS: [&str; 4] = ["created_at", "port_base", "refs", "sha"];
@@ -39,10 +42,10 @@ impl Lock {
     pub fn create(sha: Vec<(Name, CommitId)>) -> Result<Lock, Error> {
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| Error::ClockUnusable)?
+            .map_err(|_| Error::Instance(InstanceError::ClockUnusable))?
             .as_secs();
         Ok(Lock {
-            created_at: timestamp(secs).ok_or(Error::ClockUnusable)?,
+            created_at: timestamp(secs).ok_or(Error::Instance(InstanceError::ClockUnusable))?,
             port_base: None,
             refs: Vec::new(),
             sha,
@@ -313,10 +316,12 @@ pub fn find(root: &Path, name: &Name) -> Result<Option<Instance>, Error> {
     if !present {
         return Ok(None);
     }
-    let unreadable = |reason: String| Error::InstanceUnreadable {
-        instance: name.as_str().to_owned(),
-        path: dir.join(FILE),
-        reason,
+    let unreadable = |reason: String| {
+        Error::Instance(InstanceError::InstanceUnreadable {
+            instance: name.as_str().to_owned(),
+            path: dir.join(FILE),
+            reason,
+        })
     };
     fs::check_dir(&dir).map_err(|err| match err {
         DirError::Io(err) => unreadable(err.to_string()),
