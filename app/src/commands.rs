@@ -1,4 +1,5 @@
 pub mod down;
+pub mod exec;
 pub mod init;
 pub mod internal;
 pub mod new;

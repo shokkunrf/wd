@@ -4,7 +4,8 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::thread::JoinHandle;
 
 use crate::output::{self, Untrusted};
 
@@ -166,6 +167,72 @@ pub fn devcontainer(
         stderr,
         stderr_cut,
     })
+}
+
+/// Runs `devcontainer` like `devcontainer` does, with the standard streams of wd as they are.
+pub fn attached(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<ExitStatus> {
+    compose_tool("devcontainer", project, args, cwd)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+}
+
+/// A `devcontainer` run that lasts until its standard input closes, which happens when wd ends, however it ends, since no other process has the other end.
+pub struct Held {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+/// How a run that is to be held began.
+pub enum Begun {
+    /// It runs, and this is the first line of its standard output.
+    Held(Held, Untrusted),
+    /// It ended before it wrote a line.
+    Ended(Logged),
+}
+
+/// Runs `devcontainer` like `devcontainer` does until it has written a line to its standard output, and leaves it running.
+pub fn hold(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Begun> {
+    use std::os::unix::process::CommandExt;
+
+    let mut child = compose_tool("devcontainer", project, args, cwd)
+        .stdin(Stdio::piped())
+        // A signal of the terminal, such as Ctrl-C, is not for it, since it has to outlast wd.
+        .process_group(0)
+        .spawn()?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(io::Error::other("a standard stream is not a pipe"));
+    };
+    let tail: JoinHandle<io::Result<(Vec<String>, bool)>> =
+        std::thread::spawn(move || last_lines(BufReader::new(stderr), &[]));
+    let mut line = Vec::new();
+    BufReader::new(stdout.take(LINE_LIMIT)).read_until(b'\n', &mut line)?;
+    if line.pop_if(|last| *last == b'\n').is_some() {
+        let line = Untrusted::new(String::from_utf8_lossy(&line).into_owned());
+        return Ok(Begun::Held(Held { child, stdin }, line));
+    }
+    drop(stdin);
+    let status = child.wait()?;
+    let (stderr, stderr_cut) = tail
+        .join()
+        .map_err(|_| io::Error::other("the thread that reads the errors panicked"))??;
+    Ok(Begun::Ended(Logged {
+        status,
+        stdout: line,
+        stderr,
+        stderr_cut,
+    }))
+}
+
+impl Held {
+    /// Closes the standard input and waits for the run to end.
+    pub fn end(mut self) -> io::Result<ExitStatus> {
+        drop(self.stdin);
+        self.child.wait()
+    }
 }
 
 /// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them, apart from the lines that are one of `live`, which are shown.
