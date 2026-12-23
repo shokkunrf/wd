@@ -54,6 +54,31 @@ pub fn replace_with(
         .exec()
 }
 
+/// Replaces wd with `program` in `dir`, from which a relative path of it is taken. It returns only when that failed.
+#[allow(clippy::disallowed_methods)]
+pub fn replace_in(dir: &Path, program: &Path, args: &[OsString]) -> io::Error {
+    use std::os::unix::process::CommandExt;
+
+    Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .env("PWD", dir)
+        .exec()
+}
+
+/// Sends the signal `name` to the processes, through a shell since std cannot. A process that is gone is left out.
+#[allow(clippy::disallowed_methods)]
+pub fn signal(name: &str, pids: &[u32]) -> io::Result<()> {
+    Command::new("/bin/sh")
+        .args(["-c", "kill -s \"$0\" \"$@\"", name])
+        .args(pids.iter().map(u32::to_string))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|_| ())
+}
+
 /// The end of a `devcontainer` run, with what it wrote.
 #[derive(Debug)]
 pub struct Logged {

@@ -103,6 +103,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             commands::internal::credential::RUNS,
             commands::internal::credential::run,
         ),
+        Some("exec") => (
+            "internal exec",
+            commands::internal::exec::RUNS,
+            commands::internal::exec::run,
+        ),
         Some("gh") => (
             "internal gh",
             commands::internal::gh::RUNS,

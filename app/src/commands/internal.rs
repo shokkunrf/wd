@@ -1,4 +1,5 @@
 pub mod credential;
+pub mod exec;
 pub mod gh;
 pub mod new;
 pub mod open;

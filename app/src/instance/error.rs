@@ -50,6 +50,8 @@ pub enum InstanceError {
         instance: String,
         problems: Vec<Error>,
     },
+    /// There is no instance to run a command in.
+    InstanceAbsent { instance: String },
 }
 
 impl fmt::Display for InstanceError {
@@ -181,6 +183,11 @@ impl fmt::Display for InstanceError {
                 }
                 Ok(())
             }
+            InstanceError::InstanceAbsent { instance } => write!(
+                f,
+                "there is no instance {}, so no command was run\nmake it with wd new on the host",
+                quote(instance)
+            ),
         }
     }
 }
@@ -253,6 +260,9 @@ mod tests {
             InstanceError::InstanceExists {
                 instance: long_name(),
                 agent: Agent::Claude,
+            },
+            InstanceError::InstanceAbsent {
+                instance: long_name(),
             },
             InstanceError::BareMissing {
                 repo: long_name(),

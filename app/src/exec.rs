@@ -1,6 +1,6 @@
 //! The paths that the devcontainer CLI is pointed to for a workspace, and `devcontainer exec` in its container, also to run the wd that is there.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
@@ -16,6 +16,24 @@ pub mod error;
 
 /// Where the container has the executable of wd, which the host calls by this path and not through PATH.
 pub const CONTAINER_WD: &str = "/usr/local/wd/wd";
+
+/// The argument with which `wd internal exec` is the watch of a command.
+pub const WATCH: &str = "--watch";
+/// The option, without its dashes, that gives `wd internal exec` the socket of the watch, and with which the instance and every argument of the command have `GIVEN` before them.
+pub const WATCHED: &str = "watched";
+/// What keeps the devcontainer CLI from reading an argument as a number and writing it in another form.
+const GIVEN: &str = "=";
+const SOCKET_PREFIX: &str = "wd-exec-";
+
+/// The name of the socket of the watch that is the process `pid` and began at `nanos`.
+pub fn socket(pid: u32, nanos: u128) -> String {
+    format!("{SOCKET_PREFIX}{pid}-{nanos}")
+}
+
+/// What the host gave as `arg`, which has `GIVEN` before it.
+pub fn given(arg: &OsStr) -> Option<OsString> {
+    Some(arg.to_str()?.strip_prefix(GIVEN)?.into())
+}
 
 /// The `--workspace-folder` and the `--config` of the devcontainer CLI, which are the paths that wd shows a person for `devcontainer exec`.
 #[derive(Debug, Clone)]
@@ -117,4 +135,16 @@ pub fn make(
             .map(|line| Untrusted::new(line.to_owned()))
             .collect(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_argument_that_the_host_did_not_mark_is_not_one_of_the_command() {
+        assert_eq!(given(OsStr::new("==a")), Some("=a".into()));
+        assert_eq!(given(OsStr::new("=")), Some("".into()));
+        assert_eq!(given(OsStr::new("1e5")), None);
+    }
 }

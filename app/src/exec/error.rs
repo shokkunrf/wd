@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::error::write_output;
-use crate::output::{Untrusted, escape, quote};
+use crate::output::{Untrusted, escape, fit, quote};
 
 #[derive(Debug)]
 pub enum ExecError {
@@ -13,7 +13,9 @@ pub enum ExecError {
         command: &'static str,
         reason: String,
     },
-    /// A verb of `wd internal` that makes an instance ended without success in the container.
+    /// The command cannot be tied to wd on the host.
+    Watch { reason: String },
+    /// A verb of `wd internal` that makes an instance or runs a command in one ended without success in the container.
     InternalFailed {
         verb: &'static str,
         // Not String here and in `instance` and `status`, which would make the error larger than clippy lets it be.
@@ -34,6 +36,14 @@ impl fmt::Display for ExecError {
             ExecError::DevcontainerSpawn { command, reason } => write!(
                 f,
                 "cannot run {command}: {reason}; check the installation of the devcontainer CLI"
+            ),
+            ExecError::Watch { reason } => write!(
+                f,
+                "{}\nno command was started\nrun wd exec again",
+                fit(
+                    "the command cannot be tied to wd exec on the host: ",
+                    reason
+                )
             ),
             ExecError::InternalFailed {
                 verb,
@@ -63,5 +73,18 @@ impl fmt::Display for ExecError {
                 write_output(f, stderr, *stderr_cut, stdout)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::shown::{assert_shows_whole, long_name};
+
+    #[test]
+    fn the_error_fits_in_lines_that_the_host_shows_whole() {
+        assert_shows_whole(&ExecError::Watch {
+            reason: long_name(),
+        });
     }
 }

@@ -5,8 +5,9 @@ use std::fmt;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -269,6 +270,17 @@ pub fn remove_dir_tree(path: &Path) -> Result<(), DirError> {
 #[allow(clippy::disallowed_methods)]
 pub fn connect(path: &Path) -> io::Result<UnixStream> {
     UnixStream::connect(path)
+}
+
+/// Listens at `name` of the abstract namespace, which leaves no file whatever ends the listener.
+#[allow(clippy::disallowed_methods)]
+pub fn listen_abstract(name: &str) -> io::Result<UnixListener> {
+    UnixListener::bind_addr(&SocketAddr::from_abstract_name(name)?)
+}
+
+#[allow(clippy::disallowed_methods)]
+pub fn connect_abstract(name: &str) -> io::Result<UnixStream> {
+    UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)
 }
 
 /// The user ID that wd runs as, which owns /proc/self.
