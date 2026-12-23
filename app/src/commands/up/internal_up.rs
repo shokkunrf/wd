@@ -34,7 +34,7 @@ pub(super) fn run(workspace: &Name, place: &Place, call: &Call) -> Result<(), Er
         OsStr::new(call.control.as_str()),
         OsStr::new(call.control_url.as_str()),
     ];
-    let logged = exec::run(workspace, place, &command)?;
+    let logged = exec::run(workspace, place, &command, &[])?;
     let stdout: Vec<Untrusted> = String::from_utf8_lossy(&logged.stdout)
         .lines()
         .map(|line| Untrusted::new(line.to_owned()))

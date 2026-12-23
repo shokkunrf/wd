@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::bare::Lack;
-use crate::error::{DETAIL_LINES, more_lines, quote_path};
+use crate::error::{DETAIL_LINES, Error, more_lines, quote_path};
 use crate::output::{CLIP, clip, escape, fit, quote};
 use crate::yaml;
 
@@ -23,8 +23,8 @@ pub enum InstanceError {
     BaseMissing {
         repo: String,
         branch: String,
-        /// Whether `wd internal open` stops, which reads the workspace.yaml that `wd up` applied.
-        open: bool,
+        /// The command that the user runs again, when it is not `wd up` and so reads the workspace.yaml that `wd up` applied.
+        retry: Option<&'static str>,
     },
     /// `.wd/workspace.yaml`, which the last `wd internal up` copies, is not there.
     WorkspaceCopyMissing { path: PathBuf },
@@ -37,9 +37,16 @@ pub enum InstanceError {
     InstanceIncomplete {
         instance: String,
         repos: Vec<(String, Lack)>,
+        /// The command that the user runs again, when it goes on with the instance.
+        retry: Option<&'static str>,
     },
     /// The bare of a repo of workspace.yaml is not there.
     BareMissing { repo: String, path: PathBuf },
+    /// Several repos stop the making of an instance before anything is made, each with a message of one line.
+    InstanceBlocked {
+        instance: String,
+        problems: Vec<Error>,
+    },
 }
 
 impl fmt::Display for InstanceError {
@@ -58,17 +65,25 @@ impl fmt::Display for InstanceError {
                 quote(&clip(base, CLIP)),
                 escape(repo)
             ),
-            InstanceError::BaseMissing { repo, branch, open } => write!(
-                f,
-                "origin of the repo {} has no branch {}, which default_ref of the repo names\n{}",
-                quote(repo),
-                quote(&clip(branch, CLIP)),
-                if *open {
-                    "fix default_ref in workspace.yaml and run wd up on the host, or push the branch, and run wd open again"
-                } else {
-                    "fix default_ref in workspace.yaml or push the branch"
+            InstanceError::BaseMissing {
+                repo,
+                branch,
+                retry,
+            } => {
+                writeln!(
+                    f,
+                    "origin of the repo {} has no branch {}, which default_ref of the repo names",
+                    quote(repo),
+                    quote(&clip(branch, CLIP))
+                )?;
+                match retry {
+                    Some(retry) => write!(
+                        f,
+                        "fix default_ref in workspace.yaml and run wd up on the host, or push the branch, and run {retry} again"
+                    ),
+                    None => write!(f, "fix default_ref in workspace.yaml or push the branch"),
                 }
-            ),
+            }
             InstanceError::WorkspaceCopyMissing { path } => write!(
                 f,
                 "wd up has not finished, since the copy of workspace.yaml is not there\n{}\nrun wd up on the host",
@@ -88,10 +103,14 @@ impl fmt::Display for InstanceError {
                 }
                 write!(f, "\nrun wd up on the host to write it again")
             }
-            InstanceError::InstanceIncomplete { instance, repos } => {
+            InstanceError::InstanceIncomplete {
+                instance,
+                repos,
+                retry,
+            } => {
                 write!(
                     f,
-                    "the instance {} is not complete, so it was not opened",
+                    "the instance {} is there but is not complete, so nothing was changed",
                     quote(instance)
                 )?;
                 for (repo, lack) in repos.iter().take(DETAIL_LINES - 2) {
@@ -107,7 +126,8 @@ impl fmt::Display for InstanceError {
                 }
                 write!(
                     f,
-                    "\nrun wd up on the host, which makes the worktrees, and run wd open again"
+                    "\nrun wd up on the host, which makes the worktrees{}",
+                    retry.map_or_else(String::new, |retry| format!(", and run {retry} again"))
                 )
             }
             InstanceError::BareMissing { repo, path } => write!(
@@ -116,6 +136,39 @@ impl fmt::Display for InstanceError {
                 quote(repo),
                 fit("it does not exist: ", &quote_path(path))
             ),
+            InstanceError::InstanceBlocked { instance, problems } => {
+                write!(
+                    f,
+                    "{} repos stop the making of the instance {}, so nothing was made:",
+                    problems.len(),
+                    quote(instance)
+                )?;
+                // Each problem is its own lines, the first at the margin and the rest set in.
+                let lines: Vec<String> = problems
+                    .iter()
+                    .flat_map(|problem| {
+                        problem
+                            .to_string()
+                            .lines()
+                            .enumerate()
+                            .map(|(at, line)| {
+                                if at == 0 {
+                                    line.to_owned()
+                                } else {
+                                    format!("  {line}")
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                for line in lines.iter().take(DETAIL_LINES) {
+                    write!(f, "\n{line}")?;
+                }
+                if lines.len() > DETAIL_LINES {
+                    write!(f, "\n{}", more_lines(lines.len() - DETAIL_LINES))?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -134,11 +187,12 @@ mod tests {
                 ("app".to_owned(), Lack::Absent),
                 ("tool".to_owned(), Lack::Gone),
             ],
+            retry: Some("wd open"),
         };
         assert_eq!(
             incomplete.to_string().lines().collect::<Vec<_>>(),
             [
-                "the instance \"work\" is not complete, so it was not opened",
+                "the instance \"work\" is there but is not complete, so nothing was changed",
                 "the repo \"app\": it has no worktree in the instance",
                 "the repo \"tool\": its worktree is gone or broken",
                 "run wd up on the host, which makes the worktrees, and run wd open again",
@@ -147,12 +201,32 @@ mod tests {
     }
 
     #[test]
+    fn several_repos_that_stop_an_open_are_named_one_per_line_and_counted_after_fifteen() {
+        let problem = |n: usize| InstanceError::BaseMissing {
+            repo: format!("r{n}"),
+            branch: "gone".to_owned(),
+            retry: Some("wd open"),
+        };
+        let err = InstanceError::InstanceBlocked {
+            instance: "work".to_owned(),
+            problems: (0..20).map(|n| Error::Instance(problem(n))).collect(),
+        };
+        let text = err.to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 17, "{text}");
+        assert!(lines[0].starts_with("20 repos stop the making of the instance \"work\""));
+        assert!(lines[1].contains("\"r0\""));
+        assert!(lines[2].starts_with("  fix default_ref"), "{text}");
+        assert_eq!(lines[16], "and 25 more");
+    }
+
+    #[test]
     fn the_errors_fit_in_lines_that_the_host_shows_whole() {
         for err in [
             InstanceError::BaseMissing {
                 repo: long_name(),
                 branch: "b".repeat(100),
-                open: true,
+                retry: Some("wd open"),
             },
             InstanceError::WorkspaceCopyMissing {
                 path: long_path().join(".wd/workspace.yaml"),
@@ -162,6 +236,7 @@ mod tests {
                 repos: (0..20)
                     .map(|n| (format!("{n}{}", long_name()), Lack::Unfinished))
                     .collect(),
+                retry: Some("wd open"),
             },
             InstanceError::BareMissing {
                 repo: long_name(),

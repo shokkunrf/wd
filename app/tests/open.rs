@@ -379,7 +379,7 @@ fn a_url_as_the_first_argument_stops_and_says_to_point_by_name() {
         );
         assert!(text.contains(url), "{text}");
     }
-    let text = host.stops(&["https://github.com/me/control", "sandbox#60"]);
+    let text = host.stops(&["https://github.com/me/control", "work"]);
     assert!(text.contains("points to a workspace by its name"), "{text}");
     assert!(host.docker_calls().is_empty() && host.exec_calls().is_empty());
 }
@@ -420,27 +420,9 @@ fn a_missing_workspace_name_or_instance_stops() {
     );
     let text = host.stops(&["demo"]);
     assert!(
-        first_line(&text).contains("needs the name of an instance or a reference"),
+        first_line(&text).contains("needs the name of an instance: wd open <name> <instance>"),
         "{text}"
     );
-    assert!(host.docker_calls().is_empty());
-}
-
-#[test]
-fn a_reference_stops_until_it_is_supported_after_the_first_argument_is_checked() {
-    let host = Host::new("reference");
-    for args in [
-        vec!["demo", "sandbox#60"],
-        vec!["demo", "sandbox#12", "wd#16"],
-        vec!["demo", "work", "wd#16"],
-    ] {
-        let text = host.stops(&args);
-        assert!(first_line(&text).contains("does not support yet"), "{text}");
-    }
-    let text = host.stops(&["demo", "sandbox#60"]);
-    assert!(text.contains("\"sandbox#60\""), "{text}");
-    let text = host.stops(&["Demo", "sandbox#60"]);
-    assert!(text.contains("neither the URL"), "{text}");
     assert!(host.docker_calls().is_empty());
 }
 
@@ -708,7 +690,7 @@ fn a_stop_of_internal_open_shows_what_it_wrote_as_a_quote_block() {
     );
     let text = host.stops(&["demo", "work"]);
     let expected = [
-        "wd internal open failed with exit status: 1 in the container of the workspace \"demo\", so the instance \"work\" is not opened; fix the cause that its output below shows and run wd open demo work again",
+        "wd internal open failed with exit status: 1 in the container of the workspace \"demo\" for the instance \"work\"; its output below shows the cause",
         "its standard error:",
         "> wd: error: the repo \"sandbox\" does not reach origin",
         "> and more",
@@ -1325,4 +1307,24 @@ fn nothing_of_the_session_is_started_when_internal_open_stops() {
     host.answers("wd-open", "no\n", "", 1);
     host.stops(&["demo", "work"]);
     assert!(host.commands_of("tmux").is_empty());
+}
+
+#[test]
+fn a_repo_that_goes_on_from_the_branch_of_origin_is_told_and_nothing_else_is() {
+    let host = Host::new("goes-on");
+    host.ready();
+    let told = "wd: the repo \"control\" goes on from the branch wt/work that origin has\n";
+    let written = format!(
+        "{told}wd: the repo \"other\" goes on from the branch wt/work that origin has\nwd: a line of something else\n"
+    );
+    host.answers("wd-open", &written, "", 0);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{told}wd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )
+    );
 }

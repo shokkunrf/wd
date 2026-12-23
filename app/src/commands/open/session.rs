@@ -79,7 +79,7 @@ impl Session {
     fn tmux(&self, args: &[&str]) -> Result<Logged, Error> {
         let mut command = vec![OsStr::new("tmux")];
         command.extend(args.iter().map(OsStr::new));
-        exec::run(&self.workspace, &self.place, &command)
+        exec::run(&self.workspace, &self.place, &command, &[])
     }
 
     /// The stop for a tmux command that failed. Only a session that new-session has not made is surely not there.

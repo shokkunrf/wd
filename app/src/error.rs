@@ -512,26 +512,4 @@ mod tests {
             assert!(err.to_string().contains("run wd open again"), "{err}");
         }
     }
-
-    #[test]
-    fn several_repos_that_stop_an_open_are_named_one_per_line_and_counted_after_fifteen() {
-        let problem = |n: usize| {
-            Error::Instance(InstanceError::BaseMissing {
-                repo: format!("r{n}"),
-                branch: "gone".to_owned(),
-                open: true,
-            })
-        };
-        let err = Error::VerbOpen(InternalOpenError::OpenBlocked {
-            instance: "work".to_owned(),
-            problems: (0..20).map(problem).collect(),
-        });
-        let text = err.to_string();
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 17, "{text}");
-        assert!(lines[0].starts_with("20 repos stop opening the instance \"work\""));
-        assert!(lines[1].contains("\"r0\""));
-        assert!(lines[2].starts_with("  fix default_ref"), "{text}");
-        assert_eq!(lines[16], "and 25 more");
-    }
 }

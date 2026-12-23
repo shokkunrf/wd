@@ -107,12 +107,12 @@ fn only_absolute(path: &OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it. Only a line of its standard error that is `live` is shown when it comes, and is not kept.
+/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it. Only a line of its standard error that is one of `live` is shown when it comes, and is not kept.
 pub fn devcontainer(
     project: &str,
     args: &[&OsStr],
     cwd: &Path,
-    live: Option<&str>,
+    live: &[String],
 ) -> io::Result<Logged> {
     let mut child = compose_tool("devcontainer", project, args, cwd).spawn()?;
     // Read from another thread, so that neither pipe filling up can block the tool.
@@ -143,10 +143,10 @@ pub fn devcontainer(
     })
 }
 
-/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them, apart from the lines that are `live`, which are shown.
+/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them, apart from the lines that are one of `live`, which are shown.
 fn last_lines(
     mut pipe: BufReader<std::process::ChildStderr>,
-    live: Option<&str>,
+    live: &[String],
 ) -> io::Result<(Vec<String>, bool)> {
     let mut kept = VecDeque::new();
     let mut cut = false;
@@ -159,10 +159,10 @@ fn last_lines(
         }
         for part in line.split(|byte| matches!(byte, b'\n' | b'\r')) {
             let text = String::from_utf8_lossy(part);
-            if let Some(live) = live
-                && text.strip_prefix(output::NOTICE) == Some(live)
+            if let Some(notice) = text.strip_prefix(output::NOTICE)
+                && live.iter().any(|known| known == notice)
             {
-                output::notice(live);
+                output::notice(notice);
                 continue;
             }
             // What is shown is sanitized, so a line that sanitizes to nothing is blank.

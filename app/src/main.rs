@@ -7,6 +7,7 @@ mod commit_id;
 mod config;
 mod containers;
 mod control;
+mod create;
 mod docker;
 mod error;
 mod exec;

@@ -257,7 +257,7 @@ fn an_instance_that_is_open_is_not_touched_and_nothing_is_fetched() {
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
-        "wd: the instance \"work\" is open already, so nothing was changed\n"
+        "wd: the instance \"work\" is there already, so nothing was changed\n"
     );
     let log = container.git_log();
     assert_eq!(log.lines().count(), REPOS.len(), "{log}");
@@ -327,7 +327,7 @@ fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_af
     let text = assert_stops(
         &container.open(&["work", "p"]),
         &[
-            "the instance \"work\" is not complete",
+            "the instance \"work\" is there but is not complete",
             "the repo \"control\": a run that was making its worktree was killed",
             "the repo \"app\": its worktree is gone or broken",
             "the repo \"tool\": it has no worktree in the instance",
@@ -420,7 +420,7 @@ fn a_stop_while_the_files_are_made_keeps_the_instance_and_the_next_open_makes_on
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
-        "wd: the instance \"work\" is open already, so only the files that it lacked were made\n"
+        "wd: the instance \"work\" is there already, so only the files that it lacked were made\n"
     );
     for path in ["NOTES.md", ".claude/skills/adr/SKILL.md", "artifacts/kept"] {
         assert_eq!(fs::read_to_string(dir.join(path)).unwrap(), "mine");
@@ -528,7 +528,10 @@ fn what_changes_while_a_run_waits_for_the_lock_is_what_it_reads() {
     let out = run_after(&container, "open", &["other", "p"], || {
         fs::create_dir(container.instance_dir("other")).unwrap();
     });
-    assert_stops(&out, &["the instance \"other\" is not complete"]);
+    assert_stops(
+        &out,
+        &["the instance \"other\" is there but is not complete"],
+    );
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     let args = ["demo", &sha, "control", CONTROL_URL];
     let out = run_after(&container, "up", &args, || {
@@ -823,7 +826,7 @@ fn every_repo_that_stops_the_open_is_named_at_once_and_nothing_is_made() {
     let text = assert_stops(
         &container.open(&["work", "p"]),
         &[
-            "3 repos stop opening the instance \"work\"",
+            "3 repos stop the making of the instance \"work\"",
             "the branch \"wt/work\" of the repo \"control\" is checked out in another worktree",
             "elsewhere",
             "the branch \"wt/work\" of the repo \"app\" has commits that its base lacks",
@@ -1096,7 +1099,7 @@ fn up_adds_the_worktree_of_a_new_repo_to_an_instance_that_open_made() {
     assert_eq!(container.head("work", "extra", "HEAD"), extra);
     let out = container.open(&["work", "p"]);
     assert_passes(&out);
-    assert!(stderr(&out).contains("open already"));
+    assert!(stderr(&out).contains("there already"));
 }
 
 #[test]
@@ -1155,4 +1158,17 @@ fn the_skills_of_the_repo_are_written_to_the_claude_directory_as_they_are() {
     ] {
         assert_eq!(mode(dir.join(path)), 0o644, "{path}");
     }
+}
+
+#[test]
+fn a_repo_that_goes_on_from_the_branch_of_origin_is_told() {
+    let container = ready("goes_on");
+    let origin = container.path("origins/me/app.git");
+    container.setup_git(&origin, &["branch", "wt/work", "main"]);
+    let out = container.open(&["work", "p"]);
+    assert_passes(&out);
+    assert_eq!(
+        stderr(&out),
+        "wd: the repo \"app\" goes on from the branch wt/work that origin has\n"
+    );
 }
