@@ -173,21 +173,15 @@ fn exit_code(status: ExitStatus) -> ExitCode {
         .map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
-/// Runs `wd internal <verb>` with `args`, which makes `instance` when it is not there, and shows which of `repos` go on from the branch that origin has, or what it stops with.
+/// Runs `wd internal <verb> <instance>`, which makes the instance when it is not there, and shows which of `repos` go on from the branch that origin has, or what it stops with.
 pub fn make(
     workspace: &Name,
     place: &Place,
     repos: &[Name],
     verb: &'static str,
     instance: &Name,
-    args: &[&str],
 ) -> Result<(), Error> {
-    let mut command = vec![
-        OsStr::new(CONTAINER_WD),
-        OsStr::new("internal"),
-        OsStr::new(verb),
-    ];
-    command.extend(args.iter().map(OsStr::new));
+    let command = [CONTAINER_WD, "internal", verb, instance.as_str()].map(OsStr::new);
     let notices: Vec<String> = repos
         .iter()
         .map(|repo| instance::continued(repo, instance))

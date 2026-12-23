@@ -678,7 +678,7 @@ fn every_call_into_the_container_names_the_workspace_by_its_paths_and_pins_the_p
         host.commands(),
         [
             "claude auth status",
-            "/usr/local/wd/wd internal open work work",
+            "/usr/local/wd/wd internal open work",
             "tmux has-session -t =wd-work",
             "tmux new-session -d -x 250 -y 50 -s wd-work -c /workspaces/demo/instances/work claude --continue --remote-control --name demo/work",
             "tmux capture-pane -p -J -t =wd-work:",

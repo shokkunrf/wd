@@ -38,14 +38,12 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     }
     let place = Place::of(&root, &workspace);
     logged_in(&workspace, &place)?;
-    // The name of the instance is its purpose.
     exec::make(
         &workspace,
         &place,
         found.record().repos(),
         COMMAND,
         &instance,
-        &[instance.as_str(), instance.as_str()],
     )?;
     session::start(&Session {
         workspace,

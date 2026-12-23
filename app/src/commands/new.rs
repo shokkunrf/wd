@@ -27,7 +27,6 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         found.record().repos(),
         COMMAND,
         &instance,
-        &[instance.as_str()],
     )?;
     output::line(instance.as_str())
 }

@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use crate::args::error::ArgsError;
 use crate::error::Error;
 use crate::name::Name;
+use crate::output;
 use crate::repo_url::RepoUrl;
 
 pub mod error;
@@ -113,4 +114,33 @@ pub fn instance(command: &'static str, values: Vec<String>) -> Result<(Name, Nam
         }
     };
     Ok((workspace, instance))
+}
+
+/// The one argument of a verb of `wd internal`, which is the name of an instance.
+pub fn internal_instance(verb: &'static str, parser: &mut lexopt::Parser) -> Result<Name, Error> {
+    use lexopt::prelude::*;
+
+    const WHAT: &str = "<instance>";
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(value) if name.is_none() => {
+                name = Some(utf8(value, "the argument of wd internal")?);
+            }
+            _ => return Err(arg.unexpected().into()),
+        }
+    }
+    let name = name.ok_or(Error::Arguments(ArgsError::MissingInternalArgument {
+        verb,
+        what: WHAT,
+        takes: WHAT,
+    }))?;
+    // A clipped text is never a name, since it ends with `...`.
+    Name::parse(&output::clip(&name, output::CLIP)).map_err(|reason| {
+        Error::Arguments(ArgsError::BadInternalArgument {
+            verb,
+            what: WHAT,
+            reason,
+        })
+    })
 }

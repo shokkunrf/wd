@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -52,7 +51,7 @@ fn ready_without_agent(test: &str) -> Container {
 fn it_runs_only_in_the_container() {
     let container = ready("place");
     let out = container
-        .command("open", &["work", "purpose"])
+        .command("open", &["work"])
         .env_remove("WD_WORKSPACE")
         .output()
         .unwrap();
@@ -62,7 +61,7 @@ fn it_runs_only_in_the_container() {
     );
     assert!(!container.instance_dir("work").exists());
     let out = container
-        .command("open", &["work", "purpose"])
+        .command("open", &["work"])
         .env("WD_WORKSPACE", "Demo")
         .output()
         .unwrap();
@@ -72,7 +71,7 @@ fn it_runs_only_in_the_container() {
 #[test]
 fn an_instance_gets_a_worktree_of_every_repo_on_its_branch_at_origin_and_its_files() {
     let container = ready("happy");
-    let out = container.open(&["work", "fix the thing"]);
+    let out = container.open(&["work"]);
     assert_passes(&out);
     assert_eq!(stderr(&out), "");
     for (repo, branch) in REPOS {
@@ -113,20 +112,12 @@ fn an_instance_gets_a_worktree_of_every_repo_on_its_branch_at_origin_and_its_fil
 }
 
 #[test]
-fn a_purpose_that_starts_with_a_hyphen_or_has_two_hundred_multibyte_characters_is_taken() {
-    let container = ready("purposes");
-    assert_passes(&container.open(&["one", "-fix"]));
-    assert_passes(&container.open(&["two", "--version"]));
-    assert_passes(&container.open(&["three", &"あ".repeat(200)]));
-}
-
-#[test]
 fn the_branch_of_origin_with_the_name_of_the_instance_is_the_base_of_a_repo_that_has_it() {
     let container = ready("own_branch");
     let origin = container.path("origins/me/app.git");
     container.setup_git(&origin, &["branch", "wt/work", "main"]);
     let next = container.advance("app", "wt/work", "next.txt", "n");
-    assert_passes(&container.open(&["work", "continue"]));
+    assert_passes(&container.open(&["work"]));
     assert_eq!(container.head("work", "app", "HEAD"), next);
     assert!(container.worktree("work", "app").join("next.txt").is_file());
     let control = container.inspect("control", &["rev-parse", "origin/develop"]);
@@ -145,7 +136,7 @@ fn an_open_fetches_every_bare_and_does_not_point_origin_head_anywhere() {
         ],
     );
     container.log_git();
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let log = container.git_log();
     assert_eq!(
         log.matches("fetch --prune origin").count(),
@@ -171,7 +162,7 @@ fn a_local_branch_that_origin_has_all_of_is_moved_to_the_base_and_keeps_no_upstr
         "refs/remotes/origin/main"
     );
     let next = container.advance("app", "main", "next.txt", "n");
-    assert_passes(&container.open(&["work", "again"]));
+    assert_passes(&container.open(&["work"]));
     assert_eq!(container.inspect("app", &["rev-parse", "wt/work"]), next);
     assert_eq!(container.head("work", "app", "HEAD"), next);
     assert_eq!(
@@ -188,7 +179,7 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_before_anything
     let container = ready("branch_kept");
     let mine = container.local_commit("app", "main");
     container.inspect("app", &["branch", "wt/work", &mine]);
-    let out = container.open(&["work", "again"]);
+    let out = container.open(&["work"]);
     let text = assert_stops(
         &out,
         &[
@@ -212,14 +203,14 @@ fn a_local_branch_with_commits_that_origin_lacks_stops_naming_it_before_anything
 #[test]
 fn an_instance_that_is_open_is_not_touched_and_nothing_is_fetched() {
     let container = ready("again");
-    assert_passes(&container.open(&["work", "first"]));
+    assert_passes(&container.open(&["work"]));
     let claude_md = fs::read(container.instance_dir("work").join("CLAUDE.md")).unwrap();
     fs::remove_file(container.instance_dir("work").join("NOTES.md")).unwrap();
     let file = container.worktree("work", "app").join("app.txt");
     fs::write(&file, "mine").unwrap();
     container.advance("app", "main", "next.txt", "n");
     container.log_git();
-    let out = container.open(&["work", "another purpose"]);
+    let out = container.open(&["work"]);
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
@@ -236,7 +227,7 @@ fn an_instance_that_is_open_is_not_touched_and_nothing_is_fetched() {
     assert_eq!(fs::read_to_string(file).unwrap(), "mine");
     assert!(!container.worktree("work", "app").join("next.txt").exists());
     // The log does see the fetches of a run that opens an instance.
-    assert_passes(&container.open(&["second", "p"]));
+    assert_passes(&container.open(&["second"]));
     assert!(container.git_log().contains("fetch --prune origin"));
     assert!(
         container
@@ -249,7 +240,7 @@ fn an_instance_that_is_open_is_not_touched_and_nothing_is_fetched() {
 #[test]
 fn an_instance_of_an_older_wd_is_open_whatever_its_lock_has_and_its_worktrees_are_on() {
     let container = ready("older");
-    assert_passes(&container.open(&["work", "first"]));
+    assert_passes(&container.open(&["work"]));
     let lock = container.instance_dir("work").join("instance.lock");
     let app = container.worktree("work", "app");
     container.setup_git(&app, &["switch", "-q", "-c", "mine"]);
@@ -260,7 +251,7 @@ fn an_instance_of_an_older_wd_is_open_whatever_its_lock_has_and_its_worktrees_ar
     container.inspect("app", &["worktree", "lock", app.to_str().unwrap()]);
     for text in ["created_at: 2026-09-30T12:34:56Z\nrefs:\n  app: pr:7\n", ""] {
         fs::write(&lock, text).unwrap();
-        let out = container.open(&["work", "p"]);
+        let out = container.open(&["work"]);
         assert_passes(&out);
         assert!(stderr(&out).contains("nothing was changed"));
         assert_eq!(fs::read_to_string(&lock).unwrap(), text);
@@ -276,7 +267,7 @@ fn an_instance_of_an_older_wd_is_open_whatever_its_lock_has_and_its_worktrees_ar
 #[test]
 fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_after_up() {
     let container = ready("incomplete");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let dir = container.instance_dir("work");
     fs::remove_file(dir.join("CLAUDE.md")).unwrap();
     container.unfinish("work", "control");
@@ -291,7 +282,7 @@ fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_af
     );
     container.log_git();
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "the instance \"work\" is there but is not complete",
             "the repo \"control\": a run that was making its worktree was killed",
@@ -318,7 +309,7 @@ fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_af
         text.contains("worktree of the repo \"control\" unfinished"),
         "{text}"
     );
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     assert!(dir.join("CLAUDE.md").is_file());
     for (repo, file) in [
         ("control", "workspace.yaml"),
@@ -333,12 +324,12 @@ fn an_instance_that_lacks_worktrees_stops_naming_each_repo_and_is_whole_again_af
 #[test]
 fn a_worktree_with_a_missing_directory_is_missing_even_when_a_person_locked_it() {
     let container = ready("gone_locked");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let app = container.worktree("work", "app");
     container.inspect("app", &["worktree", "lock", app.to_str().unwrap()]);
     fs::remove_dir_all(&app).unwrap();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["the repo \"app\": its worktree is gone or broken"],
     );
 }
@@ -350,15 +341,12 @@ fn an_instance_that_is_not_a_directory_stops_and_is_not_followed() {
     fs::create_dir_all(dir.parent().unwrap()).unwrap();
     fs::write(&dir, "x").unwrap();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["instances/work", "not a directory"],
     );
     fs::remove_file(&dir).unwrap();
     std::os::unix::fs::symlink(container.path("home"), &dir).unwrap();
-    assert_stops(
-        &container.open(&["work", "p"]),
-        &["instances/work", "symlink"],
-    );
+    assert_stops(&container.open(&["work"]), &["instances/work", "symlink"]);
     assert!(names(&container.path("home")).is_empty());
 }
 
@@ -371,7 +359,7 @@ fn a_stop_while_the_files_are_made_keeps_the_instance_and_the_next_open_makes_on
         "case \"$*\" in\n*'worktree add'*'repos/tool'*) : > {};;\nesac",
         dir.join(".claude").display()
     ));
-    assert_stops(&container.open(&["work", "first"]), &[".claude"]);
+    assert_stops(&container.open(&["work"]), &[".claude"]);
     container.use_real_git();
     assert_eq!(names(&dir), [".claude", "NOTES.md", "artifacts", "repos"]);
     for (repo, _) in REPOS {
@@ -382,7 +370,7 @@ fn a_stop_while_the_files_are_made_keeps_the_instance_and_the_next_open_makes_on
     fs::create_dir_all(dir.join(".claude/skills/adr")).unwrap();
     fs::write(dir.join(".claude/skills/adr/SKILL.md"), "mine").unwrap();
     fs::write(dir.join("artifacts/kept"), "mine").unwrap();
-    let out = container.open(&["work", "second"]);
+    let out = container.open(&["work"]);
     assert_passes(&out);
     assert_eq!(
         stderr(&out),
@@ -395,7 +383,7 @@ fn a_stop_while_the_files_are_made_keeps_the_instance_and_the_next_open_makes_on
     assert!(
         fs::read_to_string(dir.join("CLAUDE.md"))
             .unwrap()
-            .starts_with("# work\n\nsecond\n")
+            .starts_with("# work\n\n## 組\n")
     );
 }
 
@@ -404,13 +392,13 @@ fn an_open_of_an_instance_that_another_run_is_making_waits_and_finds_it_complete
     let container = ready("wait_open");
     container.pause_after_adding("app");
     let first = container
-        .command("open", &["work", "p"])
+        .command("open", &["work"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     container.wait_for_the_pause();
-    let (second, line) = start(&mut container.command("open", &["work", "p"]));
+    let (second, line) = start(&mut container.command("open", &["work"]));
     assert_eq!(line, WAITING);
     container.go_on();
     assert_passes(&first.wait_with_output().unwrap());
@@ -425,7 +413,7 @@ fn up_waits_for_an_instance_that_is_being_made_and_neither_takes_a_worktree_of_t
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     container.pause_after_adding("app");
     let open = container
-        .command("open", &["work", "p"])
+        .command("open", &["work"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -450,7 +438,7 @@ fn the_lock_is_kept_by_a_git_that_makes_a_worktree_after_wd_is_killed_and_up_mak
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     container.pause_after_adding("app");
     let mut first = container
-        .command("open", &["work", "p"])
+        .command("open", &["work"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -458,14 +446,14 @@ fn the_lock_is_kept_by_a_git_that_makes_a_worktree_after_wd_is_killed_and_up_mak
     container.wait_for_the_pause();
     first.kill().unwrap();
     first.wait().unwrap();
-    let (second, line) = start(&mut container.command("open", &["work", "p"]));
+    let (second, line) = start(&mut container.command("open", &["work"]));
     assert_eq!(line, WAITING);
     container.go_on();
     let second = second.wait_with_output().unwrap();
     let text = assert_stops(&second, &["the repo \"tool\": it has no worktree"]);
     assert!(!text.contains("the repo \"app\""), "{text}");
     assert_passes(&container.up(&sha));
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let dir = container.instance_dir("work");
     assert_eq!(
         names(&dir),
@@ -478,7 +466,7 @@ fn what_changes_while_a_run_waits_for_the_lock_is_what_it_reads() {
     let container = ready("reads_after");
     let applied = container.root().join(".wd/workspace.yaml");
     let whole = fs::read_to_string(&applied).unwrap();
-    let out = run_after(&container, "open", &["work", "p"], || {
+    let out = run_after(&container, "open", &["work"], || {
         fs::write(
             &applied,
             workspace_yaml(&[("control", "develop"), ("app", "main")]),
@@ -491,7 +479,7 @@ fn what_changes_while_a_run_waits_for_the_lock_is_what_it_reads() {
         ["app", "control"]
     );
     fs::write(&applied, whole).unwrap();
-    let out = run_after(&container, "open", &["other", "p"], || {
+    let out = run_after(&container, "open", &["other"], || {
         fs::create_dir(container.instance_dir("other")).unwrap();
     });
     assert_stops(
@@ -510,10 +498,10 @@ fn what_changes_while_a_run_waits_for_the_lock_is_what_it_reads() {
 #[test]
 fn an_instance_that_was_deleted_after_its_making_was_killed_can_be_made_again() {
     let container = ready("unfinished_deleted");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     container.unfinish("work", "app");
     fs::remove_dir_all(container.instance_dir("work")).unwrap();
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     assert_eq!(container.worktrees("app").len(), 1);
     assert!(container.worktree("work", "app").join("app.txt").is_file());
 }
@@ -521,13 +509,13 @@ fn an_instance_that_was_deleted_after_its_making_was_killed_can_be_made_again() 
 #[test]
 fn an_instance_that_was_renamed_opens_after_the_repair_that_up_tells() {
     let container = ready("renamed");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     fs::rename(
         container.instance_dir("work"),
         container.instance_dir("new"),
     )
     .unwrap();
-    assert_stops(&container.open(&["new", "p"]), &["it has no worktree"]);
+    assert_stops(&container.open(&["new"]), &["it has no worktree"]);
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     let out = container.up(&sha);
     assert_passes(&out);
@@ -543,7 +531,7 @@ fn an_instance_that_was_renamed_opens_after_the_repair_that_up_tells() {
         assert!(ran.status.success(), "{}", stderr(&ran));
         assert!(container.worktrees(repo)[0].contains(worktree.to_str().unwrap()));
     }
-    assert_passes(&container.open(&["new", "p"]));
+    assert_passes(&container.open(&["new"]));
 }
 
 #[test]
@@ -555,7 +543,7 @@ fn only_a_git_that_changes_the_worktrees_gets_the_lock_and_every_git_writes_untr
         log.display()
     ));
     let out = container
-        .command("open", &["work", "p"])
+        .command("open", &["work"])
         .env("LC_ALL", "ja_JP.UTF-8")
         .stdin(Stdio::null())
         .output()
@@ -585,104 +573,31 @@ fn only_a_git_that_changes_the_worktrees_gets_the_lock_and_every_git_writes_untr
 }
 
 #[test]
-fn a_pull_request_argument_stops_as_not_supported_after_it_is_checked() {
-    let container = ready("pr");
-    let text = assert_stops(
-        &container.open(&["work", "p", "app=pr:7"]),
-        &["not supported yet", "\"app=pr:7\""],
-    );
-    assert_eq!(text.lines().count(), 3, "{text}");
-    assert!(!container.instance_dir("work").exists());
-    assert!(!container.root().join("instances").exists());
-    assert_passes(&container.open(&["work", "p"]));
-    assert_stops(
-        &container.open(&["work", "p", "app=pr:7"]),
-        &["not supported yet"],
-    );
-}
-
-#[test]
 fn an_argument_that_is_not_in_its_format_stops_naming_it_before_anything_is_made() {
     let container = ready("args");
-    let long = "x".repeat(201);
-    let cases: [(&[&str], &str); 13] = [
-        (&[], "wd internal open is missing <instance>"),
-        (&["work"], "wd internal open is missing <purpose>"),
+    for (args, part) in [
+        (&[][..], "wd internal open is missing <instance>"),
         (
-            &["Work", "p"],
+            &["Work"],
             "the argument <instance> of wd internal open is invalid",
         ),
-        (&["w", "p"], "the argument <instance>"),
-        (
-            &["work", ""],
-            "the argument <purpose> of wd internal open is invalid\nwd: error: it has 0 characters",
-        ),
-        (
-            &["work", &long],
-            "it has 201 characters, but it takes 1 to 200",
-        ),
-        (
-            &["work", "a\nb"],
-            "it has a control character or a line break",
-        ),
-        (
-            &["work", "a\tb"],
-            "it has a control character or a line break",
-        ),
-        (
-            &["work", "a\u{7f}b"],
-            "it has a control character or a line break",
-        ),
-        (
-            &["work", "a\u{2028}b"],
-            "it has a control character or a line break",
-        ),
-        (
-            &["work", "p", "app"],
-            "the argument <repo>=pr:<N> of wd internal open is invalid\nwd: error: \"app\" has no \"=\"",
-        ),
-        (&["work", "p", "app=pr:0"], "<repo>=pr:<N>"),
-        (
-            &["work", "p", "app=pr:7", "app=pr:8"],
-            "the repo \"app\" is given twice",
-        ),
-    ];
-    for (args, part) in cases {
-        let text = assert_stops(&container.open(args), &[part]);
-        assert!(!text.contains("xxxxxxxxxx"), "{text}");
-    }
-    for bad in [
-        "app=pr:01",
-        "app=pr:",
-        "app=pr:1x",
-        "app=branch:x",
-        "App=pr:1",
-        "app=PR:1",
-        "=pr:1",
+        (&["w"], "the argument <instance>"),
+        (&["work", "other"], "unexpected argument \"other\""),
     ] {
-        assert_stops(&container.open(&["work", "p", bad]), &["<repo>=pr:<N>"]);
+        assert_stops(&container.open(args), &[part]);
     }
-    let out = container
-        .command("open", &["work", "p"])
-        .arg(std::ffi::OsStr::from_bytes(b"app=pr:\xff"))
-        .output()
-        .unwrap();
-    assert_stops(&out, &["is not valid UTF-8"]);
     assert!(!container.root().join("instances").exists());
 }
 
 #[test]
-fn a_long_invalid_instance_or_repo_name_is_shown_cut() {
+fn a_long_invalid_instance_name_is_shown_cut() {
     let container = ready("long_names");
-    let long = "X".repeat(150);
-    let repo_ref = format!("{long}=pr:7");
-    for args in [vec!["work", "p", &repo_ref], vec![&long, "p"]] {
-        let text = assert_stops(&container.open(&args), &["is not a canonical name"]);
-        assert!(text.contains(&format!("{}...", "X".repeat(60))), "{text}");
-        assert!(!text.contains(&"X".repeat(61)), "{text}");
-        assert_eq!(text.lines().count(), 3, "{text}");
-    }
-    assert!(!container.root().join("instances").exists());
+    let text = assert_stops(
+        &container.open(&[&"X".repeat(150)]),
+        &["is not a canonical name"],
+    );
+    assert!(text.contains(&format!("{}...", "X".repeat(60))), "{text}");
+    assert!(!text.contains(&"X".repeat(61)), "{text}");
 }
 
 #[test]
@@ -692,7 +607,7 @@ fn a_workspace_that_up_has_not_finished_or_wrote_wrongly_stops_before_anything_i
     let good = fs::read(&copy).unwrap();
     fs::remove_file(&copy).unwrap();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "wd up has not finished",
             "workspace.yaml",
@@ -701,7 +616,7 @@ fn a_workspace_that_up_has_not_finished_or_wrote_wrongly_stops_before_anything_i
     );
     fs::write(&copy, "name: demo\n").unwrap();
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["workspace.yaml", "run wd up on the host to write it again"],
     );
     assert!(text.contains("missing key"), "{text}");
@@ -715,7 +630,7 @@ fn a_bare_that_is_missing_stops_telling_to_run_up_before_anything_is_made() {
     fs::remove_dir_all(container.bare("tool")).unwrap();
     container.log_git();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "the bare of the repo \"tool\" is not there",
             "run wd up on the host",
@@ -734,7 +649,7 @@ fn an_origin_that_cannot_be_fetched_stops_naming_the_repo_and_leaves_no_instance
     )
     .unwrap();
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["cannot reach origin of the repo \"app\""],
     );
     assert!(text.lines().count() <= 17, "{text}");
@@ -750,7 +665,7 @@ fn a_missing_base_stops_before_anything_is_made() {
     point_app_to_a_missing_branch(&container);
     container.log_git();
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "origin of the repo \"app\" has no branch \"gone\"",
             "fix default_ref in workspace.yaml and run wd up on the host, or push the branch, and run wd open again",
@@ -790,7 +705,7 @@ fn every_repo_that_stops_the_open_is_named_at_once_and_nothing_is_made() {
     .unwrap();
     container.log_git();
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "3 repos stop the making of the instance \"work\"",
             "the branch \"wt/work\" of the repo \"control\" is checked out in another worktree",
@@ -826,7 +741,7 @@ fn a_branch_that_is_checked_out_in_another_worktree_stops_and_is_not_moved() {
     let next = container.advance("app", "main", "next.txt", "n");
     let old = container.inspect("app", &["rev-parse", "wt/work"]);
     let text = assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "the branch \"wt/work\" of the repo \"app\" is checked out in another worktree",
             "elsewhere",
@@ -848,7 +763,7 @@ fn a_local_branch_behind_the_branch_of_origin_is_moved_to_it_and_one_ahead_of_it
     let next = container.advance("app", "wt/work", "next.txt", "n");
     container.inspect("app", &["fetch", "-q", "origin"]);
     container.inspect("app", &["branch", "wt/work", "origin/main"]);
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     assert_eq!(container.inspect("app", &["rev-parse", "wt/work"]), next);
     assert_eq!(container.head("work", "app", "HEAD"), next);
     let container = ready("local_ahead_of_origin");
@@ -858,7 +773,7 @@ fn a_local_branch_behind_the_branch_of_origin_is_moved_to_it_and_one_ahead_of_it
     let mine = container.local_commit("app", "wt/work");
     container.inspect("app", &["branch", "wt/work", &mine]);
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["those commits are not in \"origin/wt/work\"", "\"app\""],
     );
     assert!(!container.instance_dir("work").exists());
@@ -879,7 +794,7 @@ fn a_branch_that_moves_after_it_was_checked_is_not_reset() {
         bare = bare.display()
     ));
     let text = assert_leaves(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "the branch \"wt/work\" of the repo \"app\" moved after it was checked",
             "run wd up again",
@@ -901,7 +816,7 @@ fn a_branch_that_cannot_be_updated_without_moving_is_a_git_failure_and_not_a_mov
         lock = stale_lock.display()
     ));
     let text = assert_leaves(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["git update-ref failed", "run wd up again"],
     );
     assert!(!text.contains("moved after"), "{text}");
@@ -913,7 +828,7 @@ fn a_stop_after_a_worktree_is_made_leaves_the_instance_and_up_makes_the_rest() {
     let container = ready("stop_in_the_middle");
     container.fail_git_on(&container.adding("app"), "fatal: simulated failure");
     let text = assert_leaves(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "git worktree add failed",
             "run wd up again",
@@ -923,10 +838,10 @@ fn a_stop_after_a_worktree_is_made_leaves_the_instance_and_up_makes_the_rest() {
     assert!(!text.contains("wd open"), "{text}");
     assert_eq!(container.worktrees("control").len(), 1);
     container.use_real_git();
-    assert_stops(&container.open(&["work", "p"]), &["is not complete"]);
+    assert_stops(&container.open(&["work"]), &["is not complete"]);
     let sha = container.inspect("control", &["rev-parse", "origin/develop"]);
     assert_passes(&container.up(&sha));
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
 }
 
 #[test]
@@ -938,7 +853,7 @@ fn an_instance_that_something_else_makes_after_the_check_is_not_touched_and_the_
         dir.display()
     ));
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &["cannot create", "instances/work", "File exists"],
     );
     assert_eq!(fs::read_to_string(dir.join("mark")).unwrap(), "theirs\n");
@@ -953,10 +868,10 @@ fn an_instances_directory_that_is_a_symlink_stops_the_open_and_nothing_is_made_t
     let target = container.path("elsewhere");
     fs::create_dir_all(&target).unwrap();
     std::os::unix::fs::symlink(&target, container.root().join("instances")).unwrap();
-    assert_stops(&container.open(&["work", "p"]), &["symlink"]);
+    assert_stops(&container.open(&["work"]), &["symlink"]);
     assert!(names(&target).is_empty());
     fs::create_dir_all(target.join("work")).unwrap();
-    assert_stops(&container.open(&["work", "p"]), &["symlink"]);
+    assert_stops(&container.open(&["work"]), &["symlink"]);
     assert_eq!(names(&target), ["work"]);
     for (repo, _) in REPOS {
         assert_eq!(container.worktrees(repo), Vec::<String>::new());
@@ -983,7 +898,7 @@ fn the_stale_entry_at_the_path_is_forgotten_and_another_one_stays() {
         );
         fs::remove_dir_all(container.instance_dir(name)).unwrap();
     }
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     assert!(container.worktree("work", "app").join("app.txt").is_file());
     let listed = container.inspect("app", &["worktree", "list", "--porcelain"]);
     let other = container.worktree("other", "app");
@@ -1009,7 +924,7 @@ fn a_stale_entry_detached_at_a_commit_that_origin_lacks_stops_and_stays() {
     );
     fs::remove_dir_all(container.instance_dir("work")).unwrap();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "detached at the commit",
             &mine,
@@ -1035,7 +950,7 @@ fn a_locked_entry_at_the_path_is_in_the_way_and_is_not_removed() {
     container.inspect("app", &["worktree", "lock", shown]);
     fs::remove_dir_all(container.instance_dir("work")).unwrap();
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             shown,
             "does not prune",
@@ -1050,7 +965,7 @@ fn a_locked_entry_at_the_path_is_in_the_way_and_is_not_removed() {
 #[test]
 fn up_adds_the_worktree_of_a_new_repo_to_an_instance_that_open_made() {
     let container = ready("then_up");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     container.origin("extra", "main", &[("extra.txt", "e")]);
     let sha = container.control(&[
         ("control", "develop"),
@@ -1063,7 +978,7 @@ fn up_adds_the_worktree_of_a_new_repo_to_an_instance_that_open_made() {
     assert_eq!(stderr(&out), "");
     let extra = container.inspect("extra", &["rev-parse", "origin/main"]);
     assert_eq!(container.head("work", "extra", "HEAD"), extra);
-    let out = container.open(&["work", "p"]);
+    let out = container.open(&["work"]);
     assert_passes(&out);
     assert!(stderr(&out).contains("there already"));
 }
@@ -1071,18 +986,12 @@ fn up_adds_the_worktree_of_a_new_repo_to_an_instance_that_open_made() {
 #[test]
 fn claude_md_comes_from_the_template_of_the_executable_with_every_placeholder_filled() {
     let container = ready("template");
-    let out = container
-        .command("open", &["work", "fix {{repos}} & {{instance}}"])
-        .output()
-        .unwrap();
+    let out = container.command("open", &["work"]).output().unwrap();
     assert_passes(&out);
     let dir = container.instance_dir("work");
     let text = fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
-    assert!(
-        text.starts_with("# work\n\nfix {{repos}} & {{instance}}\n"),
-        "{text}"
-    );
-    assert_eq!(text.matches("{{").count(), 2, "{text}");
+    assert!(text.starts_with("# work\n\n## 組\n"), "{text}");
+    assert!(!text.contains("{{"), "{text}");
     assert!(text.contains("workspace `demo`"), "{text}");
     assert!(text.contains("`repos/control/`"), "{text}");
     for (repo, _) in REPOS {
@@ -1095,6 +1004,12 @@ fn claude_md_comes_from_the_template_of_the_executable_with_every_placeholder_fi
         text.contains("既定ブランチへのpushはpre-push hookが拒む"),
         "{text}"
     );
+    assert!(
+        text.contains(
+            "`git fetch origin refs/pull/<N>/head`、`git reset --keep FETCH_HEAD`の順に打つ"
+        ),
+        "{text}"
+    );
     assert!(text.contains("`.claude/skills/`"), "{text}");
     let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(dir.join("CLAUDE.md")), 0o644);
@@ -1104,7 +1019,7 @@ fn claude_md_comes_from_the_template_of_the_executable_with_every_placeholder_fi
 #[test]
 fn the_skills_of_the_repo_are_written_to_the_claude_directory_as_they_are() {
     let container = ready("skills");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let dir = container.instance_dir("work");
     assert_eq!(
         names(&dir),
@@ -1137,7 +1052,7 @@ fn without_an_agent_up_needs_no_tmux_and_open_makes_nothing_and_tells_of_new_and
             .unwrap()
     };
     assert_stops(
-        &run("open", &["work", "p"]),
+        &run("open", &["work"]),
         &[
             "this workspace has agent: none",
             "make the instance with wd internal new work",
@@ -1157,7 +1072,7 @@ fn without_an_agent_up_needs_no_tmux_and_open_makes_nothing_and_tells_of_new_and
 fn an_open_in_a_container_made_for_another_agent_than_the_applied_one_tells_to_run_up() {
     let container = ready_without_agent("agent_differs");
     assert_stops(
-        &container.open(&["work", "p"]),
+        &container.open(&["work"]),
         &[
             "this container was made for agent: claude, but workspace.yaml that wd up applied has agent: none",
             "run wd up for this workspace on the host",
@@ -1165,7 +1080,7 @@ fn an_open_in_a_container_made_for_another_agent_than_the_applied_one_tells_to_r
     );
     let claude = ready("agent_differs_too");
     let out = claude
-        .command("open", &["work", "p"])
+        .command("open", &["work"])
         .env("WD_AGENT", "none")
         .output()
         .unwrap();

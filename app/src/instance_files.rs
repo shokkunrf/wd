@@ -48,7 +48,7 @@ const SKILLS: [(&str, &str); 8] = [
 ];
 
 /// Makes the files of the instance that are not there, with CLAUDE.md last, so that an instance that has it has all of them. What is there is left as it is.
-pub fn make(root: &Path, declared: &Workspace, name: &Name, purpose: &str) -> Result<(), Error> {
+pub fn make(root: &Path, declared: &Workspace, name: &Name) -> Result<(), Error> {
     let dir = instance::dir(root, name);
     make_file(&dir.join("NOTES.md"), b"")?;
     make_dir(&dir.join("artifacts"))?;
@@ -61,7 +61,6 @@ pub fn make(root: &Path, declared: &Workspace, name: &Name, purpose: &str) -> Re
         .collect();
     let values = [
         ("instance", name.as_str().to_owned()),
-        ("purpose", purpose.to_owned()),
         ("workspace", declared.name().as_str().to_owned()),
         ("control", declared.control().as_str().to_owned()),
         ("repos", repos.join("\n")),
@@ -195,20 +194,14 @@ fn opening(content: &[u8]) -> &[u8] {
     &content[..end]
 }
 
-/// Whether the file begins like the template, whatever the purpose is, up to the place of the control.
+/// Whether the file begins like the template, up to the place of the control.
 fn is_claude_md(path: &Path, name: &Name, declared: &Workspace) -> bool {
     let values = [
         ("instance", name.as_str().to_owned()),
         ("workspace", declared.name().as_str().to_owned()),
     ];
-    let Some((head, rest)) = CLAUDE_MD.split_once("{{purpose}}") else {
-        return false;
-    };
-    let middle = rest.split("{{control}}").next().unwrap_or(rest);
-    let text = read(path);
-    text.strip_prefix(&*substitute(head.as_bytes(), &values))
-        .and_then(|rest| Some(&rest[rest.iter().position(|byte| *byte == b'\n')?..]))
-        .is_some_and(|rest| rest.starts_with(&substitute(middle.as_bytes(), &values)))
+    let head = CLAUDE_MD.split("{{control}}").next().unwrap_or(CLAUDE_MD);
+    read(path).starts_with(&substitute(head.as_bytes(), &values))
 }
 
 /// The bytes of a file of wd, or nothing when it is larger than any or cannot be read.
@@ -256,7 +249,7 @@ mod tests {
     fn values() -> Vec<(&'static str, String)> {
         vec![
             ("instance", "work".to_owned()),
-            ("purpose", "fix {{repos}} and {{instance}}".to_owned()),
+            ("workspace", "fix {{repos}} and {{instance}}".to_owned()),
             ("repos", "- a\n- b".to_owned()),
         ]
     }
@@ -268,7 +261,7 @@ mod tests {
     #[test]
     fn each_placeholder_is_filled_once_and_a_value_is_not_filled_again() {
         assert_eq!(
-            filled("# {{instance}}\n\n{{purpose}}\n\n{{repos}}\n"),
+            filled("# {{instance}}\n\n{{workspace}}\n\n{{repos}}\n"),
             "# work\n\nfix {{repos}} and {{instance}}\n\n- a\n- b\n"
         );
     }

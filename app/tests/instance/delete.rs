@@ -121,7 +121,7 @@ fn an_instance_of_new_or_open_without_work_is_deleted_and_can_be_made_again() {
     for verb in ["new", "open"] {
         match verb {
             "new" => assert_made(&container.new_instance(&["work"])),
-            _ => assert_passes(&container.open(&["work", "a purpose of {{purpose}}"])),
+            _ => assert_passes(&container.open(&["work"])),
         }
         let out = container.delete(&["work"]);
         assert_passes(&out);
@@ -189,7 +189,7 @@ fn what_would_be_lost_stops_a_delete_that_changes_nothing_and_force_deletes_it()
         (
             "the worktree of the repo \"app\" cannot be used",
             |container, dir| {
-                assert_passes(&container.open(&["other", "p"]));
+                assert_passes(&container.open(&["other"]));
                 let path = dir.join("repos/app");
                 fs::remove_dir_all(&path).unwrap();
                 let copied = Command::new("cp")
@@ -264,7 +264,7 @@ fn what_would_be_lost_stops_a_delete_that_changes_nothing_and_force_deletes_it()
         ),
     ];
     for (part, change) in changes {
-        assert_passes(&container.open(&["work", "p"]));
+        assert_passes(&container.open(&["work"]));
         change(&container, &container.instance_dir("work"));
         let before = container.state();
         let text = assert_stops(
@@ -289,7 +289,7 @@ fn what_would_be_lost_stops_a_delete_that_changes_nothing_and_force_deletes_it()
 #[test]
 fn everything_that_would_be_lost_is_told_at_once() {
     let container = ready("delete_all");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let dir = container.instance_dir("work");
     fs::write(dir.join("NOTES.md"), "a").unwrap();
     fs::write(dir.join("repos/app/new"), "").unwrap();
@@ -307,7 +307,7 @@ fn everything_that_would_be_lost_is_told_at_once() {
 #[test]
 fn the_skills_and_claude_md_that_differ_after_their_opening_are_still_of_wd() {
     let container = ready("delete_opening");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     for file in ["CLAUDE.md", ".claude/skills/adr/SKILL.md"] {
         let path = container.instance_dir("work").join(file);
         let text = fs::read_to_string(&path).unwrap();
@@ -558,7 +558,7 @@ fn a_new_instance_of_the_name_of_a_deleted_one_has_no_upstream() {
 #[test]
 fn a_delete_goes_on_from_one_that_stopped_in_the_middle() {
     let container = ready("delete_again");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     container.fail_git_on("update-ref -d", "no");
     assert_stops(&container.delete(&["work"]), &["update-ref"]);
     assert!(container.instance_dir("work").exists());
@@ -629,7 +629,7 @@ fn an_instance_that_is_not_complete_is_deleted() {
 #[test]
 fn the_session_ends_after_the_checks_and_what_it_wrote_last_counts() {
     let container = ready("delete_session");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let notes = container.instance_dir("work").join("NOTES.md");
     fs::write(container.path("session"), "").unwrap();
     fs::write(&notes, "a").unwrap();
@@ -692,7 +692,7 @@ fn a_delete_without_an_instance_or_with_a_bad_argument_deletes_nothing() {
 #[test]
 fn a_delete_waits_for_what_the_session_writes_while_it_ends() {
     let container = ready("delete_late");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     let notes = container.instance_dir("work").join("NOTES.md");
     let session = container.path("session");
     fs::write(&session, "").unwrap();
@@ -712,7 +712,7 @@ fn a_delete_waits_for_what_the_session_writes_while_it_ends() {
 #[test]
 fn a_delete_in_the_session_that_it_would_end_stops() {
     let container = ready("delete_inside");
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     fs::write(container.path("session"), "9 %3 1\n9 %4 1\n").unwrap();
     container.delete(&["other"]);
     let run = |server: &str| {

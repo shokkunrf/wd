@@ -136,7 +136,7 @@ mod tests {
             ArgsError::MissingInternalArgument {
                 verb: "open",
                 what: "<instance>",
-                takes: "<instance> <purpose> [<repo>=pr:<N>...]",
+                takes: "<instance>",
             },
             ArgsError::BadInternalArgument {
                 verb: "open",
