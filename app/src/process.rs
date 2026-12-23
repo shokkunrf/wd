@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 
-use crate::output::Untrusted;
+use crate::output::{self, Untrusted};
 
 const GIT_PREFIX: &[u8] = b"GIT_";
 /// The most bytes of one read of a line, so that a line without an end cannot fill the memory.
@@ -107,8 +107,13 @@ fn only_absolute(path: &OsStr) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it.
-pub fn devcontainer(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Logged> {
+/// Runs `devcontainer` in `cwd` in the compose project `project`, in the environment of wd without its GIT_ variables, and keeps what it writes without showing it. Only a line of its standard error that is `live` is shown when it comes, and is not kept.
+pub fn devcontainer(
+    project: &str,
+    args: &[&OsStr],
+    cwd: &Path,
+    live: Option<&str>,
+) -> io::Result<Logged> {
     let mut child = compose_tool("devcontainer", project, args, cwd).spawn()?;
     // Read from another thread, so that neither pipe filling up can block the tool.
     let stdout = child.stdout.take();
@@ -122,7 +127,7 @@ pub fn devcontainer(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Lo
         Ok(kept)
     });
     let tail = match child.stderr.take() {
-        Some(pipe) => last_lines(BufReader::new(pipe)),
+        Some(pipe) => last_lines(BufReader::new(pipe), live),
         None => Ok((Vec::new(), false)),
     };
     let status = child.wait()?;
@@ -138,8 +143,11 @@ pub fn devcontainer(project: &str, args: &[&OsStr], cwd: &Path) -> io::Result<Lo
     })
 }
 
-/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them.
-fn last_lines(mut pipe: BufReader<std::process::ChildStderr>) -> io::Result<(Vec<String>, bool)> {
+/// The last `STDERR_LINES` non-blank lines of `pipe` and whether more came before them, apart from the lines that are `live`, which are shown.
+fn last_lines(
+    mut pipe: BufReader<std::process::ChildStderr>,
+    live: Option<&str>,
+) -> io::Result<(Vec<String>, bool)> {
     let mut kept = VecDeque::new();
     let mut cut = false;
     let mut line = Vec::new();
@@ -151,6 +159,12 @@ fn last_lines(mut pipe: BufReader<std::process::ChildStderr>) -> io::Result<(Vec
         }
         for part in line.split(|byte| matches!(byte, b'\n' | b'\r')) {
             let text = String::from_utf8_lossy(part);
+            if let Some(live) = live
+                && text.strip_prefix(output::NOTICE) == Some(live)
+            {
+                output::notice(live);
+                continue;
+            }
             // What is shown is sanitized, so a line that sanitizes to nothing is blank.
             if Untrusted::new(text.to_string())
                 .sanitized()
