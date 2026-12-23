@@ -1,0 +1,16 @@
+{
+  "build": {
+    "context": ".",
+    "dockerfile": "Dockerfile"
+  },
+  // With `agent: none`, uncomment this to install an agent of your choice, here Claude Code. Its login and settings go below .wd/auth/, which stays when the container is recreated.
+  // With `agent: claude`, leave it out, since wd adds the agent, and add tmux in the Dockerfile.
+  // "features": {
+  //   "ghcr.io/shokkunrf/devcontainer-features/claude-code:1": {}
+  // },
+  // "containerEnv": {
+  //   "CLAUDE_CONFIG_DIR": "/workspaces/{{name}}/.wd/auth/claude"
+  // },
+  // "postCreateCommand": "mkdir -p /workspaces/{{name}}/.wd/auth/claude",
+  "remoteUser": "developer"
+}

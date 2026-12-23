@@ -41,12 +41,12 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 
 ### ホストの書き込み先
 
-ホストのwdが書くのは`~/.config/wd/`と`$WD_ROOT`の2つだけである。`~/.config/wd/`は秘密鍵と名義台帳と`config.yaml`の置き場で、人が置き、wdは消さない。`$WD_ROOT`は選択と作業状態の置き場で、中身はすべてwdが作り、wdが消せる。`$WD_ROOT`の中に人が置くものは無い。
+ホストのwdが書くのは`~/.config/wd/`と`$WD_ROOT`の2つと、`set`と`init --workspace`が書くcontrolのファイルだけである。`~/.config/wd/`は秘密鍵と名義台帳と`config.yaml`の置き場で、人が置き、wdは消さない。`$WD_ROOT`は選択と作業状態の置き場で、中身はすべてwdが作り、wdが消せる。`$WD_ROOT`の中に人が置くものは無い。
 
 | パス | 中身 | 書く者 | wdの扱い |
 | --- | --- | --- | --- |
 | `~/.config/wd/config.yaml` | キーは`root:`の1つ。`$WD_ROOT`の保存した値 | `wd init --root <dir>` | 読む。消さない |
-| `~/.config/wd/identities.yaml` | 名義台帳。エントリのキーは名前の書式に従う。ファイルの書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る | 雛形は`wd init`が書き、中身は人が書く | 読む。消さない |
+| `~/.config/wd/identities.yaml` | 名義台帳。エントリのキーは名前の書式に従う。ファイルの書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る | 雛形は`wd init --root`が書き、中身は人が書く | 読む。消さない |
 | `~/.config/wd/<app>.pem` | github-app型の名義の秘密鍵。権限600 | 人 | 読まない。読むのは発行サービスだけ |
 
 `config.yaml`は名義台帳と同じ書式で書く。書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る。
@@ -70,7 +70,7 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 
 `up`が読む`$WD_ROOT`は、`..`の成分を持たない絶対パスである。持てばエラーにし、解決したパスに書き換えるよう案内する。生成物のcompose.yamlに書くので、`image`と`build`の中の文字列と同じく、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めばエラーにする。`.`の成分と重なった`/`は、生成物とdevcontainer CLIに渡すときに除く。`wd init --root <dir>`は、`<dir>`が`..`を持てば、存在する最も近い祖先をrealpathで解決し、残りを字句の上で正規化した絶対パスを`config.yaml`に書く。`..`をカーネルと同じに解決し、生成物とdevcontainer CLIに渡すパスを文字列のまま比べられるようにするためである。
 
-rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`new`・`exec`・`open`・`delete`とホストの`set`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いは[set](#set)を見る。
+rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`new`・`exec`・`open`・`delete`と、ホストの`set`と`init --workspace`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いは[set](#set)を見る。
 
 `$WD_ROOT`と`$WD_ROOT/controls/`と`$WD_ROOT/workspaces/`は`wd init --root <dir>`が作る。`up`は`$WD_ROOT`が無ければ「rootが無い」と`wd init --root <dir>`を案内してエラーにする。`$WD_ROOT/controls/<host>/<owner>/`と`$WD_ROOT/workspaces/<呼び名>/`は`up`が作る。
 
@@ -140,7 +140,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | --- | --- |
 | 読むパス | ホストが読むのは下の表のパスだけ。それ以外の配下のパスは、読まず、書かず、bindの元にもしない |
 | symlink | 辿らない。ディレクトリは`O_NOFOLLOW`と`O_DIRECTORY`で開く。ファイルは`O_NOFOLLOW`で開き、通常ファイルであることを確かめる。symlinkなら読まず書かずにエラーにする |
-| realpath | 禁止領域の判定と、`wd init --root <dir>`が`..`を持つ`<dir>`を解決するときにだけ使う。禁止領域は、rootとその祖先の`.git`の判定と、ホストの`set`の書く先が`$WD_ROOT`配下かの判定の2つ |
+| realpath | 禁止領域の判定と、`wd init --root <dir>`が`..`を持つ`<dir>`を解決するときにだけ使う。禁止領域は、rootとその祖先の`.git`の判定と、ホストの`set`と`init --workspace`の書く先が`$WD_ROOT`配下かの判定の2つ |
 | コンテナ由来の文字列 | コンテナ所有の場所から読んだものはデータで、実行しない。形式を検証してから使う。使い道は、コンテナを消す操作を進めるかやめるかの判断、コンテナの中で実行するコマンドの引数、表示の3つ。ホストのファイルへの書き込み、生成物の内容、ホストで実行するコマンドの選択には使わない。表示の書式は[コンテナ由来の文字列](#コンテナ由来の文字列)を見る |
 | git | ホストのgitの相手はcontrolのコピーだけである。[ホストのgitの実行の仕方](#ホストのgitの実行の仕方)を見る |
 
@@ -341,7 +341,7 @@ compose projectの名前は`wd-<呼び名>`で、生成composeの`name:`に書�
 
 workspace.yamlはworkspaceの定義の1つで、もう1つはcontrolの`.devcontainer/`である。workspace.yamlはcontrolリポの直下に1つだけ置き、ファイル名は`workspace.yaml`とする。git管理し、変更はcontrolへのPRのマージで承認される。wdが適用するのは、controlのコピーをfetchした直後のoriginの既定ブランチの先頭にあるものだけである。読む経路とエラーは[upの手順](#upの手順)を見る。
 
-作るのも変えるのも`wd set`で行う。手で書いたファイルも受け付ける。書式は、[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る。名義はworkspace.yamlに書かない。[名義と資格情報](#名義と資格情報)を見る。
+雛形は`wd init --workspace`が作り、値は`wd set`で変える。手で書いたファイルも受け付ける。書式は、[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る。名義はworkspace.yamlに書かない。[名義と資格情報](#名義と資格情報)を見る。
 
 ### キー表
 
@@ -575,7 +575,7 @@ workspace.yamlを引数で作り、変える。対話は無い。commitもpush�
 
 ### 名義台帳
 
-置き場は`~/.config/wd/identities.yaml`である。人が置き、wdは消さない。雛形は`wd init`が書く。[init](#init)を見る。読むのはホストのwdと発行サービスだけで、コンテナの中のwdは読まない。置き場を環境変数で上書きする手段を持つかは未決。#14で決める。
+置き場は`~/.config/wd/identities.yaml`である。人が置き、wdは消さない。雛形は`wd init --root`が書く。[init](#init)を見る。読むのはホストのwdと発行サービスだけで、コンテナの中のwdは読まない。置き場を環境変数で上書きする手段を持つかは未決。#14で決める。
 
 書式は受け付けるYAMLの書式である。最上位のキーは`identities`だけで、その下に名義のキーごとのmappingが並ぶ。名義のキーは名前の書式に従う。`identities`が無いファイルは、エントリの無い台帳として扱う。
 
@@ -660,6 +660,7 @@ github-user型のエントリがトークンの出どころをどう持つかは
 
 | コマンド | 引数 | フラグ | 実行場所 | 説明 |
 | --- | --- | --- | --- | --- |
+| `init` | なし | `--workspace <name>` | どこでも | 今いるディレクトリに、`workspace.yaml`と`.devcontainer/`の雛形を作る |
 | `init` | なし | `--root <dir>` | ホスト | `$WD_ROOT`と`controls/`と`workspaces/`を作り、`~/.config/wd/config.yaml`に`root:`を書き、名義台帳の雛形を作る |
 | `set` | `<key>=<value> …` | `--file <path>` | どこでも | workspace.yamlを引数で作る、変える。書く先は[set](#set)を見る |
 | `validate` | `[<パス>]` | なし | どこでも | workspace.yamlをキー表と値の書式の表で検査する。何も書かない。省略時は今いるディレクトリの`workspace.yaml` |
@@ -688,8 +689,8 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 
 | 群 | コマンド | 動く場所 |
 | --- | --- | --- |
-| ホスト専用 | `init`・`up`・`down`・`ls`・`new`・`exec`・`open`・`delete` | ホストだけ |
-| どこでも | `set`・`validate` | ホストでもコンテナの中でも |
+| ホスト専用 | `init --root`・`up`・`down`・`ls`・`new`・`exec`・`open`・`delete` | ホストだけ |
+| どこでも | `init --workspace`・`set`・`validate` | ホストでもコンテナの中でも |
 | コンテナ内部 | `wd internal <verb>` | コンテナの中だけ。隠しコマンド |
 
 - 場所の判定は環境変数`WD_WORKSPACE`の有無だけで行う。あればコンテナの中、無ければホストである。
@@ -698,7 +699,7 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 - ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにする。`new`と`exec`と`delete`では、コンテナの中で使える`wd internal new <instance名>`、`wd internal exec <instance名> -- <コマンド>`、`wd internal delete <instance名>`も案内する。`wd internal`をホストで打つと、動詞を示してエラーにする。
 - `wd internal`の基準のディレクトリは`/workspaces/$WD_WORKSPACE`に固定する。`$WD_ROOT`と`~/.config/wd/`を読まない。
 - コンテナの中の`set`と、`internal up`を除く`wd internal`の各動詞は、controlのリポ名を`/workspaces/$WD_WORKSPACE/.wd/workspace.yaml`の`control:`から取る。`internal up`は引数で受け、[`internal up`](#internal-up)の手順12でこのファイルをコピーする。
-- ホスト専用のコマンドとホストの`set`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、[配置](#配置)を見る。`validate`はrootを使わない。ホストの`set`はrootが解決できないときも書ける。[set](#set)を見る。
+- ホスト専用のコマンドと、ホストの`set`と`init --workspace`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、[配置](#配置)を見る。`validate`はrootを使わない。ホストの`set`と`init --workspace`は、rootが決まっていないときも書ける。[set](#set)と[init](#init)を見る。
 - ホストが`wd internal`を呼ぶときの呼び方は[コンテナの中のwd](#コンテナの中のwd)を見る。
 - `--help`は「ホスト」「どこでも」の2節で、`internal`は載せない。
 - `wd internal`の動詞は`up`・`check`・`new`・`exec`・`open`・`delete`である。`ls`の動詞は無く、`down`のgit部分は`check`である。
@@ -1656,7 +1657,11 @@ instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ�
 
 ### 使い方
 
-使い方は`wd init --root <dir>`だけである。ホスト専用で、gitもdockerも呼ばない。`<dir>`が絶対パスでなければエラーにする。`<dir>`が無ければ作り、その下に`controls/`と`workspaces/`を作る。書くのはこの3つのディレクトリと`~/.config/wd/config.yaml`と`~/.config/wd/identities.yaml`である。名義の項目は引数では受けない。発行サービスのインストールは`init`ではなくwdリポの`service/install`が行う。PEMは人が置く。rootの解決と祖先の`.git`の拒否は[rootの解決](#rootの解決)を見る。`init`は`--root`の値を同じ検査に通し、通らなければ`config.yaml`を書かない。
+使い方は、`wd init --root <dir>`と`wd init --workspace <name>`の2つである。どちらもgitとdockerを呼ばない。両方を渡すか、どちらも渡さなければ、何も作らず、2つの使い方を表示してエラーにする。
+
+### `init --root`
+
+ホスト専用である。`<dir>`が絶対パスでなければエラーにする。`<dir>`が無ければ作り、その下に`controls/`と`workspaces/`を作る。書くのはこの3つのディレクトリと`~/.config/wd/config.yaml`と`~/.config/wd/identities.yaml`である。名義の項目は引数では受けない。発行サービスのインストールは`init`ではなくwdリポの`service/install`が行う。PEMは人が置く。rootの解決と祖先の`.git`の拒否は[rootの解決](#rootの解決)を見る。`init`は`--root`の値を同じ検査に通し、通らなければ`config.yaml`を書かない。
 
 ### config.yaml
 
@@ -1681,6 +1686,22 @@ instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ�
 | `config.yaml`があり`root:`が違う値 | 書かずに両方の値を表示してエラーにする。変えるときは人が`config.yaml`を直す |
 | `identities.yaml`が無い | エントリを持たない雛形を書く |
 | `identities.yaml`がある | 触らない |
+
+### `init --workspace`
+
+controlに置くファイルの雛形を、今いるディレクトリに作る。controlのリポの直下で打つ。commitもpushもしない。
+
+| ファイル | 中身 |
+| --- | --- |
+| `workspace.yaml` | `name`は`<name>`、`agent`は`none`である。`control`と、`repos`の1つの要素の`name`・`url`・`default_ref`は`CHANGE_ME`で、書き換えるまでvalidateを通らない |
+| `.devcontainer/devcontainer.json` | 下のDockerfileを使う。エージェントを入れ、認証の置き場を`.wd/auth/`にする例を、コメントで持つ |
+| `.devcontainer/Dockerfile` | imageに要るもののうち、`agent: none`で要るものを入れる |
+
+- `agent: claude`にするときに変えるところは、各ファイルのコメントに書いてある。
+- 3つのうち1つでもあれば、symlinkでも、何も作らずにエラーにする。`.devcontainer/`がsymlinkなら、辿らずにエラーにする。
+- ホストで、今いるディレクトリが`$WD_ROOT`かその下なら、エラーにする。rootが決まっていないときは、この検査を飛ばす。それ以外の理由でrootを解決できなければ、エラーにする。
+- 途中でエラーになれば、作ったファイルを消す。
+- 作ったファイルと、次にすることを、標準エラーに表示する。
 
 ## 終了コードと出力
 

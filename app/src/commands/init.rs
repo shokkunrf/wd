@@ -1,17 +1,22 @@
-//! `wd init --root <dir>`: creates the root with controls/ and workspaces/, records it in config.yaml and writes the ledger template.
+//! `wd init --root <dir>`: creates the root with controls/ and workspaces/, records it in config.yaml and writes the ledger template. `wd init --workspace <name>` is in its own module.
 
+use std::ffi::OsString;
 use std::path::Path;
 
+use crate::args::utf8;
 use crate::commands::init::error::InitError;
 use crate::config;
 use crate::error::Error;
 use crate::fs;
-use crate::location::Runs;
+use crate::location::{self, Runs};
+use crate::name::Name;
 use crate::root::{self, Root, Source};
 
 pub mod error;
+mod workspace;
 
-pub const RUNS: Runs = Runs::Host;
+/// `--root` is only for the host, which `run` checks.
+pub const RUNS: Runs = Runs::Anywhere;
 
 /// The umask narrows it, as for mkdir.
 const ROOT_MODE: u32 = 0o777;
@@ -42,15 +47,37 @@ const LEDGER_TEMPLATE: &str = "\
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     use lexopt::prelude::*;
 
-    let mut value = None;
+    let mut root = None;
+    let mut workspace = None;
     while let Some(arg) = parser.next()? {
         match arg {
-            Long("root") if value.is_some() => return Err(Error::Repeated { option: "--root" }),
-            Long("root") => value = Some(parser.value()?),
+            Long("root") if root.is_some() => return Err(Error::Repeated { option: "--root" }),
+            Long("root") => root = Some(parser.value()?),
+            Long("workspace") if workspace.is_some() => {
+                return Err(Error::Repeated {
+                    option: "--workspace",
+                });
+            }
+            Long("workspace") => workspace = Some(parser.value()?),
             _ => return Err(arg.unexpected().into()),
         }
     }
-    let value = value.ok_or(Error::Init(InitError::MissingRootFlag))?;
+    match (root, workspace) {
+        (Some(root), None) => {
+            location::check("init --root", Runs::Host)?;
+            make_root(root)
+        }
+        (None, Some(name)) => {
+            let name = utf8(name, "the value of --workspace")?;
+            let name = Name::parse(&name)
+                .map_err(|reason| Error::Init(InitError::BadWorkspaceName { reason }))?;
+            workspace::run(&name)
+        }
+        _ => Err(Error::Init(InitError::InitUsage)),
+    }
+}
+
+fn make_root(value: OsString) -> Result<(), Error> {
     let value = value.into_string().map_err(|value| Error::NotUtf8 {
         what: "the value of --root",
         value,

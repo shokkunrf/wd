@@ -109,7 +109,7 @@ pub enum WriteError {
     NotRegular,
 }
 
-/// Writes a new file, or returns false when a regular file is already there and leaves it as it is.
+/// Writes a new file, or returns false when a regular file is already there and leaves it as it is. A file that cannot be written whole is removed.
 #[allow(clippy::disallowed_methods)]
 pub fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<bool, WriteError> {
     let opened = OpenOptions::new()
@@ -119,7 +119,10 @@ pub fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<bool, WriteErro
         .custom_flags(libc::O_NOFOLLOW)
         .open(path);
     match opened {
-        Ok(mut file) => file.write_all(bytes).map(|()| true).map_err(WriteError::Io),
+        Ok(mut file) => file
+            .write_all(bytes)
+            .map(|()| true)
+            .map_err(|err| WriteError::Io(std::fs::remove_file(path).err().unwrap_or(err))),
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {
             regular_or_absent(path).map(|()| false)
         }
@@ -149,6 +152,11 @@ pub enum DirError {
     Io(io::Error),
     Symlink,
     NotDir,
+}
+
+/// The working directory, without a symlink in it.
+pub fn working_dir() -> io::Result<PathBuf> {
+    std::env::current_dir()
 }
 
 /// Whether an entry of any type, a dangling symlink included, has this path.
