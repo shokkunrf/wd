@@ -804,6 +804,26 @@ fn a_session_that_already_runs_is_not_started_again() {
 }
 
 #[test]
+fn a_session_that_another_open_starts_first_is_attached_to_and_is_not_a_failure() {
+    let host = Host::new("session-race");
+    host.ready();
+    host.answers("tmux-new-session", "duplicate session: wd-work\n", "", 1);
+    host.answer_nth("tmux-has-session", 2, "", 0);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    let text = stderr(&out);
+    assert!(
+        text.ends_with(&format!(
+            "wd: the session wd-work is already running\nwd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )),
+        "{text}"
+    );
+    assert!(host.commands_of("tmux capture-pane").is_empty());
+}
+
+#[test]
 fn a_failing_new_session_stops_and_shows_its_standard_error() {
     let host = Host::new("session-new-fails");
     host.ready();
