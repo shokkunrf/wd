@@ -1,4 +1,5 @@
 pub mod credential;
+pub mod delete;
 pub mod exec;
 pub mod gh;
 pub mod new;

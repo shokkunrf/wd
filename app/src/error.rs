@@ -8,6 +8,7 @@ use crate::args::error::ArgsError;
 use crate::bare::error::BareError;
 use crate::commands::down::error::DownError;
 use crate::commands::init::error::InitError;
+use crate::commands::internal::delete::error::InternalDeleteError;
 use crate::commands::internal::exec::error::InternalExecError;
 use crate::commands::internal::open::error::InternalOpenError;
 use crate::commands::internal::pre_push::error::PrePushError;
@@ -39,6 +40,7 @@ pub enum Error {
     Init(InitError),
     Open(OpenError),
     Up(UpError),
+    VerbDelete(InternalDeleteError),
     VerbExec(InternalExecError),
     VerbOpen(InternalOpenError),
     PrePush(PrePushError),
@@ -193,6 +195,7 @@ impl fmt::Display for Error {
             Error::Init(err) => write!(f, "{err}"),
             Error::Open(err) => write!(f, "{err}"),
             Error::Up(err) => write!(f, "{err}"),
+            Error::VerbDelete(err) => write!(f, "{err}"),
             Error::VerbExec(err) => write!(f, "{err}"),
             Error::VerbOpen(err) => write!(f, "{err}"),
             Error::PrePush(err) => write!(f, "{err}"),

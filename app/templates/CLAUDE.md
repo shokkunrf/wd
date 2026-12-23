@@ -16,7 +16,7 @@ workspace `{{workspace}}` のinstance。リポとブランチは次のとおり�
 ## 境界
 
 - 編集するのは`repos/`の下のcheckout、`NOTES.md`、`artifacts/`だけ。他のinstanceと`/workspaces/{{workspace}}/repos/*.git`には触れない
-- 残したいものは`artifacts/`に置く。instanceを閉じるとそれ以外は消える
+- instanceを消すと、`artifacts/`と`NOTES.md`も消える。残したいものは、消す前に移す
 
 ## 規約
 

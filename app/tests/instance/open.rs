@@ -6,7 +6,7 @@ use std::process::{Command, Output, Stdio};
 
 use crate::container::{
     CONTROL_URL, Container, REPOS, WAITING, assert_made, assert_passes, assert_stops, names,
-    point_app_to_a_missing_branch, ready, real_git, start, stderr, tree, workspace_yaml,
+    point_app_to_a_missing_branch, ready, real_git, run_after, start, stderr, tree, workspace_yaml,
 };
 
 /// Like `assert_stops`, for a stop that leaves an instance and tells so.
@@ -21,18 +21,6 @@ fn assert_leaves(out: &Output, parts: &[&str]) -> String {
         assert!(text.contains(part), "{part:?} is not in {text}");
     }
     text
-}
-
-/// Runs `verb` while the test holds the lock, and lets it go on after `change`.
-#[allow(clippy::unwrap_used)]
-fn run_after(container: &Container, verb: &str, args: &[&str], change: impl Fn()) -> Output {
-    let lock = fs::File::create(container.root().join(".wd/lock")).unwrap();
-    lock.lock().unwrap();
-    let (child, line) = start(&mut container.command(verb, args));
-    assert_eq!(line, WAITING);
-    change();
-    drop(lock);
-    child.wait_with_output().unwrap()
 }
 
 /// A container like that of `ready` whose workspace.yaml has `agent: none`, brought up without tmux.

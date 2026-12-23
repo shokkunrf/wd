@@ -48,6 +48,9 @@ pub fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
         .map_err(|value| Error::NotUtf8 { what, value })
 }
 
+/// The option, without its dashes, that skips the checks before something is removed.
+pub const FORCE: &str = "force";
+
 /// The arguments that are left, for a command that takes no option.
 pub fn values(command: &'static str, parser: &mut lexopt::Parser) -> Result<Vec<String>, Error> {
     use lexopt::prelude::*;

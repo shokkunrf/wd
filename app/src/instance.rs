@@ -32,6 +32,11 @@ pub fn branch(name: &Name) -> String {
     format!("wt/{}", name.as_str())
 }
 
+/// The tmux session that wd open starts for the instance.
+pub fn session(name: &Name) -> String {
+    format!("wd-{}", name.as_str())
+}
+
 /// What a worktree of an instance starts from.
 pub struct Start {
     /// The ref of origin, as `origin/<branch>`.

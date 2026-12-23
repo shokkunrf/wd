@@ -115,6 +115,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             commands::internal::credential::RUNS,
             commands::internal::credential::run,
         ),
+        Some("delete") => (
+            "internal delete",
+            commands::internal::delete::RUNS,
+            commands::internal::delete::run,
+        ),
         Some("exec") => (
             "internal exec",
             commands::internal::exec::RUNS,

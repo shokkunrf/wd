@@ -38,6 +38,19 @@ pub fn capture(program: &str, args: &[&str]) -> io::Result<Output> {
     command.output()
 }
 
+/// Runs tmux on the server that wd open uses, whatever server the terminal of wd belongs to.
+#[allow(clippy::disallowed_methods)]
+pub fn tmux(args: &[&str]) -> io::Result<Output> {
+    let mut command = Command::new("tmux");
+    command
+        .args(args)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .env_remove("TMUX");
+    absolute_path_entries(&mut command);
+    command.output()
+}
+
 /// Replaces wd with `program` named `name`, which keeps the environment, the working directory and the standard streams of wd and gets `env` on top. It returns only when that failed.
 #[allow(clippy::disallowed_methods)]
 pub fn replace_with(
@@ -307,6 +320,20 @@ pub fn container_git(cwd: &Path, args: &[&OsStr], stdin: Stdio) -> io::Result<Ou
     remove_git_variables_except(&mut command, is_container_git_config);
     command.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
     command.output()
+}
+
+/// Runs gh in the container with `env`. It never asks, and writes no colors, since wd reads some of its words.
+#[allow(clippy::disallowed_methods)]
+pub fn container_gh(program: &Path, args: &[&OsStr], env: &[(&str, &str)]) -> io::Result<Output> {
+    Command::new(program)
+        .args(args)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .envs(env.iter().copied())
+        .output()
 }
 
 /// Runs git in `cwd` with `env` and without any other GIT_ variable of wd's environment.

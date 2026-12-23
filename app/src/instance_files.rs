@@ -1,16 +1,19 @@
 //! The files of an instance apart from its worktrees: NOTES.md, `artifacts/`, `.claude/skills/` with the skills that the executable carries, and CLAUDE.md from its template.
 
+use std::ffi::OsString;
 use std::path::Path;
 
 use crate::error::Error;
-use crate::fs;
+use crate::fs::{self, Kind};
 use crate::instance;
 use crate::name::Name;
+use crate::output::quote;
 use crate::workspace::Workspace;
 
 /// The modes of what wd makes in an instance.
 const FILE_MODE: u32 = 0o644;
 const DIR_MODE: u32 = 0o755;
+const FILE_MAX: u64 = 1 << 20;
 
 const CLAUDE_MD: &str = include_str!("../templates/CLAUDE.md");
 
@@ -110,6 +113,110 @@ fn make_skills(dir: &Path) -> Result<(), Error> {
         make_file(&skills.join(path), content.as_bytes())?;
     }
     Ok(())
+}
+
+/// What in the instance directory `dir` wd did not make or somebody wrote in, one line each, apart from the worktrees. CLAUDE.md and the skills count as made by wd by how they begin, since what follows differs between the versions of wd.
+pub fn others(dir: &Path, name: &Name, declared: &Workspace) -> Result<Vec<String>, Error> {
+    let mut found = Vec::new();
+    for (entry, kind) in list(dir)? {
+        let text = entry.to_string_lossy();
+        let path = dir.join(&entry);
+        match (&*text, kind) {
+            ("repos", Kind::Dir) => {
+                for (repo, _) in list(&path)? {
+                    let repo = repo.to_string_lossy();
+                    if !declared
+                        .repos()
+                        .iter()
+                        .any(|own| own.name().as_str() == repo)
+                    {
+                        found.push(not_made(&format!("repos/{repo}")));
+                    }
+                }
+            }
+            ("NOTES.md", Kind::File) => {
+                if !matches!(fs::read_nofollow(&path, 0), Ok(Some(_))) {
+                    found.push("NOTES.md is not empty".to_owned());
+                }
+            }
+            ("artifacts", Kind::Dir) => {
+                if !list(&path)?.is_empty() {
+                    found.push("artifacts/ is not empty".to_owned());
+                }
+            }
+            (".claude", Kind::Dir) => found.extend(other_skills(&path)),
+            ("CLAUDE.md", Kind::File) if is_claude_md(&path, name, declared) => {}
+            _ => found.push(not_made(&text)),
+        }
+    }
+    Ok(found)
+}
+
+fn list(dir: &Path) -> Result<Vec<(OsString, Kind)>, Error> {
+    fs::list_dir(dir).map_err(|err| Error::dir("list", dir, err))
+}
+
+fn not_made(path: &str) -> String {
+    format!("{} was not made by wd", quote(path))
+}
+
+/// The files of `.claude/`, which is at `claude`, that are not the skills of wd.
+fn other_skills(claude: &Path) -> Vec<String> {
+    let Ok(entries) = fs::list_tree(claude) else {
+        // It ends at a symlink or a special file, neither of which wd makes.
+        return vec![".claude/ has something that is no file and no directory".to_owned()];
+    };
+    entries
+        .into_iter()
+        .filter(|entry| !entry.is_dir)
+        .filter(|entry| {
+            let own = entry
+                .path
+                .strip_prefix("skills")
+                .ok()
+                .and_then(|path| SKILLS.iter().find(|(own, _)| Path::new(own) == path));
+            !own.is_some_and(|(_, content)| {
+                let opening = opening(content.as_bytes());
+                read(&claude.join(&entry.path)).starts_with(opening)
+            })
+        })
+        .map(|entry| not_made(&format!(".claude/{}", entry.path.to_string_lossy())))
+        .collect()
+}
+
+/// The first two lines, which in a skill hold its name.
+fn opening(content: &[u8]) -> &[u8] {
+    let end = content
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'\n')
+        .nth(1)
+        .map_or(content.len(), |(at, _)| at + 1);
+    &content[..end]
+}
+
+/// Whether the file begins like the template, whatever the purpose is, up to the place of the control.
+fn is_claude_md(path: &Path, name: &Name, declared: &Workspace) -> bool {
+    let values = [
+        ("instance", name.as_str().to_owned()),
+        ("workspace", declared.name().as_str().to_owned()),
+    ];
+    let Some((head, rest)) = CLAUDE_MD.split_once("{{purpose}}") else {
+        return false;
+    };
+    let middle = rest.split("{{control}}").next().unwrap_or(rest);
+    let text = read(path);
+    text.strip_prefix(&*substitute(head.as_bytes(), &values))
+        .and_then(|rest| Some(&rest[rest.iter().position(|byte| *byte == b'\n')?..]))
+        .is_some_and(|rest| rest.starts_with(&substitute(middle.as_bytes(), &values)))
+}
+
+/// The bytes of a file of wd, or nothing when it is larger than any or cannot be read.
+fn read(path: &Path) -> Vec<u8> {
+    match fs::read_nofollow(path, FILE_MAX) {
+        Ok(Some(bytes)) => bytes,
+        _ => Vec::new(),
+    }
 }
 
 /// `template` with each `{{key}}` of `values` replaced in one pass from left to right, so that a value that has a placeholder in it is not filled in again. A `{{...}}` that is not a key of `values` stays as it is.
