@@ -1,4 +1,4 @@
-//! Where a command may run, decided only by whether WD_WORKSPACE is set.
+//! Where a command may run, decided only by whether WD_WORKSPACE is set, and what a command in the container knows of its workspace, such as its root.
 
 use std::ffi::OsStr;
 use std::path::PathBuf;

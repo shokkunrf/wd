@@ -1,4 +1,4 @@
-//! The reading of command line arguments that the commands which point to a workspace share.
+//! The reading of command line arguments that several commands share.
 
 use std::ffi::OsString;
 

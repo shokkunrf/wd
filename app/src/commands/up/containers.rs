@@ -1,4 +1,4 @@
-//! The containers of the project of a workspace, which belong to this root or to a workspace of the same name in another place.
+//! Steps 7 and 10: up stops when a container that is already there is of another place, or was made from other generated files or with another identity.
 
 use crate::commands::up::error::Recreate;
 use crate::commands::up::error::UpError;

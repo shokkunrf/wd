@@ -4,7 +4,7 @@
 
 この文書はwdのworkspace層の仕様である。workspace層とは、ホストの上にcontrolのコピーとworkspaceのディレクトリを置き、開発コンテナを起動し、instanceを開く入口までを指す。instanceの内部のうちゾーンと退避は`docs/design/instance-spec.md`が扱う。instanceの名前とブランチ、instance.lock、ポート帯はこの文書が扱う。ホスト準備、ホストでの作業の規約、新しいworkspaceの流れ、別のマシンでの実体化は`docs/runbook.md`が扱う。
 
-この文書は、コマンド名、フラグ名、workspace.yamlのキー名、パスを具体的に挙げて書く。wdのコマンドが「エラーにする」「エラーになる」とは、表示する文を標準エラーに出し、終了コード1で終わることである。エラーにするときに示すもの、表示するもの、案内するものは、すべてその表示する文に含める。
+この文書は、コマンド名、フラグ名、workspace.yamlのキー名、パスを具体的に挙げて書く。wdのコマンドが「エラーにする」「エラーになる」とは、表示する文を標準エラーに出し、終了コード1で終わることである。エラーにするときに示すもの、表示するもの、案内するものは、すべてその表示する文に含める。表示する文には、エラーの対象と、wdに分かる対処を書く。
 
 ADRと矛盾するときはADRが正で、ADRに無い細部はこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`は、同じリポのIssueを指す。読むのはwdを実装するagentと人である。
 
@@ -25,17 +25,17 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 | control | workspaceの記憶を担うリポ。workspace.yaml、`.devcontainer/`、ADR、topic、ADRの規約、topicのテンプレートを持つ。workspaceと1対1 |
 | 部品 | workspaceが扱うコードのリポ。repos[]の要素。controlもrepos[]の一員で、コンテナの中では部品と同じ構成で持つ |
 | workspace.yaml | controlの直下にあるworkspaceの定義。適用するのはoriginの既定ブランチの先頭にあるものだけ |
-| controlの`.devcontainer/` | controlの直下にある開発コンテナの定義。devcontainer.jsonと、Dockerfileなどのローカルのファイルから成る。workspace.yamlと並ぶworkspaceの定義で、適用するのはoriginの既定ブランチの先頭にあるものだけ。コードリポがcontrolを兼ねるときは、リポ単体の開発環境の`.devcontainer/`と同じものである。生成物の節を見る |
+| controlの`.devcontainer/` | controlの直下にある開発コンテナの定義。devcontainer.jsonと、Dockerfileなどのローカルのファイルから成る。workspace.yamlと並ぶworkspaceの定義で、適用するのはoriginの既定ブランチの先頭にあるものだけ。コードリポがcontrolを兼ねるときは、リポ単体の開発環境の`.devcontainer/`と同じものである。[生成物](#生成物)を見る |
 | instance | 目的ごとに作って捨てる作業場。中身はinstance仕様 |
-| 呼び名 | そのホストの`$WD_ROOT`の中だけでworkspaceを指す名前。呼び名の節を見る |
+| 呼び名 | そのホストの`$WD_ROOT`の中だけでworkspaceを指す名前。[呼び名](#呼び名)を見る |
 | workspaceのディレクトリ | `$WD_ROOT/workspaces/<呼び名>/`。workspaceの実体を置くディレクトリ構成 |
-| controlのコピー | ホストだけが触るcontrolのbare。controlのコピーの節を見る |
-| 識別子 | controlのURLから導く3成分。controlのコピーの節を見る |
-| 生成物 | wdが書く`.devcontainer/`の中身。compose.yamlとdevcontainer.jsonと、controlの`.devcontainer/`から写したファイル。生成物の節を見る |
-| 記録 | 生成物のcompose.yamlの`services.dev.labels`に置く5つのラベルの組。ホストが選んだcontrolの識別子と名義、生成時のworkspace.yamlの`name`とリポ名の一覧、生成物のハッシュ。生成物の記録項目の節を見る |
-| 名前の書式 | 呼び名、instance名、リポ名などの書式。呼び名の節を見る |
-| ホスト所有、コンテナ所有 | 書けるのがホストだけの場所か、コンテナだけの場所か。配置の節を見る |
-| `gh`のshim | `PATH`で本来の`gh`より前に置かれ、発行ソケットから得たトークンを`GH_TOKEN`に載せて本来の`gh`を実行する`/usr/local/wd/gh`。ADR-0020の「ghの代理」である。featureとバージョンの節を見る |
+| controlのコピー | ホストだけが触るcontrolのbare。[controlのコピー](#controlのコピー)を見る |
+| 識別子 | controlのURLから導く3成分。[controlのコピー](#controlのコピー)を見る |
+| 生成物 | wdが書く`.devcontainer/`の中身。compose.yamlとdevcontainer.jsonと、controlの`.devcontainer/`から写したファイル。[生成物](#生成物)を見る |
+| 記録 | 生成物のcompose.yamlの`services.dev.labels`に置く5つのラベルの組。ホストが選んだcontrolの識別子と名義、生成時のworkspace.yamlの`name`とリポ名の一覧、生成物のハッシュ。[生成物の記録項目](#生成物の記録項目)を見る |
+| 名前の書式 | 呼び名、instance名、リポ名などの書式。[呼び名](#呼び名)を見る |
+| ホスト所有、コンテナ所有 | 書けるのがホストだけの場所か、コンテナだけの場所か。[配置](#配置)を見る |
+| `gh`のshim | `PATH`で本来の`gh`より前に置かれ、発行ソケットから得たトークンを`GH_TOKEN`に載せて本来の`gh`を実行する`/usr/local/wd/gh`。ADR-0020の「ghの代理」である。[featureとバージョン](#featureとバージョン)を見る |
 
 ## 配置
 
@@ -46,12 +46,12 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 | パス | 中身 | 書く者 | wdの扱い |
 | --- | --- | --- | --- |
 | `~/.config/wd/config.yaml` | キーは`root:`の1つ。`$WD_ROOT`の保存した値 | `wd init --root <dir>` | 読む。消さない |
-| `~/.config/wd/identities.yaml` | 名義台帳。エントリのキーは名前の書式に従う。ファイルの書式はworkspace.yamlの節の受け付けるYAMLの書式を見る | 雛形は`wd init`が書き、中身は人が書く | 読む。消さない |
+| `~/.config/wd/identities.yaml` | 名義台帳。エントリのキーは名前の書式に従う。ファイルの書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る | 雛形は`wd init`が書き、中身は人が書く | 読む。消さない |
 | `~/.config/wd/<app>.pem` | github-app型の名義の秘密鍵。権限600 | 人 | 読まない。読むのは発行サービスだけ |
 
-`config.yaml`は名義台帳と同じ書式で書く。書式はworkspace.yamlの節の受け付けるYAMLの書式を見る。
+`config.yaml`は名義台帳と同じ書式で書く。書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る。
 
-発行サービスのファイルは次にある。wdのコマンドはこれらを書かない。置くのはwdリポの`service/install`である。発行サービスは環境変数`WD_ROOT`を読まず、`config.yaml`だけを読む。発行サービスはホストのwdの実行ファイルのサブコマンドで、unitがそのサブコマンドで起動する。ホストのwdのインストールはバージョンの対応と未公開の検出の節を見る。サブコマンドの名前は未決。#24で決める。
+発行サービスのファイルは次にある。wdのコマンドはこれらを書かない。置くのはwdリポの`service/install`である。発行サービスは環境変数`WD_ROOT`を読まず、`config.yaml`だけを読む。発行サービスはホストのwdの実行ファイルのサブコマンドで、unitがそのサブコマンドで起動する。サブコマンドの名前は未決。#24で決める。
 
 | パス | 中身 |
 | --- | --- |
@@ -64,17 +64,17 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 
 | 順 | 出どころ | 意味 |
 | --- | --- | --- |
-| 1 | 環境変数`WD_ROOT` | `config.yaml`より優先する。運用では使わない。同期の節のrootは1つを見る |
+| 1 | 環境変数`WD_ROOT` | `config.yaml`より優先する。運用では使わない。[rootは1つ](#rootは1つ)を見る |
 | 2 | `~/.config/wd/config.yaml`の`root:` | 保存した値。`wd init --root <dir>`が書く |
 | 3 | どちらも無い | 「rootが決まっていない」というエラーにし、`wd init --root <dir>`を案内する |
 
-`up`が読む`$WD_ROOT`は、`..`の成分を持たない絶対パスである。持てばエラーにする。生成物のcompose.yamlに書くので、`image`と`build`の中の文字列と同じく、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めばエラーにする。`.`の成分と重なった`/`は、生成物とdevcontainer CLIに渡すときに除く。`wd init --root <dir>`は、`<dir>`が`..`を持てば、存在する最も近い祖先をrealpathで解決し、残りを字句の上で正規化した絶対パスを`config.yaml`に書く。`..`をカーネルと同じに解決し、生成物とdevcontainer CLIに渡すパスを文字列のまま比べられるようにするためである。
+`up`が読む`$WD_ROOT`は、`..`の成分を持たない絶対パスである。持てばエラーにし、解決したパスに書き換えるよう案内する。生成物のcompose.yamlに書くので、`image`と`build`の中の文字列と同じく、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めばエラーにする。`.`の成分と重なった`/`は、生成物とdevcontainer CLIに渡すときに除く。`wd init --root <dir>`は、`<dir>`が`..`を持てば、存在する最も近い祖先をrealpathで解決し、残りを字句の上で正規化した絶対パスを`config.yaml`に書く。`..`をカーネルと同じに解決し、生成物とdevcontainer CLIに渡すパスを文字列のまま比べられるようにするためである。
 
-rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`open`・`close`とホストの`set`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いはsetの節を見る。
+rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`open`・`close`とホストの`set`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いは[set](#set)を見る。
 
 `$WD_ROOT`と`$WD_ROOT/controls/`と`$WD_ROOT/workspaces/`は`wd init --root <dir>`が作る。`up`は`$WD_ROOT`が無ければ「rootが無い」と`wd init --root <dir>`を案内してエラーにする。`$WD_ROOT/controls/<host>/<owner>/`と`$WD_ROOT/workspaces/<呼び名>/`は`up`が作る。
 
-コンテナの中のwdは`$WD_ROOT`も`~/.config/wd/`も読まない。実行場所の節を見る。
+コンテナの中のwdは`$WD_ROOT`も`~/.config/wd/`も読まない。[実行場所](#実行場所)を見る。
 
 ### `$WD_ROOT`のディレクトリ構成
 
@@ -100,7 +100,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | パス | 中身 | 書く者 | 消す者 |
 | --- | --- | --- | --- |
 | `$WD_ROOT/controls/<host>/<owner>/<repo>.git` | controlのコピー。作業ツリーを持たないbare。workspaceごとに1つ | ホストの`up`と`up --check` | 次の`up <URL>`が消して作り直す。不要なら人が手で消す |
-| `$WD_ROOT/workspaces/<呼び名>/` | workspaceのディレクトリ。コンテナに丸ごとbindする | 最初の`up`が作る | `down`の後に人が`rm -rf`で丸ごと消す。workspaceをホストから消すの節を見る |
+| `$WD_ROOT/workspaces/<呼び名>/` | workspaceのディレクトリ。コンテナに丸ごとbindする | 最初の`up`が作る | `down`の後に人が`rm -rf`で丸ごと消す。[workspaceをホストから消す](#workspaceをホストから消す)を見る |
 | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/` | 生成物。`compose.yaml`と`devcontainer.json`と、controlの`.devcontainer/`から写したファイル | ホストの`up` | 人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer-lock.json` | featureの版の固定。コンテナを作るときにwdがcontrolのlockと同じにし、その後はdevcontainer CLIが書き足す。生成物の比較の外 | wdとdevcontainer CLI | wdがコンテナを作るときの規則で書き、消す。人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/repos/<name>.git` | 全リポの共有bare。controlも部品も同じ構成 | コンテナの中のwd | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
@@ -111,12 +111,12 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 
 - ホスト所有は`~/.config/wd/`と`$WD_ROOT/controls/`と`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`の3つ。コンテナは書けない。
 - コンテナ所有は`$WD_ROOT/workspaces/<呼び名>/`のそれ以外すべて。
-- ホストのwdがworkspaceのディレクトリの中で書くのも消すのも`.devcontainer/`だけ。`.devcontainer/`の中でwdが消すのは、計算した生成物に無いファイルと空になったディレクトリと、コンテナを作るときの規則で消す`devcontainer-lock.json`である。ディレクトリ全体を消すのは`down`の後の人である。workspaceをホストから消すの節を見る。
+- ホストのwdがworkspaceのディレクトリの中で書くのも消すのも`.devcontainer/`だけ。`.devcontainer/`の中でwdが消すのは、計算した生成物に無いファイルと空になったディレクトリと、コンテナを作るときの規則で消す`devcontainer-lock.json`である。ディレクトリ全体を消すのは`down`の後の人である。[workspaceをホストから消す](#workspaceをホストから消す)を見る。
 - controlのコピーとworkspaceのディレクトリは別々のディレクトリの下に置く。`controls/`は利用者が打たない。
 - workspaceの一覧は`$WD_ROOT/workspaces/`の直下の列挙から導く。横断の索引は持たない。
 - workspaceのディレクトリの直下に`workspace.yaml`のコピーもsymlinkも置かない。人がworkspace.yamlを読むのは、controlのコピーへの`git cat-file`、GitHub、instanceのcontrolのworktreeのどれかである。
 - `.devcontainer/`はdevcontainer CLIとVS Codeが既定で探す場所である。wdを通さずに起動しても同じコンテナが立つ。
-- ホストのgitの相手はcontrolのコピーだけである。controlのコピーの節を見る。
+- ホストのgitの相手はcontrolのコピーだけである。[controlのコピー](#controlのコピー)を見る。
 - コンテナのrootのuidの扱いは未決。shokkunrf/autopilot-sandbox#64で決める。
 
 ### コンテナへのマウント
@@ -129,8 +129,8 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 
 - bindの元にするのはworkspaceのディレクトリ自身と`.devcontainer/`の2つだけ。それ以外の配下のパスをbindの元にしない。
 - `<name>`はworkspace.yamlの`name`である。コンテナの中のパスは`name`だけから決まり、ホストの配置に左右されない。呼び名も`$WD_ROOT`もコンテナに現れない。
-- `.devcontainer`の入れ子の読み取り専用bindは、コンテナの中から生成物を書けなくするためのものである。composeに書く行の書式は生成物の節を見る。
-- コンテナの中のwdのインストール先は`/usr/local/wd/`である。featureとバージョンの節を見る。
+- `.devcontainer`の入れ子の読み取り専用bindは、コンテナの中から生成物を書けなくするためのものである。composeに書く行の書式は[生成物](#生成物)を見る。
+- コンテナの中のwdのインストール先は`/usr/local/wd/`である。[featureとバージョン](#featureとバージョン)を見る。
 
 ## ホストが読むパスの一覧と検証
 
@@ -141,20 +141,20 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | 読むパス | ホストが読むのは下の表のパスだけ。それ以外の配下のパスは、読まず、書かず、bindの元にもしない |
 | symlink | 辿らない。ディレクトリは`O_NOFOLLOW`と`O_DIRECTORY`で開く。ファイルは`O_NOFOLLOW`で開き、通常ファイルであることを確かめる。symlinkなら読まず書かずにエラーにする |
 | realpath | 禁止領域の判定と、`wd init --root <dir>`が`..`を持つ`<dir>`を解決するときにだけ使う。禁止領域は、rootとその祖先の`.git`の判定と、ホストの`set`の書く先が`$WD_ROOT`配下かの判定の2つ |
-| コンテナ由来の文字列 | コンテナ所有の場所から読んだものはデータで、実行しない。形式を検証してから使う。使い道は、コンテナを消す操作を進めるかやめるかの判断、コンテナの中で実行するコマンドの引数、表示の3つ。ホストのファイルへの書き込み、生成物の内容、ホストで実行するコマンドの選択には使わない。表示の書式は終了コードと出力の節のコンテナ由来の文字列を見る |
-| git | ホストのgitの相手はcontrolのコピーの節を見る |
+| コンテナ由来の文字列 | コンテナ所有の場所から読んだものはデータで、実行しない。形式を検証してから使う。使い道は、コンテナを消す操作を進めるかやめるかの判断、コンテナの中で実行するコマンドの引数、表示の3つ。ホストのファイルへの書き込み、生成物の内容、ホストで実行するコマンドの選択には使わない。表示の書式は[コンテナ由来の文字列](#コンテナ由来の文字列)を見る |
+| git | ホストのgitの相手はcontrolのコピーだけである。[ホストのgitの実行の仕方](#ホストのgitの実行の仕方)を見る |
 
 ### 一覧
 
 | パス | 読むもの | 開き方と検査 | 通らないとき |
 | --- | --- | --- | --- |
-| `~/.config/wd/config.yaml` | `root:` | 受け付けるYAMLの書式。workspace.yamlの節を見る | エラーにする |
+| `~/.config/wd/config.yaml` | `root:` | 受け付けるYAMLの書式。[workspace.yaml](#workspaceyaml)を見る | エラーにする |
 | `~/.config/wd/identities.yaml` | 名義台帳のエントリ | 受け付けるYAMLの書式。エントリのキーは名前の書式に従う | エラーにする |
-| `$WD_ROOT`とその祖先 | `.git`という名前のファイルかディレクトリの有無 | 文字列のままのパスとrealpathの両方で辿る。gitを呼ばない | エラーにする。配置の節を見る |
-| `$WD_ROOT/controls/<host>/<owner>/<repo>.git` | controlのコピー。gitが`--git-dir`で読む。読むのはworkspace.yamlと`.devcontainer/`のtree | 消す前に、実ディレクトリでsymlinkでないことを確かめる | controlのコピーの節を見る |
-| `$WD_ROOT/workspaces/` | 直下のエントリ名 | 書式に合わない名前は呼び名として扱わない | `up <URL>`の走査では名前を表示してエラーにする。手で消すことを案内する。`ls`の扱いはlsの節を見る |
+| `$WD_ROOT`とその祖先 | `.git`という名前のファイルかディレクトリの有無 | 文字列のままのパスとrealpathの両方で辿る。gitを呼ばない | エラーにする。[配置](#配置)を見る |
+| `$WD_ROOT/controls/<host>/<owner>/<repo>.git` | controlのコピー。gitが`--git-dir`で読む。読むのはworkspace.yamlと`.devcontainer/`のtree | 消す前に、実ディレクトリでsymlinkでないことを確かめる | [controlのコピー](#controlのコピー)を見る |
+| `$WD_ROOT/workspaces/` | 直下のエントリ名 | 書式に合わない名前は呼び名として扱わない | `up <URL>`の走査では名前を表示してエラーにする。手で消すことを案内する。`ls`の扱いは[ls](#ls)を見る |
 | `$WD_ROOT/workspaces/<呼び名>/` | 直下のエントリ名だけ | 想定内は`.devcontainer`・`repos`・`instances`・`.wd`の4つ。`up`と`up --check`は想定外のエントリを名前で表示する。`.git`や`.devcontainer.json`があっても消さず、表示するだけ。名前はコンテナ由来の文字列として引用ブロックで出す | エラーにしない。続行する |
-| `$WD_ROOT/workspaces/<呼び名>/.devcontainer/` | 生成物と、その中の記録 | 読む前にも書く前にも、`.devcontainer`が実ディレクトリでsymlinkでないこと、配下の各エントリが通常ファイルか実ディレクトリで、symlinkでないことを、再帰して確かめる。想定外の名前でも通常ファイルなら通す。symlinkと、通常ファイルでも実ディレクトリでもないものがあれば、名前を表示してエラーにする。今ある生成物は、計算した生成物と同じかを比べるためだけに読み、生成の入力にしない。入力にするのは記録だけで、読むたびに検査する。項目と検査は生成物の記録項目の節を見る。`devcontainer-lock.json`は読まない | 読まず書かずにエラーにする。記録が無いか検査を通らなければ「記録なし」というエラーにし、`down`してからディレクトリを手で消し、`up <URL>`で作り直すことを案内する。`ls`だけはエラーにせず、その行を「記録なし」として出す。lsの節を見る |
+| `$WD_ROOT/workspaces/<呼び名>/.devcontainer/` | 生成物と、その中の記録 | 読む前にも書く前にも、`.devcontainer`が実ディレクトリでsymlinkでないこと、配下の各エントリが通常ファイルか実ディレクトリで、symlinkでないことを、再帰して確かめる。想定外の名前でも通常ファイルなら通す。symlinkと、通常ファイルでも実ディレクトリでもないものがあれば、名前を表示してエラーにする。今ある生成物は、計算した生成物と同じかを比べるためだけに読み、生成の入力にしない。入力にするのは記録だけで、読むたびに検査する。項目と検査は[生成物の記録項目](#生成物の記録項目)を見る。`devcontainer-lock.json`は読まない | 読まず書かずにエラーにする。記録が無いか検査を通らなければ「記録なし」というエラーにし、`down`してからディレクトリを手で消し、`up <URL>`で作り直すことを案内する。`ls`だけはエラーにせず、その行を「記録なし」として出す。[ls](#ls)を見る |
 | `$WD_ROOT/workspaces/<呼び名>/instances/` | 直下のエントリ名だけ | `O_NOFOLLOW`と`O_DIRECTORY`で開く。symlinkなら列挙しない。書式に合わない名前は「不正な名前」の1語で表示する | 列挙しない |
 | `$WD_ROOT/workspaces/<呼び名>/instances/<instance>/`配下 | 読まない | instance.lockを含め、配下のファイルはホストが開かない |  |
 | `$WD_ROOT/workspaces/<呼び名>/repos/`と`.wd/` | 読まない |  |  |
@@ -164,7 +164,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 ### 外部ツールに渡すパス
 
 - `devcontainer`を呼ぶときは常に`--workspace-folder $WD_ROOT/workspaces/<呼び名>`と`--config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json`を明示する。`devcontainer up`には`--mount-workspace-git-root false`を付け、gitのルートを探させない。
-- compose projectの名前は`wd-<呼び名>`である。project名に対する操作は、対象コンテナのラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致するものだけを扱う。生成物の記録項目の節の自分のrootの照合を見る。ネットワーク`wd-<呼び名>_default`は、ラベル`wd.workdir`が同じ値と一致するものだけを扱う。生成物の記録項目の節のネットワークのラベルを見る。
+- compose projectの名前は`wd-<呼び名>`である。project名に対する操作は、対象コンテナのラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致するものだけを扱う。[自分のrootの照合](#自分のrootの照合)を見る。ネットワーク`wd-<呼び名>_default`は、ラベル`wd.workdir`が同じ値と一致するものだけを扱う。[ネットワークのラベル](#ネットワークのラベル)を見る。
 - devcontainer CLIとVS Codeがホストでworkspaceのディレクトリに対してgitを打たないことは未確認である。QAで確かめる。
 
 ## controlのコピー
@@ -182,15 +182,15 @@ controlのコピーは`$WD_ROOT/controls/<host>/<owner>/<repo>.git`にある。�
 
 ### URLの扱い
 
-受け付けるURLの書式と受け付けない書式は、workspace.yamlの節のURLの2つの書式の小節を見る。`git@`の`git`は固定で、他の利用者名は受けない。末尾の`.git`は有っても無くても同じリポとして扱う。fetchに渡すURLは最初に与えた書き方のまま保つ。小文字にそろえた識別子をURLには使わない。実体化済みのworkspaceを別の書式のURLで指しても、controlのコピーの`remote.origin.url`は変えない。
+受け付けるURLの書式と受け付けない書式は、[URLの2つの書式](#urlの2つの書式)を見る。`git@`の`git`は固定で、他の利用者名は受けない。末尾の`.git`は有っても無くても同じリポとして扱う。fetchに渡すURLは最初に与えた書き方のまま保つ。小文字にそろえた識別子をURLには使わない。実体化済みのworkspaceを別の書式のURLで指しても、controlのコピーの`remote.origin.url`は変えない。
 
 ### controlのコピーの作り方
 
-controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、および実体化済みで記録の識別子が指すcontrolのコピーが無いときの`up <URL>`である。作る前に、名義台帳の検査を含む前提検査を通す。項目は前提検査の節を見る。呼び名で指した`up`はcontrolのコピーを作らない。記録の識別子が指すcontrolのコピーが無ければ「controlのコピーが無い。URLで指し直す」というエラーにする。
+controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、および実体化済みで記録の識別子が指すcontrolのコピーが無いときの`up <URL>`である。作る前に、名義台帳の検査を含む前提検査を通す。項目は[前提検査](#前提検査)を見る。呼び名で指した`up`はcontrolのコピーを作らない。記録の識別子が指すcontrolのコピーが無ければ「controlのコピーが無い。URLで指し直す」というエラーにする。
 
 | 順 | 命令 |
 | --- | --- |
-| 1 | 識別子の位置に前からディレクトリがあれば、実ディレクトリでsymlinkでないことを確かめて消す。symlinkなら消さずにエラーにする |
+| 1 | 識別子の位置に前からディレクトリがあれば、実ディレクトリでsymlinkでないことを確かめて消す。symlinkなら、手で確かめて消すよう案内してエラーにする |
 | 2 | `git init --bare $WD_ROOT/controls/<host>/<owner>/<repo>.git` |
 | 3 | `git --git-dir=<controlのコピー> remote add origin <URL>` |
 | 4 | `git --git-dir=<controlのコピー> fetch --prune origin` |
@@ -204,19 +204,19 @@ controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、
 
 | 結果 | 扱い |
 | --- | --- |
-| fetchが失敗 | URLを示して「controlに届かない」というエラーにする |
+| fetchが失敗 | URLを示して「controlに届かない」というエラーにする。対処は、ネットワークと資格情報を確かめること、github-app型ではGitHub Appの対象にcontrolを入れることである |
 | `set-head`が失敗 | ここではエラーにしない。下の読み出しで判定する |
 
 ### workspace.yamlの読み出し
 
 | 順 | 命令 | 判定 |
 | --- | --- | --- |
-| 1 | `refs/remotes/origin/`のrefの本数を見る | 1本も無ければ「originが空」というエラーにする |
+| 1 | `refs/remotes/origin/`のrefの本数を見る | 1本も無ければ「originが空」というエラーにし、workspace.yamlを作ってpushするよう案内する |
 | 2 | `git --git-dir=<controlのコピー> rev-parse origin/HEAD`で、`origin/HEAD`が指すcommitのSHAを`<SHA>`として取る。以降の読み出しはすべてこの`<SHA>`から行う | `origin/HEAD`が解決できなければ「`origin/HEAD`にworkspace.yamlが無い」というエラーにする |
 | 3 | `git --git-dir=<controlのコピー> ls-tree <SHA> -- workspace.yaml` | 出力が0行なら「`origin/HEAD`にworkspace.yamlが無い」というエラーにする。modeが`100644`でなければ「validateを通らない」というエラーにし、modeを表示する |
 | 4 | `git --git-dir=<controlのコピー> cat-file blob <SHA>:workspace.yaml` | 内容をvalidateに渡す |
 
-`git show`は使わない。「`origin/HEAD`にworkspace.yamlが無い」というエラーにするときは、診断として`refs/remotes/origin/`の各ブランチに`ls-tree`でworkspace.yamlがあるかを見る。あれば「PRをマージする」、無ければ「自分のcloneで`wd set`しcommit・push」を案内する。診断で読んだ内容は適用しない。文言はエラーの一覧の節を見る。
+`git show`は使わない。「`origin/HEAD`にworkspace.yamlが無い」というエラーにするときは、診断として`refs/remotes/origin/`の各ブランチに`ls-tree`でworkspace.yamlがあるかを見る。あれば「PRをマージする」、無ければ「自分のcloneで`wd set`しcommit・push」を案内する。診断で読んだ内容は適用しない。
 
 ### `.devcontainer/`の読み出し
 
@@ -225,11 +225,11 @@ controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、
 | 順 | 命令 | 判定 |
 | --- | --- | --- |
 | 1 | `git --git-dir=<controlのコピー> ls-tree -r -z --long <SHA> -- .devcontainer` | 出力が0行なら「`origin/HEAD`に`.devcontainer/devcontainer.json`が無い」というエラーにする。出力が`.devcontainer`そのもの1行で、つまりディレクトリでなければ、「`.devcontainer`がディレクトリでない」とmodeを表示してエラーにする |
-| 2 | 出力の各行のmodeとパス名と大きさを、生成物の節のcontrolの`.devcontainer/`から写すものの表で検査する。`.devcontainer/devcontainer-lock.json`も同じ表で検査する。個数と内容の合計は、devcontainer.jsonと`.devcontainer/devcontainer-lock.json`を入れて数える | 最初に見つかった1件でエラーにし、パスと理由を表示する |
+| 2 | 出力の各行のmodeとパス名と大きさを、[controlの`.devcontainer/`から写すもの](#controlのdevcontainerから写すもの)の表で検査する。`.devcontainer/devcontainer-lock.json`も同じ表で検査する。個数と内容の合計は、devcontainer.jsonと`.devcontainer/devcontainer-lock.json`を入れて数える | 最初に見つかった1件でエラーにし、パスと理由を表示する |
 | 3 | `.devcontainer/devcontainer.json`の行があること | 無ければ手順1と同じ文でエラーにする |
-| 4 | `git --git-dir=<controlのコピー> cat-file blob <objectのid>`で、写す各ファイルとdevcontainer.jsonを読む。`<objectのid>`は順1の出力にある各行のものを使い、`<SHA>:<パス>`では引かない | 内容を検査するのはdevcontainer.jsonだけである。検査は生成物の節のcontrolのdevcontainer.jsonの検査を見る。他のファイルの中身は検査しない |
+| 4 | `git --git-dir=<controlのコピー> cat-file blob <objectのid>`で、写す各ファイルとdevcontainer.jsonを読む。`<objectのid>`は順1の出力にある各行のものを使い、`<SHA>:<パス>`では引かない | 内容を検査するのはdevcontainer.jsonだけである。検査は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。他のファイルの中身は検査しない |
 
-エラーにするときの対処は、controlの既定ブランチに、PRで`.devcontainer/devcontainer.json`を足すことである。文言はエラーの一覧の節を見る。
+対処は、controlの既定ブランチにPRを出し、devcontainer.jsonが無ければ足し、検査を通らないファイルは、直すか消すことである。
 
 ### ホストのgitの実行の仕方
 
@@ -255,8 +255,8 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 
 ### controlのコピーの後始末
 
-- `up`がエラーになったときにcontrolのコピーを消すかはupの手順の節の`up`がエラーになったときに消すものを見る。
-- workspaceをホストから消してもcontrolのコピーは残る。次の`up <URL>`が消して作り直す。workspaceをホストから消すの節を見る。
+- `up`がエラーになったときにcontrolのコピーを消すかは[`up`がエラーになったときに消すもの](#upがエラーになったときに消すもの)を見る。
+- workspaceをホストから消してもcontrolのコピーは残る。次の`up <URL>`が消して作り直す。[workspaceをホストから消す](#workspaceをホストから消す)を見る。
 
 ### 使われていないcontrolのコピー
 
@@ -275,8 +275,6 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 | 最後にfetchした時刻 | `<controlのコピー>/FETCH_HEAD`のmtime。0バイトならその時刻のfetchは失敗。無ければ未fetch |
 | workspace.yaml | 上の読み出しの表 |
 | `.devcontainer/` | 上の`.devcontainer/`の読み出しの表 |
-
-表示の仕方はlsの節を見る。
 
 ## 呼び名
 
@@ -313,7 +311,7 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 | `--name`が無い | workspace.yamlの`name` |
 | `$WD_ROOT/workspaces/<呼び名>/`が別のURLのworkspaceとして既にある | エラーにし、`--name`を案内する |
 
-記録の無いディレクトリは手順1の走査でエラーになるので、呼び名の決定には来ない。upの手順の節を見る。
+記録の無いディレクトリは手順1の走査でエラーになるので、呼び名の決定には来ない。[upの手順](#upの手順)を見る。
 
 `--name`を受けるのは`up`だけで、URLで指すときにだけ付けられる。呼び名で指すときに付いていればエラーにする。実体化済みのURLに、その呼び名と同じ値の`--name`が付いていれば通り、別の値なら「`<呼び名>`として実体化済み」というエラーにする。
 
@@ -333,21 +331,21 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 
 ### `name`との関係
 
-実体化の後にworkspace.yamlの`name`が変わると、記録の`name`と両方の値を表示してエラーにする。呼び名は変わらない。名前を変えたworkspaceは別のworkspaceとして扱い、対処はupの手順の節の手順5を見る。
+実体化の後にworkspace.yamlの`name`が変わると、記録の`name`と両方の値を表示してエラーにする。呼び名は変わらない。名前を変えたworkspaceは別のworkspaceとして扱う。対処は[upの手順5](#手順)を見る。
 
 ### compose projectの名前
 
-compose projectの名前は`wd-<呼び名>`で、生成composeの`name:`に書く。別の場所のworkspace(以前のwdや、別の`$WD_ROOT`で作ったもの)に同じ呼び名があるとproject名が同じになるので、`up`・`down`・`open`・`close`・`ls`はラベルで自分のものかを確かめ、別の場所のworkspaceは触らない。照合の規則は生成物の記録項目の節の自分のrootの照合を見る。
+compose projectの名前は`wd-<呼び名>`で、生成composeの`name:`に書く。別の場所のworkspace(以前のwdや、別の`$WD_ROOT`で作ったもの)に同じ呼び名があるとproject名が同じになるので、`up`・`down`・`open`・`close`・`ls`はラベルで自分のものかを確かめ、別の場所のworkspaceは触らない。照合の規則は[自分のrootの照合](#自分のrootの照合)を見る。
 
 ## workspace.yaml
 
-workspace.yamlはworkspaceの定義の1つで、もう1つはcontrolの`.devcontainer/`である。`.devcontainer/`の扱いは生成物の節を見る。workspace.yamlはcontrolリポの直下に1つだけ置き、ファイル名は`workspace.yaml`とする。git管理し、変更はcontrolへのPRのマージで承認される。wdが適用するのは、controlのコピーをfetchした直後のoriginの既定ブランチの先頭にあるものだけである。読む経路とエラーはupの手順の節を見る。
+workspace.yamlはworkspaceの定義の1つで、もう1つはcontrolの`.devcontainer/`である。workspace.yamlはcontrolリポの直下に1つだけ置き、ファイル名は`workspace.yaml`とする。git管理し、変更はcontrolへのPRのマージで承認される。wdが適用するのは、controlのコピーをfetchした直後のoriginの既定ブランチの先頭にあるものだけである。読む経路とエラーは[upの手順](#upの手順)を見る。
 
-作るのも変えるのも`wd set`で行う。手で書いたファイルも受け付ける。書式は、受け付けるYAMLの書式の小節を見る。名義はworkspace.yamlに書かない。名義と資格情報の節を見る。
+作るのも変えるのも`wd set`で行う。手で書いたファイルも受け付ける。書式は、[受け付けるYAMLの書式](#受け付けるyamlの書式)を見る。名義はworkspace.yamlに書かない。[名義と資格情報](#名義と資格情報)を見る。
 
 ### キー表
 
-4つのキーがすべて必須で、既定値は無い。表に無いキーがあればvalidateを通らない。`identity`、`features`、`image`はキーではなく、あれば表に無いキーとしてエラーにする。開発コンテナのimageとツールはworkspace.yamlに書かず、controlの`.devcontainer/`で定める。生成物の節を見る。
+4つのキーがすべて必須で、既定値は無い。表に無いキーがあればvalidateを通らない。`identity`、`features`、`image`はキーではなく、あれば表に無いキーとしてエラーにする。開発コンテナのimageとツールはworkspace.yamlに書かず、controlの`.devcontainer/`で定める。[生成物](#生成物)を見る。
 
 | キー | 意味 | 値の書式 |
 | --- | --- | --- |
@@ -362,7 +360,7 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 | --- | --- | --- |
 | `name` | リポの名前。コンテナの中の共有bare`repos/<name>.git`とworktree`repos/<name>/`のパス、instance.lockの`refs:`と`sha:`のキー、生成物の記録にあるリポ名の一覧の要素になる | 名前の書式。repos[]の中で一意 |
 | `url` | originのURL | URLの2つの書式のどちらか。URLから導く識別子がrepos[]の中で一意 |
-| `default_ref` | instanceのworktreeの基点にするブランチ。使い方はinstanceの名前とブランチの節を見る | `branch:<ブランチ名>` |
+| `default_ref` | instanceのworktreeの基点にするブランチ。使い方は[instanceの名前とブランチ](#instanceの名前とブランチ)を見る | `branch:<ブランチ名>` |
 
 ### 値の書式の表
 
@@ -370,14 +368,14 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 
 | 書式の名前 | 書式 |
 | --- | --- |
-| 名前の書式 | 呼び名の節の名前の書式の小節 |
-| agentの語 | wdの実行ファイルが持つ一覧の語のどれか。今は`claude`だけ。下のagentの語とfeatureの対応の小節 |
-| URLの2つの書式 | 下のURLの2つの書式の小節 |
-| ブランチ名 | 下のブランチ名の小節 |
+| 名前の書式 | [名前の書式](#名前の書式) |
+| agentの語 | wdの実行ファイルが持つ一覧の語のどれか。今は`claude`だけ。下の[agentの語とfeatureの対応](#agentの語とfeatureの対応) |
+| URLの2つの書式 | 下の[URLの2つの書式](#urlの2つの書式) |
+| ブランチ名 | 下の[ブランチ名](#ブランチ名) |
 
 ### agentの語とfeatureの対応
 
-対応表はfeatureとバージョンの節の`agent:`の対応表を見る。対応表はwdの実行ファイルが持ち、バージョンはwdのリリースが決める。バージョンはfeatureとバージョンの節を見る。一覧に無い値は、その値と許す語を示してエラーにする。新しいエージェントを足すにはwdのリリースが要る。workspace.yamlからfeatureの参照を直接書く手段は無い。
+対応表は[`agent:`の対応表](#agentの対応表)を見る。対応表はwdの実行ファイルが持ち、バージョンはwdのリリースが決める。一覧に無い値は、その値と許す語を示してエラーにする。新しいエージェントを足すにはwdのリリースが要る。workspace.yamlからfeatureの参照を直接書く手段は無い。
 
 ### URLの2つの書式
 
@@ -409,7 +407,7 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 | `-`で始まる成分 | `https://github.com/-o/r` |
 | `.git`を除くと`<repo>`が空になるもの | `https://github.com/o/.git` |
 
-末尾の`.git`は有っても無くても同じリポである。識別子の導出はcontrolのコピーの節の置き場と識別子を見る。`insteadOf`とcredential helperが応えるhostも`github.com`だけで、repos[]の`url`のhostと一致する。
+末尾の`.git`は有っても無くても同じリポである。識別子の導出は[置き場と識別子](#置き場と識別子)を見る。`insteadOf`とcredential helperが応えるhostも`github.com`だけで、repos[]の`url`のhostと一致する。
 
 ### ブランチ名
 
@@ -529,7 +527,7 @@ workspace.yamlを引数で作り、変える。対話は無い。commitもpush�
 
 | 順 | 動き |
 | --- | --- |
-| 1 | 書く先を決める。書く先の小節 |
+| 1 | 書く先を決める。[書く先](#書く先) |
 | 2 | 書く先にファイルがあれば、受け付けるYAMLの書式で読む。書式に合わなければ、行番号と列番号と理由を示してエラーにする。無ければ空から始める |
 | 3 | 代入を指定した順に適用する |
 | 4 | 結果にvalidateと同じ検査を行う。通らなければ何も書かず、欠けたキーと不正な値の一覧を標準エラーに出して終了コード1で終了する。新規作成は必須キーを1回で全部与えたときだけ通る |
@@ -547,11 +545,9 @@ workspace.yamlを引数で作り、変える。対話は無い。commitもpush�
 | ホスト | そのパス | 今いるディレクトリの`workspace.yaml` |
 | コンテナ | そのパス | instanceのcontrolのworktreeの直下の`workspace.yaml`。導き方は下 |
 
-場所の判定は実行場所の節を見る。
-
 ホストの検査。
 
-- `$WD_ROOT`を配置の節の規則で解決する。解決できたときは、rootとその祖先に`.git`があればエラーにする規則も同じく適用する。
+- `$WD_ROOT`を[配置](#配置)の規則で解決する。解決できたときは、rootとその祖先に`.git`があればエラーにする規則も同じく適用する。
 - 書く先が文字列のままかrealpathで`$WD_ROOT`の配下、`$WD_ROOT`自身を含む、なら「コンテナ内で打つ」というエラーにする。
 - `config.yaml`の`root:`も環境変数`WD_ROOT`も無く`$WD_ROOT`が解決できないときは、この検査だけを飛ばして書く。
 - cwdの判定にgitを使わない。cwdやその祖先に`.git`があっても動きは変わらない。
@@ -572,7 +568,7 @@ workspace.yamlを引数で作り、変える。対話は無い。commitもpush�
 
 ### 名義台帳
 
-置き場は`~/.config/wd/identities.yaml`である。人が置き、wdは消さない。雛形は`wd init`が書く。initの節を見る。読むのはホストのwdと発行サービスだけで、コンテナの中のwdは読まない。置き場を環境変数で上書きする手段を持つかは未決。#14で決める。
+置き場は`~/.config/wd/identities.yaml`である。人が置き、wdは消さない。雛形は`wd init`が書く。[init](#init)を見る。読むのはホストのwdと発行サービスだけで、コンテナの中のwdは読まない。置き場を環境変数で上書きする手段を持つかは未決。#14で決める。
 
 書式は受け付けるYAMLの書式である。最上位のキーは`identities`だけで、その下に名義のキーごとのmappingが並ぶ。名義のキーは名前の書式に従う。`identities`が無いファイルは、エントリの無い台帳として扱う。
 
@@ -613,17 +609,17 @@ github-user型のエントリがトークンの出どころをどう持つかは
 | 場面 | 規則 |
 | --- | --- |
 | 最初の実体化 | `wd up <URL> --identity <キー>`で名義台帳のキーを1つ渡す。値は名前の書式に合うかを検査する。無ければcontrolのコピーを作る前にエラーにする |
-| 記録 | 選んだキーを生成物に記録する。記録の項目は生成物の記録項目の節を見る |
+| 記録 | 選んだキーを生成物に記録する。記録の項目は[生成物の記録項目](#生成物の記録項目)を見る |
 | 以後の`up` | 記録を読む。`--identity`は要らない |
-| 名義の変更 | `wd up <呼び名> --identity <別のキー>`。引数が記録に勝ち、記録を書き換える。コンテナは1名義で動くので作り直しになる。案内はupの手順の節の名義の選び直しを見る |
+| 名義の変更 | `wd up <呼び名> --identity <別のキー>`。引数が記録に勝ち、記録を書き換える。コンテナは1名義で動くので作り直しになる。案内は[名義の選び直し](#名義の選び直し)を見る |
 | 既定 | 無い。記録も引数も無ければエラーにする |
 | キーが名義台帳に無い | エラーにする |
 | workspace.yamlに`identity`がある | validateを通らない |
-| `ls` | 記録の名義を表示し、存在するコンテナの作成時の名義と違えば再作成待ちと添える。lsの節を見る |
+| `ls` | 記録の名義を表示し、存在するコンテナの作成時の名義と違えば再作成待ちと添える。[ls](#ls)を見る |
 
 複数のマシンが共通の名義を持つ保証は無い。同じworkspaceでもマシンごとに違う名義を選べ、成果物にマシンによって違う名義が現れうる。github-user型を選んだworkspaceでは成果物に開発者の名義が現れる。どちらも操作者の選択の結果で、wdは拒まない。
 
-名義台帳から生成composeの`environment:`にコピーする値は生成物の節の環境変数の表を見る。
+名義台帳から生成composeの`environment:`にコピーする値は[生成物](#生成物)の環境変数の表を見る。
 
 ### 資格情報の経路
 
@@ -631,14 +627,14 @@ github-user型のエントリがトークンの出どころをどう持つかは
 
 | 要素 | 内容 |
 | --- | --- |
-| 発行サービス | ホストのsystemd userのunit。ソケットは`$XDG_RUNTIME_DIR/wd/token.sock`。要求と応答の書式は発行サービスが返すものの小節を見る。Appの秘密鍵を読むのはこのサービスだけで、鍵はコンテナに入らない |
-| bind | 生成composeが発行ソケットをファイル単位で、生成時の絶対パスからコンテナの`/wd/token.sock`へbindする。生成物の節を見る |
-| コンテナの中で発行を頼むもの | credential helperの`/usr/local/wd/wd internal credential`と、`gh`のshimの`/usr/local/wd/gh`。実行ファイルとshimは、wdのfeatureが入れる。`WD_IDENTITY`のキーと`WD_TOKEN_REPOS`の一覧を添えてソケットに発行を頼む。動きはfeatureとバージョンの節の`gh`のshimとcredential helperを見る |
-| gitの環境変数 | credential helperの登録と、git@形式のURLをhttps形式に書き換える`insteadOf`を、型を問わず生成composeの`environment:`に`GIT_CONFIG_*`で置く。生成物の節を見る。helperはhttpsにだけ応える |
+| 発行サービス | ホストのsystemd userのunit。ソケットは`$XDG_RUNTIME_DIR/wd/token.sock`。要求と応答の書式は[発行サービスが返すもの](#発行サービスが返すもの)を見る。Appの秘密鍵を読むのはこのサービスだけで、鍵はコンテナに入らない |
+| bind | 生成composeが発行ソケットをファイル単位で、生成時の絶対パスからコンテナの`/wd/token.sock`へbindする。[生成物](#生成物)を見る |
+| コンテナの中で発行を頼むもの | credential helperの`/usr/local/wd/wd internal credential`と、`gh`のshimの`/usr/local/wd/gh`。実行ファイルとshimは、wdのfeatureが入れる。`WD_IDENTITY`のキーと`WD_TOKEN_REPOS`の一覧を添えてソケットに発行を頼む。動きは[`gh`のshimとcredential helper](#ghのshimとcredential-helper)を見る |
+| gitの環境変数 | credential helperの登録と、git@形式のURLをhttps形式に書き換える`insteadOf`を、型を問わず生成composeの`environment:`に`GIT_CONFIG_*`で置く。[生成物](#生成物)を見る。helperはhttpsにだけ応える |
 | 無いもの | SSH agentのソケットのbindは無い。セッション起動時の資格情報の注入も無い。SSHの鍵はコンテナに入らない |
-| 生存の検査 | `up`の前提検査が、型を問わず発行ソケットに1回発行を試す。稼働中のコンテナから見てソケットが無効になったことは、`internal up`と`internal check`がコンテナの中から接続を試して検知する。upの手順の節を見る |
+| 生存の検査 | `up`の前提検査が、型を問わず発行ソケットに1回発行を試す。稼働中のコンテナから見てソケットが無効になったことは、`internal up`と`internal check`がコンテナの中から接続を試して検知する。[upの手順](#upの手順)を見る |
 
-ホストがcontrolのコピーをfetchするときの資格情報も選んだ名義から決める。controlのコピーの節を見る。
+ホストがcontrolのコピーをfetchするときの資格情報も選んだ名義から決める。[controlのコピー](#controlのコピー)を見る。
 
 ### 発行サービスが返すもの
 
@@ -653,31 +649,31 @@ github-user型のエントリがトークンの出どころをどう持つかは
 
 ## コマンド表
 
-コマンドは8つ。名詞のworkspaceやinstanceはコマンド名に出さず、動詞と引数だけで書く。workspaceをホストから消すコマンドは無い。workspaceをホストから消すの節を見る。
+コマンドは8つ。名詞のworkspaceやinstanceはコマンド名に出さず、動詞と引数だけで書く。workspaceをホストから消すコマンドは無い。[workspaceをホストから消す](#workspaceをホストから消す)を見る。
 
 | コマンド | 引数 | フラグ | 実行場所 | 説明 |
 | --- | --- | --- | --- | --- |
 | `init` | なし | `--root <dir>` | ホスト | `$WD_ROOT`と`controls/`と`workspaces/`を作り、`~/.config/wd/config.yaml`に`root:`を書き、名義台帳の雛形を作る |
-| `set` | `<key>=<value> …` | `--file <path>` | どこでも | workspace.yamlを引数で作る、変える。書く先はsetの節を見る |
+| `set` | `<key>=<value> …` | `--file <path>` | どこでも | workspace.yamlを引数で作る、変える。書く先は[set](#set)を見る |
 | `validate` | `[<パス>]` | なし | どこでも | workspace.yamlをキー表と値の書式の表で検査する。何も書かない。省略時は今いるディレクトリの`workspace.yaml` |
 | `up` | `<URL \| 呼び名>` | `--name <呼び名>`、`--identity <キー>`、`--check` | ホスト | workspaceをホストに実体化し、生成物を揃え、コンテナを起動し、コンテナの中の実体を揃える |
 | `down` | `<呼び名>` | `--force` | ホスト | 消す前にdirtyと未pushの一覧を表示し、コンテナとネットワークを消す。生成物とcontrolのコピーとworkspaceのディレクトリは残す |
-| `ls` | `[<呼び名>]` | なし | ホスト | workspaceの一覧。呼び名を与えるとそのinstanceの一覧。列はlsの節を見る |
-| `open` | `<呼び名> <instance名 \| repo#N …>` | なし | ホスト | instanceを作り、セッションを開く。既存なら開き直す。引数の書式はopenの節、名前の導出はinstanceの名前とブランチの節を見る |
+| `ls` | `[<呼び名>]` | なし | ホスト | workspaceの一覧。呼び名を与えるとそのinstanceの一覧 |
+| `open` | `<呼び名> <instance名 \| repo#N …>` | なし | ホスト | instanceを作り、セッションを開く。既存なら開き直す。引数の書式は[open](#open)、名前の導出は[instanceの名前とブランチ](#instanceの名前とブランチ)を見る |
 | `close` | `<呼び名> <instance名>` | `--force` | ホスト | セッションを終え、退避し、instanceを消す |
 
-- `wd --version`は、実行ファイルに埋め込んだ自分のバージョンを出す。バージョンの対応と未公開の検出の節を見る。
+- `wd --version`は、実行ファイルに埋め込んだ自分のバージョンを出す。[バージョンの対応と未公開の検出](#バージョンの対応と未公開の検出)を見る。
 
 ### 引数がURLか呼び名かの判定
 
-workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指す。引数がURLか呼び名かの判定は呼び名の節の指し方を見る。
+workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指す。引数がURLか呼び名かの判定は[指し方](#指し方)を見る。
 
 - URLを受けるのは`up`だけである。`down`・`ls <呼び名>`・`open`・`close`は呼び名だけを受け、URLを渡されたら「呼び名で指す」というエラーにする。
 - `--name`と`--identity`を受けるのも`up`だけである。
 - `--name`はURLで指すときにだけ付ける。呼び名で指すときに付いていればエラーにする。値は名前の書式に合うかを検査する。
 - `--identity`は最初の実体化では必須である。以後は名義を変えるときに、URLでも呼び名でも付けられる。値は名前の書式に合うかを検査する。
 
-終了コードと出力先は終了コードと出力の節を見る。
+終了コードと出力先は[終了コードと出力](#終了コードと出力)を見る。
 
 ## 実行場所
 
@@ -688,13 +684,13 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 | コンテナ内部 | `wd internal <verb>` | コンテナの中だけ。隠しコマンド |
 
 - 場所の判定は環境変数`WD_WORKSPACE`の有無だけで行う。あればコンテナの中、無ければホストである。
-- `WD_WORKSPACE`は場所の判定にだけ使い、信頼の判定には使わない。値は名前の書式に合うかを検査し、合わなければエラーにする。
+- `WD_WORKSPACE`は場所の判定にだけ使い、信頼の判定には使わない。値は名前の書式に合うかを検査し、合わなければ、`down`してから`up`で生成物を作り直すよう案内してエラーにする。
 - `WD_WORKSPACE`は生成composeの`environment:`がコンテナに渡す。ホストは`WD_WORKSPACE`をexportしない。
-- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにする。`wd internal`をホストで打つと、動詞を示してエラーにする。
+- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにし、ホストなら`WD_WORKSPACE`を外すよう案内する。`wd internal`をホストで打つと、動詞を示してエラーにする。
 - `wd internal`の基準のディレクトリは`/workspaces/$WD_WORKSPACE`に固定する。`$WD_ROOT`と`~/.config/wd/`を読まない。
-- コンテナの中の`set`と、`internal up`を除く`wd internal`の各動詞は、controlのリポ名を`/workspaces/$WD_WORKSPACE/.wd/workspace.yaml`の`control:`から取る。`internal up`は引数で受け、コンテナの中のwdの節の`internal up`の手順12でこのファイルをコピーする。
-- ホスト専用のコマンドとホストの`set`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、配置の節を見る。`validate`はrootを使わない。ホストの`set`はrootが解決できないときも書ける。setの節を見る。
-- ホストが`wd internal`を呼ぶときの呼び方はコンテナの中のwdの節を見る。
+- コンテナの中の`set`と、`internal up`を除く`wd internal`の各動詞は、controlのリポ名を`/workspaces/$WD_WORKSPACE/.wd/workspace.yaml`の`control:`から取る。`internal up`は引数で受け、[`internal up`](#internal-up)の手順12でこのファイルをコピーする。
+- ホスト専用のコマンドとホストの`set`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、[配置](#配置)を見る。`validate`はrootを使わない。ホストの`set`はrootが解決できないときも書ける。[set](#set)を見る。
+- ホストが`wd internal`を呼ぶときの呼び方は[コンテナの中のwd](#コンテナの中のwd)を見る。
 - `--help`は「ホスト」「どこでも」の2節で、`internal`は載せない。
 - `wd internal`の動詞は`up`・`check`・`ref`・`open`・`close`である。`ls`の動詞は無く、`down`のgit部分は`check`である。
 
@@ -720,30 +716,30 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 1. 入口の判定と前提検査。
    - 引数がURLのとき。`$WD_ROOT/workspaces/`直下の各ディレクトリの記録を読み、controlの識別子が引数のURLの識別子と一致するものがあるかで実体化済みを判定する。走査で、読めないディレクトリ、記録が無いか検査を通らないディレクトリ、書式に合わない名前、のどれかがあれば、その名前を表示してエラーにする。記録が読めないディレクトリには`down`してからディレクトリを手で消して`up <URL>`で作り直すことを案内し、書式に合わない名前には手で消すことを案内する。未実体化で`--identity`が無ければ「`--identity`が要る」というエラーにする。
    - 引数が呼び名のとき。`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`の記録からcontrolの識別子を読む。無い場合のエラーは上の表のとおり。
-   - 記録の読み方と、読むたびに行う検査は、生成物の記録項目の節とホストが読むパスの一覧と検証の節を見る。
+   - 記録の読み方と、読むたびに行う検査は、[生成物の記録項目](#生成物の記録項目)と[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。
    - 名義を決める。`--identity`があればその値、無ければ記録の名義台帳のキー。どちらも無ければエラーにする。
-   - 前提検査を行う。項目と順序は前提検査の節を見る。全件を集めてから、欠けたものを示してエラーにする。controlのコピーを作る前、fetchする前に行う。
-2. controlのコピーの作成とfetch。未実体化、または実体化済みでcontrolのコピーが無いとき、controlのコピーを作る。作り方はcontrolのコピーの節のcontrolのコピーの作り方を見る。続けてfetchとset-headを打つ。命令とエラーはcontrolのコピーの節のfetchのたびに行うことを、gitの打ち方はホストのgitの実行の仕方を、資格情報は資格情報を見る。資格情報は手順1で決めた名義から決め、github-app型のトークンはcontrolのURLの`<repo>`だけに限定して得る。
-3. workspace.yamlと`.devcontainer/`の読み出し。命令とエラーはcontrolのコピーの節のworkspace.yamlの読み出しと`.devcontainer/`の読み出しを見る。最初に`origin/HEAD`が指すcommitのSHAを`git --git-dir=<controlのコピー> rev-parse origin/HEAD`で取る。workspace.yamlも`.devcontainer/`もこの`<SHA>`から読み、手順12に渡す。実体化済みのworkspaceが「`origin/HEAD`にworkspace.yamlが無い」というエラーになったときは、同期の節のcontrolのworkspace.yamlを消した後の閉じ方も案内する。
-4. `validate`と、controlのdevcontainer.jsonの検査。`validate`は、キー表と値の書式の表の検査、`control:`の参照切れ、repos[]の`name`の重複、URLの識別子の重複、repos[]が空、を含む。通らなければ欠けたキーと不正な値の一覧を出してエラーにする。規則はvalidateの節とworkspace.yamlの節の値の書式の表を見る。`validate`を通ったら、controlのdevcontainer.jsonを検査し、生成の入力を組む。規則は生成物の節のcontrolのdevcontainer.jsonの検査を見る。通らなければ何も書かずにエラーにする。
+   - 前提検査を行う。項目と順序は[前提検査](#前提検査)を見る。全件を集めてから、欠けたものを示してエラーにする。controlのコピーを作る前、fetchする前に行う。
+2. controlのコピーの作成とfetch。未実体化、または実体化済みでcontrolのコピーが無いとき、controlのコピーを作る。作り方は[controlのコピーの作り方](#controlのコピーの作り方)を見る。続けてfetchとset-headを打つ。命令とエラーは[fetchのたびに行うこと](#fetchのたびに行うこと)を見る。gitの打ち方は[ホストのgitの実行の仕方](#ホストのgitの実行の仕方)を、資格情報の渡し方は[資格情報](#資格情報)を見る。資格情報は手順1で決めた名義から決め、github-app型のトークンはcontrolのURLの`<repo>`だけに限定して得る。
+3. workspace.yamlと`.devcontainer/`の読み出し。命令とエラーは[workspace.yamlの読み出し](#workspaceyamlの読み出し)と、[`.devcontainer/`の読み出し](#devcontainerの読み出し)を見る。最初に`origin/HEAD`が指すcommitのSHAを`git --git-dir=<controlのコピー> rev-parse origin/HEAD`で取る。workspace.yamlも`.devcontainer/`もこの`<SHA>`から読み、手順12に渡す。実体化済みのworkspaceが「`origin/HEAD`にworkspace.yamlが無い」というエラーになったときは、[controlのworkspace.yamlを消した後の閉じ方](#controlのworkspaceyamlを消した後の閉じ方)も案内する。
+4. `validate`と、controlのdevcontainer.jsonの検査。`validate`は、キー表と値の書式の表の検査、`control:`の参照切れ、repos[]の`name`の重複、URLの識別子の重複、repos[]が空、を含む。通らなければ欠けたキーと不正な値の一覧を出してエラーにする。規則は[validate](#validate)と[値の書式の表](#値の書式の表)を見る。`validate`を通ったら、controlのdevcontainer.jsonを検査し、生成の入力を組む。規則は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。通らなければ何も書かずにエラーにする。
 5. 識別子と`name`の一致。
    - workspace.yamlの`control:`が指すrepos[]の`url`の識別子と、controlのコピーの識別子が一致することを検査する。違えば両方の識別子を表示してエラーにする。
-   - 実体化済みなら、workspace.yamlの`name`が記録の`name`と一致することを検査する。違えば両方の値を表示してエラーにする。対処として2つを案内する。元の`name`に戻すPRをマージすること。同期の節のcontrolのworkspace.yamlを消した後の閉じ方と同じ手順で消してから`wd up <URL> --identity <キー>`で作り直すこと。名前を変えたworkspaceは別のworkspaceとして扱う。
+   - 実体化済みなら、workspace.yamlの`name`が記録の`name`と一致することを検査する。違えば両方の値を表示してエラーにする。対処として2つを案内する。元の`name`に戻すPRをマージすること。[controlのworkspace.yamlを消した後の閉じ方](#controlのworkspaceyamlを消した後の閉じ方)と同じ手順で消してから`wd up <URL> --identity <キー>`で作り直すこと。名前を変えたworkspaceは別のworkspaceとして扱う。
 6. 呼び名の決定。未実体化のときだけ行う。`--name`があればその値、無ければworkspace.yamlの`name`。`$WD_ROOT/workspaces/<呼び名>/`が既にあればエラーにする。手順1の走査により、あるとすれば別のURLのworkspaceなので、`--name`を案内する。
-7. 同名projectのラベル照合。compose project `wd-<呼び名>`のコンテナ、停止中を含む、を列挙し、ラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致することを確かめる。照合の規則は生成物の記録項目の節の自分のrootの照合を見る。一致しないコンテナがあれば「別の場所のworkspaceが同名で存在する」というエラーにする。呼び名が決まった直後、生成物を書く前に行うので、ここでエラーになってもworkspaceのディレクトリと生成物は残らない。
-8. 名義の変更の判定。`--identity`の値が記録の名義台帳のキーと違えば、名義の変更として扱う。手順9で記録を書き換え、コンテナの`wd.identity`のラベルが新しい名義と違えば、手順10が再作成の案内を出してエラーにする。名義の選び直しの小節を見る。
+7. 同名projectのラベル照合。compose project `wd-<呼び名>`のコンテナ、停止中を含む、を列挙し、ラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致することを確かめる。照合の規則は[自分のrootの照合](#自分のrootの照合)を見る。一致しないコンテナがあれば「別の場所のworkspaceが同名で存在する」というエラーにする。呼び名が決まった直後、生成物を書く前に行うので、ここでエラーになってもworkspaceのディレクトリと生成物は残らない。
+8. 名義の変更の判定。`--identity`の値が記録の名義台帳のキーと違えば、名義の変更として扱う。手順9で記録を書き換え、コンテナの`wd.identity`のラベルが新しい名義と違えば、手順10が再作成の案内を出してエラーにする。[名義の選び直し](#名義の選び直し)を見る。
 9. 生成物の計算と書き込み。
-   - 入力は生成物の節の入力の表のとおりである。今ある生成物から読むのは記録だけで、それ以外の内容は入力にしない。
-   - 生成物は、compose.yamlとdevcontainer.jsonと、controlから写すファイルである。記録の5つのラベルはcompose.yamlが持つ。ハッシュの対象はこの全部とcontrolの`.devcontainer/devcontainer-lock.json`で、生成物の置き場の今のdevcontainer-lock.jsonとハッシュの行自体は除く。対象の並べ方は生成物の記録項目の節のハッシュを見る。ラベルのキー名も同じ節を見る。
-   - 書く前に、workspaceのディレクトリ直下の想定外のエントリを名前で表示する。消さない。想定内はホストが読むパスの一覧と検証の節の一覧を見る。`.devcontainer/`が実ディレクトリでsymlinkでなく、配下が通常ファイルと実ディレクトリだけであることを、再帰して確かめ、違えば書かずにエラーにする。
+   - 入力は[生成物](#生成物)の入力の表のとおりである。今ある生成物から読むのは記録だけで、それ以外の内容は入力にしない。
+   - 生成物は、compose.yamlとdevcontainer.jsonと、controlから写すファイルである。記録の5つのラベルはcompose.yamlが持つ。ハッシュの対象はこの全部とcontrolの`.devcontainer/devcontainer-lock.json`で、生成物の置き場の今のdevcontainer-lock.jsonとハッシュの行自体は除く。対象の並べ方は[ハッシュ](#ハッシュ)を見る。ラベルのキー名は[生成物の記録項目](#生成物の記録項目)を見る。
+   - 書く前に、workspaceのディレクトリ直下の想定外のエントリを名前で表示する。消さない。想定内は[一覧](#一覧)を見る。`.devcontainer/`が実ディレクトリでsymlinkでなく、配下が通常ファイルと実ディレクトリだけであることを、再帰して確かめ、違えば書かずにエラーにする。
    - 計算した生成物を今あるものと比べ、違うときだけ`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`に書く。計算した生成物に無いファイルと、空になったディレクトリは消す。devcontainer-lock.jsonは比べない。手順7で自分のrootのコンテナが1つも無かったときだけ、devcontainer-lock.jsonをcontrolの`.devcontainer/devcontainer-lock.json`と同じ内容にする。controlに無ければ消す。コンテナがあるときは触らない。最初の実体化ではディレクトリを作って書く。
 10. コンテナと生成物の不一致の判定。
-    - 手順7を通ったコンテナ、停止中を含む、のハッシュのラベルと、手順9で計算した生成物のハッシュを比べる。同じなら手順11へ進む。コンテナの5つのラベルは、手順7で列挙するときに生成物の記録項目の節の読むたびの検査で確かめ、通らなければ「コンテナの記録が壊れている」というエラーにする。
+    - 手順7を通ったコンテナ、停止中を含む、のハッシュのラベルと、手順9で計算した生成物のハッシュを比べる。同じなら手順11へ進む。コンテナの5つのラベルは、手順7で列挙するときに[読むたびの検査](#読むたびの検査)で確かめ、通らなければ「コンテナの記録が壊れている」というエラーにする。
     - 稼働中で違うとき。先に`wd internal check <外す予定のリポ名…>`を読むだけ実行する。外す予定のリポ名は、コンテナのラベルにある作成時のrepos[]の名前の一覧から、今の生成物のrepos[]の名前の一覧を引いてホストが導く。手順9が生成物を先に書き換えているので、今ある生成物を旧集合の出どころにしない。結果の読み方は「手順10の読み取り」の小節を見る。
     - 停止中で違うとき。「生成物と一致しない停止コンテナがある。`down`してから`up`」というエラーにする。
-    - エラーにするときは、稼働中のコンテナへ入る手段として`wd open`と`devcontainer exec`のコマンド行を案内に添える。コンテナ由来の文字列の表示の書式は終了コードと出力の節を見る。
+    - エラーにするときは、稼働中のコンテナへ入る手段として`wd open`と`devcontainer exec`のコマンド行を案内に添える。コンテナ由来の文字列の表示の書式は[終了コードと出力](#終了コードと出力)を見る。
 11. `devcontainer up --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json --mount-workspace-git-root false`。環境変数`COMPOSE_PROJECT_NAME`を`wd-<呼び名>`にして打ち、devcontainer CLIはcompose projectの名前を、この環境変数、workspaceのディレクトリの`.env`、composeの`name`の順に取るので、コンテナが書ける`.env`や利用者の環境変数で別のprojectを指させないためである。CLIは、docker、compose、`initializeCommand`を、コンテナが書けるworkspaceのディレクトリをcwdにして動かすので、`PATH`から空の要素と相対パスの要素を除いて渡す。wd自身がCLIを起動するときのcwdは、ホストが所有する`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`にする。wdがcompose projectを扱うために打つdevcontainer CLIとdockerは、すべて同じにする。コンテナが無ければ作り、停止中なら起動し、稼働中なら何もしない。失敗したらエラーにする。
-12. `wd internal up`。`devcontainer exec`で同じ`--workspace-folder`と`--config`を付け、`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を呼ぶ。`<name>`はworkspace.yamlの`name`、`<SHA>`は手順3で取った`origin/HEAD`のSHA、`<controlのリポ名>`はworkspace.yamlの`control:`の値、`<controlのURL>`はその値が指すrepos[]の`url`である。行うこととエラーはコンテナの中のwdの節の`internal up`を見る。`internal up`がエラーになればホストも1で終わる。
+12. `wd internal up`。`devcontainer exec`で同じ`--workspace-folder`と`--config`を付け、`/usr/local/wd/wd internal up <name> <SHA> <controlのリポ名> <controlのURL>`を呼ぶ。`<name>`はworkspace.yamlの`name`、`<SHA>`は手順3で取った`origin/HEAD`のSHA、`<controlのリポ名>`はworkspace.yamlの`control:`の値、`<controlのURL>`はその値が指すrepos[]の`url`である。行うこととエラーは[`internal up`](#internal-up)を見る。`internal up`がエラーになればホストも1で終わる。
 
 repos[]の変更は、増減とも、生成composeを変えるので手順10でエラーになり、手順12は行わない。再作成の後の`up`で取得と除去を行う。
 
@@ -758,7 +754,7 @@ repos[]の変更は、増減とも、生成composeを変えるので手順10で�
 | 発行ソケットに接続できない | 「発行ソケットが無効になっている。`down`してから`up`」 |
 | 終了1か、書式に合わない行を返した | dirty・未pushは不明として「先にコンテナ内で退避を確かめてから`down --force`」 |
 
-`listen`の行はエラーにするかの判断に使わず、引用ブロックで表示するだけである。dirtyと未pushの判定はコンテナの中のwdの節を見る。
+`listen`の行はエラーにするかの判断に使わず、引用ブロックで表示するだけである。dirtyと未pushの判定は[コンテナの中のwd](#コンテナの中のwd)を見る。
 
 ### 名義の選び直し
 
@@ -806,22 +802,23 @@ repos[]の変更は、増減とも、生成composeを変えるので手順10で�
 | 4 | 名義台帳のキー | `~/.config/wd/identities.yaml`に、手順1で決めた名義のキーのエントリがあること |
 | 5 | 発行ソケットへの試し発行 | `$XDG_RUNTIME_DIR/wd/token.sock`に、その名義で、controlのURLの`<repo>`だけを限定集合とした発行を1回試し、トークンが返ること。名義の型を問わず行う |
 | 6 | Linger | 発行サービスを動かす利用者のsystemdでLingerが有効なこと。`loginctl show-user`の`Linger`で確かめる。名義の型を問わず行う |
-| 7 | 未公開のバージョン | wdのReleaseに、ホストのwdのバージョンのタグ`v<バージョン>`があり、`install.sh`を持つこと。wdの実行ファイルが持つ表のwdのfeatureと、`agent:`の対応表にある全エージェントのfeatureの参照が、レジストリにあること。workspace.yamlを読む前なので`agent:`の値に依らず対応表の全部を確かめる。無ければタグか参照を示してエラーにする。確かめ方はバージョンの対応と未公開の検出の節を見る |
+| 7 | 未公開のバージョン | wdのReleaseに、ホストのwdのバージョンのタグ`v<バージョン>`があり、`install.sh`を持つこと。wdの実行ファイルが持つ表のwdのfeatureと、`agent:`の対応表にある全エージェントのfeatureの参照が、レジストリにあること。workspace.yamlを読む前なので`agent:`の値に依らず対応表の全部を確かめる。無ければタグか参照を示してエラーにする。確かめ方は[バージョンの対応と未公開の検出](#バージョンの対応と未公開の検出)を見る |
 | 8 | 同名compose projectの照合 | 手順6で呼び名が決まった直後、生成物を書く前に手順7で行う。呼び名がworkspace.yamlの`name`から決まる入口では、controlのコピーを作る前に呼び名が無いためである |
 
 - 試し発行が確かめるものは、発行ソケットの存在、発行サービスの生存、発行サービスがその名義を扱えること、である。github-app型ではさらに、controlのリポがGitHub Appの対象にあることと、PEMの権限と、JWTを拒まれない程度にホストの時計が合っていることが、この1回で分かる。
 - SSH agentの検査は無い。
+- 発行できなければ、ソケットのパスと失敗の内容を示し、`service/install`、発行サービスの起動、PEMの権限、時計のずれを確かめるよう案内する。Lingerが無ければ`loginctl enable-linger`を案内する。
 - 前提検査の外に残る診断、コンテナと生成物の不一致、dirtyと未push、発行ソケットが無効になること、は手順10と手順12が表示する。
 
 ## down
 
-`wd down <呼び名> [--force]`。コンテナと、`up`が作ったネットワークを消す。消す前に`internal check`を必ず読み、dirtyと未pushの一覧を表示する。生成物とcontrolのコピーとworkspaceのディレクトリは残す。workspaceをホストから消すのは`down`の後に人が行う。workspaceをホストから消すの節を見る。順に行う。
+`wd down <呼び名> [--force]`。コンテナと、`up`が作ったネットワークを消す。消す前に`internal check`を必ず読み、dirtyと未pushの一覧を表示する。生成物とcontrolのコピーとworkspaceのディレクトリは残す。workspaceをホストから消すのは`down`の後に人が行う。[workspaceをホストから消す](#workspaceをホストから消す)を見る。順に行う。
 
 1. 記録を読む。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。記録が無いか検査を通らなければ「記録なし」と表示して進む。`down`は記録が無くても、コンテナとネットワークを自分のrootの照合だけで見つけて消す。壊れたworkspaceを片づける経路がこれだけになるためである。workspace.yamlは読まず、controlのコピーにも触れない。
-2. 対象のコンテナを決める。compose project `wd-<呼び名>`のコンテナ、停止中を含む、のうちラベルが一致するものだけを対象にする。ラベルの照合は生成物の記録項目の節の自分のrootの照合を見る。一致しないものは「別の場所のworkspace」として止めも消しもせず、表示する。対象が無ければ「コンテナなし」と表示して手順5に進み、0で終わる。
+2. 対象のコンテナを決める。compose project `wd-<呼び名>`のコンテナ、停止中を含む、のうちラベルが一致するものだけを対象にする。ラベルの照合は[自分のrootの照合](#自分のrootの照合)を見る。一致しないものは「別の場所のworkspace」として止めも消しもせず、表示する。対象が無ければ「コンテナなし」と表示して手順5に進み、0で終わる。
 3. dirtyと未pushの表示と、不一致の検査。対象のコンテナが稼働中なら、`wd internal check`を引数なしで読むだけ実行し、`dirty`と`unpushed`と`listen`の行を引用ブロックで表示する。終了1か、書式に合わない行を返したなら「dirtyと未pushは不明」と表示する。次に、対象のコンテナのハッシュのラベルと、今の生成物のハッシュのラベルを比べる。記録が無ければ比べず、表示するだけで進む。違いがあり稼働中なら、`up`の手順10と同じく外す予定のリポ名を導き、`internal check`の結果のうちそのリポの行だけで判定する。旧集合はコンテナのラベル、新集合は今の生成物のラベルから取る。dirtyか未pushがあれば「退避されていない作業がある」というエラーにする。終了1か、書式に合わない行を返していたなら不明として「先にコンテナ内で退避を確かめてから`down --force`」というエラーにする。発行ソケットが無効になったという報告では`down`をエラーにしない。停止中のコンテナでは検査できないので、表示せずに進む。`--force`では検査の結果でエラーにしないが、`internal check`を読んで表示することは飛ばさない。
 4. 対象のコンテナをIDで指定して止め、消す。`docker compose down`相当をコンテナIDで行い、project名だけで`compose down`しない。生成composeはnamed volumeを宣言しないので、`down`が残すvolumeは無い。コンテナに付いていたvolumeはコンテナと一緒に消す。
-5. ネットワーク`wd-<呼び名>_default`を消す。ラベル`wd.workdir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致し、記録があればラベル`wd.control`と`wd.name`も記録と一致し、接続中のコンテナが無いときだけ、IDで指定して消す。`wd.workdir`が一致しなければ、手順2のコンテナと同じく「別の場所のworkspaceのネットワーク」と表示し、消さずに進む。`wd.workdir`が一致し、`wd.control`か`wd.name`が記録と一致しなければ「記録と一致しないネットワーク」と表示してエラーにする。接続中のコンテナがあればその名前を表示してエラーにする。ネットワークが無ければ何もしない。`--force`でも同じである。ラベルは生成物の記録項目の節のネットワークのラベルを見る。
+5. ネットワーク`wd-<呼び名>_default`を消す。ラベル`wd.workdir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と一致し、記録があればラベル`wd.control`と`wd.name`も記録と一致し、接続中のコンテナが無いときだけ、IDで指定して消す。`wd.workdir`が一致しなければ、手順2のコンテナと同じく「別の場所のworkspaceのネットワーク」と表示し、消さずに進む。`wd.workdir`が一致し、`wd.control`か`wd.name`が記録と一致しなければ「記録と一致しないネットワーク」と両方の値を表示してエラーにし、接続中のコンテナが無いことを確かめて`docker network rm`で消してから`up`を打つよう案内する。ラベルが合っていても、接続中のコンテナがあれば、その名前を表示してエラーにし、そのコンテナを止めて消してからやり直すよう案内する。ネットワークが無ければ何もしない。`--force`でも同じである。
 
 コンテナの作り直しは`down`してから`up`で行う。1つの操作にまとめない。
 
@@ -837,15 +834,15 @@ repos[]の変更は、増減とも、生成composeを変えるので手順10で�
 | controlの`.devcontainer/` | devcontainer.jsonの内容と、写すファイルのパスとmodeと内容。workspace.yamlと同じSHAのtreeから読む |
 | ホストで解決する値 | 呼び名、controlの識別子、名義台帳のキーとそのエントリの`login`と`email`、ホストのwdのバージョン、wdの実行ファイルが持つfeatureのバージョンの表、発行ソケットの絶対パス、`.devcontainer/`の絶対パス |
 
-今ある生成物、マウントされたworkspaceのディレクトリの中身、コンテナの中のファイルは入力にしない。今ある生成物から読むのは記録のラベルだけで、生成物の記録項目の節を見る。
+今ある生成物、マウントされたworkspaceのディレクトリの中身、コンテナの中のファイルは入力にしない。今ある生成物から読むのは記録のラベルだけである。
 
-生成器は、wdが書く項目を固定のテンプレートの決まった位置にだけ置く。controlの値は、下の規則で決めた位置にだけ置く。compose.yamlでは、入力の値を含む行は、値を二重引用符で囲んで書く。二重引用符の中では、二重引用符と`\`を`\`で退避し、`$`は`$$`にする。composeの補間を受けないためである。compose.yamlに書くcontrolの値、つまり`image`と`build`の中の文字列が、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めば、手順4でエラーになる。同じバージョンのwdは同じ入力から同じバイト列を作る。compose.yamlとdevcontainer.jsonは`0644`で書く。`up`は生成物のすべてのファイルを計算し、`.devcontainer/`にあるものと内容とmodeをバイト単位で比べ、違うファイルだけを書く。無ければ作る。計算した生成物に無いファイルと、空になったディレクトリは消す。`devcontainer-lock.json`は比べず、手順9の規則で、自分のrootのコンテナが無いときだけ書くか消す。読む前と書く前の検査はホストが読むパスの一覧と検証の節を見る。
+生成器は、wdが書く項目を固定のテンプレートの決まった位置にだけ置く。controlの値は、下の規則で決めた位置にだけ置く。compose.yamlでは、入力の値を含む行は、値を二重引用符で囲んで書く。二重引用符の中では、二重引用符と`\`を`\`で退避し、`$`は`$$`にする。composeの補間を受けないためである。compose.yamlに書くcontrolの値、つまり`image`と`build`の中の文字列が、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めば、手順4でエラーになる。同じバージョンのwdは同じ入力から同じバイト列を作る。compose.yamlとdevcontainer.jsonは`0644`で書く。`up`は生成物のすべてのファイルを計算し、`.devcontainer/`にあるものと内容とmodeをバイト単位で比べ、違うファイルだけを書く。無ければ作る。計算した生成物に無いファイルと、空になったディレクトリは消す。`devcontainer-lock.json`は比べず、手順9の規則で、自分のrootのコンテナが無いときだけ書くか消す。読む前と書く前の検査は[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。
 
 生成物は自己完結である。ホストで解決した値は文字列として書き込み、wdが書く項目に`${...}`の書式の環境変数の参照を持たない。controlのdevcontainer.jsonは、ホストの環境を参照する`${localEnv:…}`と`${env:…}`と、ホストのパスを参照する`${localWorkspaceFolder}`と`${localWorkspaceFolderBasename}`を、`:`で始まる既定値の付いた書き方も含めて持てず、持てばエラーにする。コンテナの中で解決される参照は通す。wdを介さず、`devcontainer up`に`--workspace-folder`でworkspaceのディレクトリ、`--config`でこのdevcontainer.jsonを指して打っても、`up`が立てるのと同じコンテナが立つ。ホストのパスが生成物に出るのは、発行ソケットの絶対パスと、ネットワークのラベル`wd.workdir`の2箇所だけである。workspaceのディレクトリはcompose.yamlからの相対パス`..`で指す。
 
 ### controlの`.devcontainer/`から写すもの
 
-controlの`.devcontainer/`の下のファイルを、controlでのパスのまま`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`に写す。Dockerfile、buildのcontext、ローカルのfeatureへの相対パスが、そのまま効く。読み方はcontrolのコピーの節の`.devcontainer/`の読み出しを見る。
+controlの`.devcontainer/`の下のファイルを、controlでのパスのまま`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`に写す。Dockerfile、buildのcontext、ローカルのfeatureへの相対パスが、そのまま効く。読み方は[`.devcontainer/`の読み出し](#devcontainerの読み出し)を見る。
 
 | 規則 | 内容 |
 | --- | --- |
@@ -873,7 +870,7 @@ controlの`.devcontainer/`の下のファイルを、controlでのパスのま�
 | 最上位の`dockerFile`と`context` | あればエラーにし、キーを示す。`build`に書く |  |
 | `dockerComposeFile` | あればエラーにする。compose形式の構成は受け付けない |  |
 | `service`、`runServices`、`workspaceFolder`、`workspaceMount` | あればエラーにし、キーを示す。wdが決める |  |
-| `features` | オブジェクト。各参照から、`@<ダイジェスト>`と、最後の`/`より後の`:<タグ>`を除き、大文字と小文字を区別せずに比べる。wdのfeatureか、`agent:`の対応表のfeatureの、同じように除いたものと同じならエラーにし、その参照を示す。バージョンは問わない | controlの並びのまま書き、後ろにwdが足す2つを足す。featureとバージョンの節を見る |
+| `features` | オブジェクト。各参照から、`@<ダイジェスト>`と、最後の`/`より後の`:<タグ>`を除き、大文字と小文字を区別せずに比べる。wdのfeatureか、`agent:`の対応表のfeatureの、同じように除いたものと同じならエラーにし、その参照を示す。バージョンは問わない | controlの並びのまま書き、後ろにwdが足す2つを足す。[featureとバージョン](#featureとバージョン)を見る |
 | `remoteUser` | 文字列 | controlの値をそのまま書く。無ければ書かない |
 | `containerEnv`、`remoteEnv` | オブジェクト。名前が`WD_`で始まるもの、compose.yamlの環境変数の表にある名前、`PATH`のどれかならエラーにし、名前を示す。`PATH`はwdのfeatureが決め、足すときはDockerfileの`ENV`で書く | 値を変えずに書く |
 | すべての文字列 | キーにも値にも、`${localEnv:`で始まる参照、`${env:`で始まる参照、`${localWorkspaceFolder}`、`${localWorkspaceFolderBasename}`を含まない。`:`で始まる既定値の付いた書き方も含む。コメントは対象外 |  |
@@ -897,8 +894,8 @@ controlの`.devcontainer/`の下のファイルを、controlでのパスのま�
 | `services.dev.volumes`の2行目 | `../.devcontainer:/workspaces/<name>/.devcontainer:ro` | workspace.yamlの値 |
 | `services.dev.volumes`の3行目 | `<発行ソケットの絶対パス>:/wd/token.sock` | ホストで解決する値 |
 | `services.dev.environment` | 下の環境変数の表の全項目 |  |
-| `services.dev.labels` | 生成物の記録項目の節の5つ |  |
-| `networks` | 最上位に`default`を1つ宣言し、`labels`に生成物の記録項目の節のネットワークのラベルの3つを付ける |  |
+| `services.dev.labels` | [生成物の記録項目](#生成物の記録項目)の5つ |  |
+| `networks` | 最上位に`default`を1つ宣言し、`labels`に[ネットワークのラベル](#ネットワークのラベル)の3つを付ける |  |
 
 `services.dev.build`の中は次のとおりで、この順に書く。値は二重引用符で囲む。
 
@@ -941,7 +938,7 @@ controlのキーを除き、表に無いキーは書かない。
 | `service` | `"dev"` | 固定 |
 | `workspaceFolder` | `"/workspaces/<name>"` | workspace.yamlの値 |
 | `remoteUser` | controlの値。controlに無ければ書かない | controlの値 |
-| `features` | controlのfeature、wdのfeature、エージェントの順。wdのfeatureとエージェントはfeatureとバージョンの節の2つ | controlの値と、wdの実行ファイルが持つfeatureのバージョンの表と、ホストのwdのバージョンとworkspace.yamlの`agent` |
+| `features` | controlのfeature、wdのfeature、エージェントの順。wdのfeatureとエージェントは[featureとバージョン](#featureとバージョン)の2つ | controlの値と、wdの実行ファイルが持つfeatureのバージョンの表と、ホストのwdのバージョンとworkspace.yamlの`agent` |
 | 上以外のキー | controlのdevcontainer.jsonのキーを、`image`と`build`を除いて、値を変えずに書く | controlの値 |
 
 書く順と書式は固定である。
@@ -1072,8 +1069,8 @@ networks:
 
 | ラベル | 値 | 書式 | 出どころ |
 | --- | --- | --- | --- |
-| `wd.control` | controlの識別子`<host>/<owner>/<repo>` | controlのコピーの節の置き場と識別子の書式。3成分とも小文字 | 最初の実体化で与えたURL。以後は記録 |
-| `wd.name` | workspace.yamlの`name` | 呼び名の節の名前の書式 | 生成時のworkspace.yaml |
+| `wd.control` | controlの識別子`<host>/<owner>/<repo>` | [置き場と識別子](#置き場と識別子)の書式。3成分とも小文字 | 最初の実体化で与えたURL。以後は記録 |
+| `wd.name` | workspace.yamlの`name` | [名前の書式](#名前の書式) | 生成時のworkspace.yaml |
 | `wd.identity` | 名義台帳のキー | 名前の書式 | `--identity`の値。以後は記録 |
 | `wd.repos` | repos[]の`name`をrepos[]の順に`,`で連結したもの | 各要素が名前の書式に合う。空と重複は不可 | 生成時のworkspace.yaml |
 | `wd.hash` | 生成物のハッシュ | `^[0-9a-f]{64}$` | 生成器 |
@@ -1122,7 +1119,7 @@ networks:
 
 ### 自分のrootの照合
 
-compose project `wd-<呼び名>`のコンテナは、停止中を含めて列挙する。各コンテナのラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と文字列として一致するものだけを、自分のworkspaceのコンテナとして扱う。一致しないコンテナは「別の場所のworkspace」として止めも消しもしない。`ls`はそれを「別の場所」と表示する。`up`の手順7は、一致しないコンテナが1つでもあれば「別の場所のworkspaceが同名で存在する」というエラーにする。`down`はコンテナをIDで指定して消し、project名だけで`docker compose down`を打たない。`com.docker.compose.project.working_dir`の値がどうなるかは未実測である。devcontainer CLIが複数の`-f`で呼ぶcomposeでも、このラベルの値が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`になるか、symlinkを解決するかを実測し、文字列のままの`$WD_ROOT`とrealpathのどちらが入るかで比べる文字列をどちらにするかを決める。
+compose project `wd-<呼び名>`のコンテナは、停止中を含めて列挙する。各コンテナのラベル`com.docker.compose.project.working_dir`が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`と文字列として一致するものだけを、自分のworkspaceのコンテナとして扱う。一致しないコンテナは「別の場所のworkspace」として止めも消しもしない。`ls`はそれを「別の場所」と表示する。`up`の手順7は、一致しないコンテナが1つでもあれば「別の場所のworkspaceが同名で存在する」と、そのラベルの値を表示してエラーにする。最初の実体化なら、`--name`で別の呼び名にする。実体化済みなら、そのコンテナの中の作業を確かめてから、人が`docker rm -f -v`でコンテナを消す。ネットワーク`wd-<呼び名>_default`の`wd.workdir`も自分のrootのものでなければ、接続中のコンテナが無くなってから`docker network rm`で消す。その後で`up`を打ち直す。`down`はコンテナをIDで指定して消し、project名だけで`docker compose down`を打たない。`com.docker.compose.project.working_dir`の値がどうなるかは未実測である。devcontainer CLIが複数の`-f`で呼ぶcomposeでも、このラベルの値が`$WD_ROOT/workspaces/<呼び名>/.devcontainer`になるか、symlinkを解決するかを実測し、文字列のままの`$WD_ROOT`とrealpathのどちらが入るかで比べる文字列をどちらにするかを決める。
 
 ### ネットワークのラベル
 
@@ -1130,7 +1127,7 @@ compose project `wd-<呼び名>`のコンテナは、停止中を含めて列挙
 
 ## featureとバージョン
 
-生成器がdevcontainer.jsonの`features`に足すのは次の2つだけで、controlの`features`の後に、この順に書く。利用者のfeatureは、controlのdevcontainer.jsonの`features`に書く。wdはcontrolのfeatureの中身を検査せず、controlでの並びのまま通す。controlがこの2つのfeatureを、バージョンを問わず挙げればエラーにする。検査は生成物の節のcontrolのdevcontainer.jsonの検査を見る。wdの実行ファイルをコンテナに入れる決定はADR-0035を見る。
+生成器がdevcontainer.jsonの`features`に足すのは次の2つだけで、controlの`features`の後に、この順に書く。利用者のfeatureは、controlのdevcontainer.jsonの`features`に書く。wdはcontrolのfeatureの中身を検査せず、controlでの並びのまま通す。controlがこの2つのfeatureを、バージョンを問わず挙げればエラーにする。検査は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。wdの実行ファイルをコンテナに入れる決定はADR-0035を見る。
 
 | feature | 参照 | option | バージョンの出どころ |
 | --- | --- | --- | --- |
@@ -1178,16 +1175,16 @@ featureのメタデータは`containerEnv`だけを持つ。`mounts`、`privileg
 
 | パス | mode | 中身 |
 | --- | --- | --- |
-| `/usr/local/wd/wd` | 0755 | コンテナの中のwdの実行ファイル。コンテナの中で使うのは、`internal`の各verbと`set`と`validate`と、credential helperとして`gh`のshimとpre-push hookが呼ぶサブコマンドである。verbはコンテナの中のwdの節の動詞の一覧を見る |
+| `/usr/local/wd/wd` | 0755 | コンテナの中のwdの実行ファイル。コンテナの中で使うのは、`internal`の各verbと`set`と`validate`と、credential helperとして`gh`のshimとpre-push hookが呼ぶサブコマンドである。verbは[動詞の一覧](#動詞の一覧)を見る |
 | `/usr/local/wd/gh` | 0755 | `gh`のshim。`PATH`で本来の`gh`より前に置かれる。`exec /usr/local/wd/wd internal gh "$@"`だけを行い、判定を持たない。引数、標準入出力、環境変数をそのまま渡し、終了コードをそのまま返す |
-| `/usr/local/wd/hooks/pre-push` | 0755 | 共有bareの`core.hooksPath`で設定するhook。`exec /usr/local/wd/wd internal pre-push "$@"`だけを行い、判定を持たない。引数、標準入出力、環境変数をそのまま渡し、終了コードをそのまま返す。設定の仕方はコンテナの中のwdの節の`internal up`を見る |
+| `/usr/local/wd/hooks/pre-push` | 0755 | 共有bareの`core.hooksPath`で設定するhook。`exec /usr/local/wd/wd internal pre-push "$@"`だけを行い、判定を持たない。引数、標準入出力、環境変数をそのまま渡し、終了コードをそのまま返す。設定の仕方は[`internal up`](#internal-up)を見る |
 | `/usr/local/wd/licenses/` | 0644 | `LICENSE`、`THIRD-PARTY-NOTICES.txt`、`COPYRIGHT-rust-library.html`の3つ。wdのライセンスと、実行ファイルに含まれる第三者のライセンスの表示 |
 
 credential helperのshimは置かない。credential helperは、生成物が`credential.helper`の値として`/usr/local/wd/wd internal credential`を登録する。gitは、絶対パスで始まるhelperの値を、引数を含めてそのまま実行し、末尾に操作名を足す。
 
 instanceに置くCLAUDE.mdの雛形と、`.claude/skills/`に置くスキルは、wdの実行ファイルが持つ。`internal open`が実行ファイルの中から書き、`/usr/local/wd/`には置かない。
 
-`gh`のshimと`hooks/pre-push`はshで動くので、imageに`/bin/sh`が要る。imageに要るものはimageに要るものの小節を見る。
+`gh`のshimと`hooks/pre-push`はshで動くので、imageに`/bin/sh`が要る。ほかに要るものは、[imageに要るもの](#imageに要るもの)を見る。
 
 ### `gh`のshimとcredential helper
 
@@ -1239,13 +1236,13 @@ wdのリポのReleaseは、公開の時点でファイルとタグが固定さ�
 | --- | --- |
 | `wd-linux-x86_64.tar.gz` | 最上位のディレクトリ`wd-linux-x86_64/`が1つだけあり、その中に`wd`、`LICENSE`、`THIRD-PARTY-NOTICES.txt`、`COPYRIGHT-rust-library.html`を持つ。`wd`は実行ファイル、残りの3つはライセンスの表示である |
 | `SHA256SUMS` | 配布物のチェックサム |
-| `install.sh` | インストーラ。自分のバージョンが埋め込んである。引数が無ければホストに、`--container`ならコンテナに入れる。コンテナに入れるときに行うことはfeatureとバージョンの節の`install.sh --container`が行うことを見る |
+| `install.sh` | インストーラ。自分のバージョンが埋め込んである。引数が無ければホストに、`--container`ならコンテナに入れる。コンテナに入れるときに行うことは[`install.sh --container`が行うこと](#installsh---containerが行うこと)を見る |
 
 Releaseに添付するだけで、リリースの作業はレジストリに書き込まない。
 
 ### 未公開の検出
 
-`up`と`up --check`の前提検査で、wdのReleaseと、wdのfeatureと対応表の全エージェントのfeatureの参照を確かめる。前提検査の位置は前提検査の節を見る。`open`は確かめない。
+`up`と`up --check`の前提検査で、wdのReleaseと、wdのfeatureと対応表の全エージェントのfeatureの参照を確かめる。`open`は確かめない。
 
 wdのReleaseは、`https://github.com/shokkunrf/wd/releases/download/v<バージョン>/install.sh`を、トークンを付けずにリダイレクトをたどって取得し、最後の応答で確かめる。wdのfeatureが取るものと同じである。wdのfeatureとエージェントのfeatureは、同じ方法で、`ghcr.io`に対する`/v2/<名前空間>/<id>/manifests/<バージョン>`の取得で確かめる。wdのfeatureなら`/v2/shokkunrf/devcontainer-features/wd/manifests/<バージョン>`、`claude`なら`/v2/shokkunrf/devcontainer-features/claude-code/manifests/<バージョン>`である。`<バージョン>`はwdの実行ファイルが持つ表のものである。
 
@@ -1257,7 +1254,7 @@ wdのReleaseは、`https://github.com/shokkunrf/wd/releases/download/v<バージ
 
 エラーにするときの対処は、wdのReleaseなら、Releaseを出すか、公開済みのバージョンのwdをホストに入れること、featureなら、wdの別のバージョンをホストに入れることである。前提検査は他の項目と一緒に全件集めてから報告する。
 
-ホストのwdを別のバージョンに入れ替えると、生成物のwdのfeatureの`version`optionが変わる。次の`up`は既存のコンテナとの不一致としてエラーにし、`down`してから`up`を案内する。エラーはエラーの一覧の節を見る。
+ホストのwdを別のバージョンに入れ替えると、生成物のwdのfeatureの`version`optionが変わる。次の`up`は既存のコンテナとの不一致としてエラーにし、`down`してから`up`を案内する。
 
 ### pre-releaseでの開発の反復
 
@@ -1288,7 +1285,7 @@ wd自身の開発では、コンテナの中の実行ファイルの変更は公
 | 幅 | 100。帯は開始番号から開始番号に99を足したポートまで |
 | 開始番号の上限 | 32600。空きが無ければ「ポート帯が尽きた」というエラーにする |
 | ロック | `/workspaces/<name>/.wd/port.lock`。順番待ちの排他にだけ使い、中身は持たない |
-| 記録 | instanceの`instance.lock`の`port_base`に開始番号を書く。キーはinstanceの名前とブランチの節を見る |
+| 記録 | instanceの`instance.lock`の`port_base`に開始番号を書く。キーは[instanceの名前とブランチ](#instanceの名前とブランチ)を見る |
 
 | 順 | すること |
 | --- | --- |
@@ -1302,28 +1299,28 @@ wd自身の開発では、コンテナの中の実行ファイルの変更は公
 
 ## コンテナの中のwd
 
-コンテナの中で動くwdは、wdのfeatureが入れる`install.sh --container`が`/usr/local/wd/wd`に置く実行ファイルである。バージョンは生成物を書いたホストの実行ファイルと同じで、バージョンの対応はバージョンの対応と未公開の検出の節を見る。ホストはこの実行ファイルを`devcontainer exec`で、PATHに頼らず絶対パスで呼ぶ。呼び方は次の1つだけである。
+コンテナの中で動くwdは、wdのfeatureが入れる`install.sh --container`が`/usr/local/wd/wd`に置く実行ファイルである。バージョンは生成物を書いたホストの実行ファイルと同じで、バージョンの対応は[バージョンの対応と未公開の検出](#バージョンの対応と未公開の検出)を見る。ホストはこの実行ファイルを`devcontainer exec`で、PATHに頼らず絶対パスで呼ぶ。呼び方は次の1つだけである。
 
 ```
 devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json -- /usr/local/wd/wd internal <動詞> <引数…>
 ```
 
-`wd internal`は隠しコマンドで、`--help`に出ない。動くのは環境変数`WD_WORKSPACE`があり、値が名前の書式に合うときだけである。無ければ「コンテナの中で実行する」というエラーにする。基準のディレクトリは`/workspaces/$WD_WORKSPACE`で固定する。`$WD_ROOT`と`~/.config/wd`は読まない。書くのは基準のディレクトリの下だけで、`.devcontainer/`は読み取り専用なので書けない。実行場所の判定は実行場所の節を見る。
+`wd internal`は隠しコマンドで、`--help`に出ない。動くのは環境変数`WD_WORKSPACE`があり、値が名前の書式に合うときだけである。無ければ「コンテナの中で実行する」というエラーにする。基準のディレクトリは`/workspaces/$WD_WORKSPACE`で固定する。`$WD_ROOT`と`~/.config/wd`は読まない。書くのは基準のディレクトリの下だけで、`.devcontainer/`は読み取り専用なので書けない。
 
 ### ホストとの間で渡るものはデータ
 
 - ホストが渡す引数は、`internal`にとってデータである。動詞ごとの書式で検査し、合わなければ引数を示してエラーにする。引数をコマンド名にせず、シェルの文字列に埋め込まない。
 - `internal`が返すものは、ホストにとってデータである。ホストがそれを使うのは3つに限る。コンテナの削除を進めるかやめるかの判断、コンテナの中で実行するコマンドの引数、形式を検査したうえでの表示。ホストのファイルへの書き込み、生成物の内容、ホストで実行するコマンドの選択には使わない。
-- 標準出力はデータ、標準エラーは表示する文である。終了コードは0と1だけで、行うことを終えれば0、それ以外は1。ホストは標準出力も標準エラーも引用ブロックで表示する。書式は終了コードと出力の節のコンテナ由来の文字列を見る。ホストの案内文にコンテナ由来の文字列を埋め込まない。
+- 標準出力はデータ、標準エラーは表示する文である。終了コードは0と1だけで、行うことを終えれば0、それ以外は1。ホストは標準出力も標準エラーも引用ブロックで表示する。書式は[コンテナ由来の文字列](#コンテナ由来の文字列)を見る。ホストの案内文にコンテナ由来の文字列を埋め込まない。
 - `internal`の結果が守るのは、正常に動いているときにagent自身の作業を取りこぼさないことだけである。ホストの安全の根拠にしない。
 
 ### 引数の書式
 
 | 引数 | 書式 |
 | --- | --- |
-| `<name>`、`<instance名>`、`<リポ名>` | 名前の書式。呼び名の節を見る |
+| `<name>`、`<instance名>`、`<リポ名>` | 名前の書式。[呼び名](#呼び名)を見る |
 | `<SHA>` | 40桁の16進数 |
-| `<URL>` | URLの2つの書式のどちらか。workspace.yamlの節を見る |
+| `<URL>` | URLの2つの書式のどちらか。[workspace.yaml](#workspaceyaml)を見る |
 | `<purpose>` | 1文字以上200文字以下。制御文字と改行を含まない |
 | `<リポ名>=pr:<N>` | `<リポ名>`は名前の書式、`<N>`は`[1-9][0-9]*` |
 
@@ -1336,8 +1333,8 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 | `internal ref <リポ名> <N>` | `open` | IssueかPRの種別と題名を返す |
 | `internal open <instance名> <purpose> [<リポ名>=pr:<N>…]` | `open` | instanceのworktreeとファイルを作る |
 | `internal close <instance名> [--force]` | `close` | instanceを検査し、退避し、worktreeを外し、消す |
-| `internal credential <操作>` | 無い。gitが、`credential.helper`の値の`/usr/local/wd/wd internal credential`として呼ぶ | gitのcredential helperとして答える。`<操作>`は`get`、`store`、`erase`のどれか。`gh`のshimとcredential helperの小節を見る |
-| `internal gh [<引数>…]` | 無い。`/usr/local/wd/gh`が呼ぶ | トークンを`GH_TOKEN`に載せて本来の`gh`を実行する。同じ小節を見る |
+| `internal credential <操作>` | 無い。gitが、`credential.helper`の値の`/usr/local/wd/wd internal credential`として呼ぶ | gitのcredential helperとして答える。`<操作>`は`get`、`store`、`erase`のどれか。[`gh`のshimとcredential helper](#ghのshimとcredential-helper)を見る |
+| `internal gh [<引数>…]` | 無い。`/usr/local/wd/gh`が呼ぶ | トークンを`GH_TOKEN`に載せて本来の`gh`を実行する。[`gh`のshimとcredential helper](#ghのshimとcredential-helper)を見る |
 | `internal pre-push <remote> <url>` | 無い。`hooks/pre-push`が呼ぶ | 保護ブランチへのpushを拒む |
 
 `internal credential`と`internal gh`と`internal pre-push`は、人が打つものではない。`internal credential`はgitが、`internal gh`と`internal pre-push`は`/usr/local/wd/`の補助のshellが呼ぶ。
@@ -1347,7 +1344,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 行う順は次のとおりである。途中でエラーになれば終了1で、それまでに変えたものは戻さない。次の`internal up`がやり直す。
 
 1. 引数を書式で検査する。`<name>`が`WD_WORKSPACE`と違えば両方を表示してエラーにする。
-2. `git`と`gh`と`tmux`が実行できることを、`PATH`を探して、実行できるファイルがあることを確かめる。`gh`は、`PATH`から`/usr/local/wd`を除いて探す。`gh`のshimではなく本来のツールを確かめるためである。無いものを全部挙げて「imageに要るツールが無い」というエラーにする。ツールの一覧はfeatureとバージョンの節のimageに要るものを見る。続けて`git --version`が示すバージョンが2.36以上であることを確かめ、古ければ見つけたバージョンを表示して「コンテナのgitが古い」というエラーにする。
+2. `git`と`gh`と`tmux`が実行できることを、`PATH`を探して、実行できるファイルがあることを確かめる。`gh`は、`PATH`から`/usr/local/wd`を除いて探す。`gh`のshimではなく本来のツールを確かめるためである。無いものを全部挙げて「imageに要るツールが無い」というエラーにする。ツールの一覧は[imageに要るもの](#imageに要るもの)を見る。続けて`git --version`が示すバージョンが2.36以上であることを確かめ、古ければ見つけたバージョンを表示して「コンテナのgitが古い」というエラーにする。どちらの対処も、controlのDockerfileかimageを直し、`down`してから`up`でコンテナを作り直すことである。
 3. 発行ソケット`/wd/token.sock`に接続を試す。失敗すれば「発行ソケットが無効になっている。`down`してから`up`」というエラーにする。
 4. controlのbare `repos/<controlのリポ名>.git`を揃える。無ければ`git init --bare`と`git remote add origin <controlのURL>`で作る。あれば`remote.origin.url`の識別子が`<controlのURL>`の識別子と一致することを確かめる。無いか違えば、下のoriginの直し方による。
 5. controlのbareで`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればURLを示して「originに届かない」というエラーにする。
@@ -1359,7 +1356,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 11. 除去の対象のリポについて、各instanceの`repos/<リポ名>/`を`git worktree remove`で外し、`git worktree prune`を打ち、instance.lockの`sha:`からそのリポのエントリを消し、`refs:`にあれば消し、`repos/<リポ名>.git`を消す。
 12. 読んだworkspace.yamlを`.wd/workspace.yaml`にコピーする。`internal open`はこれを読む。
 
-手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。
+手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。対処は、コンテナの中でそのbareのworktreeの作業を保存し、bareを消してから`wd up <呼び名>`を打つことである。打ち直すだけでは同じところでエラーになる。
 
 除去の対象のbareを消す前に、手順8と、bareを消す直前の2回、そのbareの`git worktree list --porcelain`を読み、bare自身のほかにworktreeが残っていれば消さずにエラーにし、そのパスを示す。instance.lockが読めずに飛ばしたinstanceや、`instances/`の外のworktreeを壊さないためである。消す直前には未pushの検査もやり直す。bareは、bareに見えない名前に変えてから消す。消す途中で中断しても、次の`internal up`がbareと取り違えずに消し終える。
 
@@ -1374,10 +1371,10 @@ bareのfetch refspecは`+refs/heads/*:refs/remotes/origin/*`だけで、control�
 ### `internal check`
 
 - 対象は、引数が無ければ`repos/`直下の全bare、あればそのリポだけである。bareが無いリポ名は何も調べない。
-- dirtyは、instanceのworktreeで、`internal up`の節のdirtyの検査の2つの命令のどちらかが1行でも出すことである。untrackedのファイルを含み、リポの`.gitignore`が無視するファイルは含まない。
+- dirtyは、instanceのworktreeで、[`internal up`](#internal-up)のdirtyの検査の2つの命令のどちらかが1行でも出すことである。untrackedのファイルを含み、リポの`.gitignore`が無視するファイルは含まない。
 - 未pushは、bareにあるcommitのうち、originのどのrefからも、各instanceのinstance.lockに記録した基点のSHAからも届かないものがあることである。ブランチ、全worktreeのHEAD、stashを含む。命令はbareごとに`git --git-dir=repos/<リポ名>.git rev-list --all --not --remotes=origin <そのリポの全instance.lockのSHA>`の1つで、1行でも出れば未pushである。
 - 発行ソケット`/wd/token.sock`に接続を試す。
-- 開始番号が10000から32600の帯のうち、どのinstance.lockの`port_base`でもない帯に、コンテナの中でLISTEN中のTCPポートがあるかを見る。LISTENの実測はポート帯の節と同じで、`/proc/net/tcp`と`/proc/net/tcp6`で行う。
+- 開始番号が10000から32600の帯のうち、どのinstance.lockの`port_base`でもない帯に、コンテナの中でLISTEN中のTCPポートがあるかを見る。LISTENの実測は[ポート帯](#ポート帯)と同じで、`/proc/net/tcp`と`/proc/net/tcp6`で行う。
 - 何も変えない。fetchもしない。
 - 出力は標準出力に1行1件で、書式は次の4つだけである。何も無ければ空である。
 
@@ -1403,8 +1400,8 @@ bareのfetch refspecは`+refs/heads/*:refs/remotes/origin/*`だけで、control�
 1. 引数を書式で検査する。`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。`<リポ名>=pr:<N>`の`<リポ名>`はrepos[]にあること。
 2. `instances/<instance名>/`があれば、引数の`<リポ名>=pr:<N>`の組がinstance.lockの`refs`と同じであることを確かめ、違えば両方を表示してエラーにする。同じなら何も変えずに終了0である。fetchもworktreeの移動もinstance.lockの書き換えもしない。instance.lockが読めなければinstance名を表示してエラーにする。
 3. controlのbareを含む全リポのbareで`git fetch --prune origin`を打つ。`<リポ名>=pr:<N>`のあるリポでは`git fetch origin refs/pull/<N>/head`を打ち、FETCH_HEADのSHAを基点にする。fetchが失敗すればリポ名を表示して「originに届かない」というエラーにする。ホストのcontrolのコピーはfetchしない。
-4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点はinstanceの名前とブランチの節の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。
-5. ポート帯を割り当てる。手順と上限と文言はポート帯の節を見る。
+4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。
+5. ポート帯を割り当てる。手順と上限と文言は[ポート帯](#ポート帯)を見る。
 6. ファイルを書く。instance.lock、CLAUDE.md、`.claude/`、空のNOTES.md、空の`artifacts/`である。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、雛形に埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く。purposeはCLAUDE.mdにだけ書き、他のファイルには残さない。hookはbareの`core.hooksPath`で設定してあるので、instanceごとには置かない。
 
 ### `internal close`
@@ -1460,7 +1457,7 @@ ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、
 
 ### instance.lock
 
-`instances/<instance名>/`にあり、`internal open`が書く。ホストは開かない。instanceの記録はこのファイルだけである。`internal open`は`set`の出力の書式で書き出し、読むときは受け付けるYAMLの書式で読む。値の書式はworkspace.yamlの節の値の書式の表を見る。
+`instances/<instance名>/`にあり、`internal open`が書く。ホストは開かない。instanceの記録はこのファイルだけである。`internal open`は`set`の出力の書式で書き出し、読むときは受け付けるYAMLの書式で読む。値の書式は[値の書式の表](#値の書式の表)を見る。
 
 instance.lockのキーは次の4つである。
 
@@ -1519,8 +1516,9 @@ sha:
 | --- | --- |
 | `$WD_ROOT/workspaces/<呼び名>/`が無い | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 |
 | 生成物の記録が無いか検査を通らない | 「記録なし」。`down`してからディレクトリを手で消し、`up <URL>`で作り直すことを案内する |
-| project `wd-<呼び名>`に、ラベルが一致する稼働中のコンテナが無い。ラベルの照合は生成物の記録項目の節の自分のrootの照合を見る | 「稼働中のコンテナが無い。先に`wd up <呼び名>`」。自動では起動しない |
-| コンテナの中で`devcontainer exec`で呼んだ`claude auth status`が0以外で終わる | 「Claudeにログインしていない」とログインのコマンド行`devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json -- claude auth login` |
+| project `wd-<呼び名>`に、ラベルが一致する稼働中のコンテナが無い。ラベルの照合は[自分のrootの照合](#自分のrootの照合)を見る | 「稼働中のコンテナが無い。先に`wd up <呼び名>`」。自動では起動しない |
+| `claude auth status`をコンテナの中で実行できない。`devcontainer exec`が失敗した、`claude`が無い、など | 「Claudeのログインを確かめられない」と出力の末尾。imageとエージェントのfeatureを確かめるよう案内する |
+| コンテナの中の`claude auth status`が0以外で終わる | 「Claudeにログインしていない」とログインのコマンド行`devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json -- claude auth login` |
 | `internal ref`が終了1 | その出力を引用ブロックで表示し、リポ名と番号を表示してエラーにする |
 | `internal ref`の種別が`issue`にも`pr`にも一致しない | 種別を表示してエラーにする |
 | 導いたinstance名が名前の書式に合わない | 名前を表示してエラーにする |
@@ -1528,7 +1526,7 @@ sha:
 
 ログイン用のwdのコマンドは無い。ログインは、人がホストで上のコマンド行を打って行う。手順はrunbookに書く。ホストは`.wd/claude/`を作らず、読まず、検査しないので、ログインの状態は稼働中のコンテナの中でしか確かめられない。
 
-記録の読み方と`.devcontainer/`の検査はホストが読むパスの一覧と検証の節を見る。
+記録の読み方と`.devcontainer/`の検査は[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。
 
 ### 題名の読み取り
 
@@ -1543,7 +1541,7 @@ instance名、purpose、refsを名前の導出表で決め、コンテナの中�
 tmuxとclaudeの起動は`devcontainer exec`で行う。セッション名は`wd-<instance名>`、作業ディレクトリは`/workspaces/<name>/instances/<instance名>`である。`<name>`は生成物の記録にあるworkspace.yamlの`name`である。
 
 1. `tmux has-session -t =wd-<instance名>`でセッションがあれば「既に起動済み」と表示し、接続のコマンド行を標準エラーに出して終了0。
-2. 無ければ`tmux new-session -d -x 250 -y 50 -s wd-<instance名> -c /workspaces/<name>/instances/<instance名> claude --continue --remote-control --name <name>/<instance名>`で起動する。画面の幅を広く取るのは、信頼の確認のパスと接続URLが折り返されないようにするためである。`--continue`は、そのinstanceの作業ディレクトリの最後の会話を続ける（ADR-0036）。起動した直後の画面の読み取りで、セッションが消えていれば、`--continue`を外した同じコマンド行で1回だけ起動し直し、新しい会話で始める。会話がまだ無いinstanceでは、`--continue`が続ける会話を見つけられずにclaudeが終わるためである。起動し直したセッションも消えれば、最後に読んだ画面の末尾を引用ブロックで表示してエラーにする。
+2. 無ければ`tmux new-session -d -x 250 -y 50 -s wd-<instance名> -c /workspaces/<name>/instances/<instance名> claude --continue --remote-control --name <name>/<instance名>`で起動する。画面の幅を広く取るのは、信頼の確認のパスと接続URLが折り返されないようにするためである。`--continue`は、そのinstanceの作業ディレクトリの最後の会話を続ける（ADR-0036）。起動した直後の画面の読み取りで、セッションが消えていれば、`--continue`を外した同じコマンド行で1回だけ起動し直し、新しい会話で始める。会話がまだ無いinstanceでは、`--continue`が続ける会話を見つけられずにclaudeが終わるためである。起動し直したセッションも消えれば、「claudeが起動してすぐ終わった」と、最後に読んだ画面の末尾を表示してエラーにする。
 3. claudeがテーマ選択などのログイン後の初回画面を出せば、`open`が既定のまま進める。進められなければ画面の末尾を引用ブロックで表示し、接続のコマンド行を案内してエラーにする。
 4. claudeがフォルダを信頼するかの確認を出せば、`open`が信頼すると答える。答えるのは、画面が示す作業ディレクトリがそのinstanceのディレクトリで、選択肢が信頼の選択肢のときだけである。答えられなければ接続のコマンド行を案内してエラーにする。
 5. 画面に出た文字列のうち、`https://claude.ai/code/[A-Za-z0-9_-]+`に一致するものだけを接続URLとして表示する。一致するものが無ければ、画面の末尾を引用ブロックで表示する。
@@ -1576,17 +1574,17 @@ tmuxとclaudeの起動は`devcontainer exec`で行う。セッション名は`wd
 
 workspaceをホストから消すコマンドは無い。wdはworkspaceのディレクトリを消さない。`wd down <呼び名>`でコンテナとネットワークを消した後、人が`rm -rf $WD_ROOT/workspaces/<呼び名>`を打つ。docker composeの`down`と同じ考えで、プロジェクトのディレクトリは人が消す。
 
-- 消す前に`down`が`internal check`を読み、dirtyと未pushの一覧を表示する。downの節を見る。
-- controlのコピー`$WD_ROOT/controls/<host>/<owner>/<repo>.git`は残る。次の`up <URL>`が消して作り直す。二度と`up`しないなら手で消す。controlのコピーの節の使われていないcontrolのコピーを見る。
+- 消す前に`down`が`internal check`を読み、dirtyと未pushの一覧を表示する。[down](#down)を見る。
+- controlのコピー`$WD_ROOT/controls/<host>/<owner>/<repo>.git`は残る。次の`up <URL>`が消して作り直す。二度と`up`しないなら手で消す。[使われていないcontrolのコピー](#使われていないcontrolのコピー)を見る。
 - Claude Codeのログインは`.wd/claude/`にあるので、ディレクトリと一緒に消える。サーバ側のトークンを失効させたいときは、`down`の前にコンテナの中で`claude auth logout`を打つ。
 - コンテナのrootが作ったファイルが残っていて人の`rm -rf`が失敗する件は未決。shokkunrf/autopilot-sandbox#64で決める。
-- controlのworkspace.yamlを消した後の閉じ方は同期の節を見る。
+- controlのworkspace.yamlを消した後の閉じ方は[同期](#同期)を見る。
 
 ## ls
 
 ### 使い方と読むもの
 
-使い方は`wd ls`と`wd ls <呼び名>`の2つである。ホスト専用で、何も書かない。originにもGitHubにも問い合わせず、手元のcontrolのコピーとdockerだけを読む。fetchしない。controlのコピーに対するgitの打ち方はcontrolのコピーの節のホストのgitの実行の仕方に従う。引数がURLなら「呼び名で指す」というエラーにする。
+使い方は`wd ls`と`wd ls <呼び名>`の2つである。ホスト専用で、何も書かない。originにもGitHubにも問い合わせず、手元のcontrolのコピーとdockerだけを読む。fetchしない。controlのコピーに対するgitの打ち方は[ホストのgitの実行の仕方](#ホストのgitの実行の仕方)に従う。引数がURLなら「呼び名で指す」というエラーにする。
 
 ### `wd ls`
 
@@ -1606,7 +1604,7 @@ workspaceをホストから消すコマンドは無い。wdはworkspaceのディ
 
 | 値 | 条件 |
 | --- | --- |
-| 記録なし | `.devcontainer/`が実ディレクトリでない、symlinkである、配下にsymlinkか、通常ファイルでも実ディレクトリでもないものがある、記録のラベルが無い、記録が「生成物の記録項目」の節の検査を通らない、のどれか |
+| 記録なし | `.devcontainer/`が実ディレクトリでない、symlinkである、配下にsymlinkか、通常ファイルでも実ディレクトリでもないものがある、記録のラベルが無い、記録が[生成物の記録項目](#生成物の記録項目)の検査を通らない、のどれか |
 | controlのコピーなし | 記録の識別子が指す`$WD_ROOT/controls/`のcontrolのコピーが無い |
 | originが空 | controlのコピーの`refs/remotes/origin/`にrefが1本も無い |
 | `origin/HEAD`に無い | refはあるが`origin/HEAD`が決まらない。または`origin/HEAD`の先頭にworkspace.yamlのエントリが無い |
@@ -1618,13 +1616,13 @@ workspaceをホストから消すコマンドは無い。wdはworkspaceのディ
 
 ### `wd ls <呼び名>`
 
-instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。コンテナの稼働の有無によらず、コンテナの中のwdは呼ばず、`instances/`の直下のエントリ名を1行1つで標準出力に出す。列挙の仕方はホストが読むパスの一覧と検証の節を見る。`instances`がsymlinkなら列挙せず、そのことを表示する。書式に合わない名前は「不正な名前」の1語で出す。instance.lockなど`instances/`の配下のファイルはホストは開かない。
+instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ「実体化されていない。先に`wd up <URL> --identity <キー>`」というエラーにする。コンテナの稼働の有無によらず、コンテナの中のwdは呼ばず、`instances/`の直下のエントリ名を1行1つで標準出力に出す。列挙の仕方は[ホストが読むパスの一覧と検証](#ホストが読むパスの一覧と検証)を見る。`instances`がsymlinkなら列挙せず、そのことを表示する。書式に合わない名前は「不正な名前」の1語で出す。instance.lockなど`instances/`の配下のファイルはホストは開かない。
 
 ## init
 
 ### 使い方
 
-使い方は`wd init --root <dir>`だけである。ホスト専用で、gitもdockerも呼ばない。`<dir>`が絶対パスでなければエラーにする。`<dir>`が無ければ作り、その下に`controls/`と`workspaces/`を作る。書くのはこの3つのディレクトリと`~/.config/wd/config.yaml`と`~/.config/wd/identities.yaml`である。名義の項目は引数では受けない。発行サービスのインストールは`init`ではなくwdリポの`service/install`が行う。PEMは人が置く。rootの解決と祖先の`.git`の拒否は配置の節のrootの解決を見る。`init`は`--root`の値を同じ検査に通し、通らなければ`config.yaml`を書かない。
+使い方は`wd init --root <dir>`だけである。ホスト専用で、gitもdockerも呼ばない。`<dir>`が絶対パスでなければエラーにする。`<dir>`が無ければ作り、その下に`controls/`と`workspaces/`を作る。書くのはこの3つのディレクトリと`~/.config/wd/config.yaml`と`~/.config/wd/identities.yaml`である。名義の項目は引数では受けない。発行サービスのインストールは`init`ではなくwdリポの`service/install`が行う。PEMは人が置く。rootの解決と祖先の`.git`の拒否は[rootの解決](#rootの解決)を見る。`init`は`--root`の値を同じ検査に通し、通らなければ`config.yaml`を書かない。
 
 ### config.yaml
 
@@ -1632,11 +1630,11 @@ instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ�
 | --- | --- |
 | `root` | 実体の領域`$WD_ROOT`のディレクトリ。絶対パス |
 
-キーはこの1つだけである。initはsetの節の`set`の出力の書式で書き出し、読むときはworkspace.yamlの節の受け付けるYAMLの書式で読む。
+キーはこの1つだけである。initは[`set`の出力の書式](#setの出力の書式)で書き出し、読むときは[受け付けるYAMLの書式](#受け付けるyamlの書式)で読む。
 
 ### 名義台帳の雛形
 
-`identities.yaml`である。無ければ、エントリを持たず、github-app型とgithub-user型のエントリの書式を行頭`#`のコメント行で示したファイルを書く。あれば触らない。名義の項目は引数で受けず、エントリは人が書く。プレースホルダは残さない。書式は受け付けるYAMLの書式の小節のとおりで、最上位のキーは`identities`である。エントリのキー表は名義と資格情報の節の名義台帳の小節を見る。
+`identities.yaml`である。無ければ、エントリを持たず、github-app型とgithub-user型のエントリの書式を行頭`#`のコメント行で示したファイルを書く。あれば触らない。名義の項目は引数で受けず、エントリは人が書く。プレースホルダは残さない。書式は[受け付けるYAMLの書式](#受け付けるyamlの書式)のとおりで、最上位のキーは`identities`である。エントリのキー表は[名義台帳](#名義台帳)を見る。
 
 ### 既にあるとき
 
@@ -1649,111 +1647,6 @@ instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ�
 | `config.yaml`があり`root:`が違う値 | 書かずに両方の値を表示してエラーにする。変えるときは人が`config.yaml`を直す |
 | `identities.yaml`が無い | エントリを持たない雛形を書く |
 | `identities.yaml`がある | 触らない |
-
-## エラーの一覧
-
-この文書の全コマンドのエラーの索引である。「エラーにする」の意味は冒頭にある。表示する文には対象を示し、対処を添える。各コマンドの詳しい規則はそのコマンドの節を見る。`up --check`は`up`と同じ場面で同じ文でエラーになる。
-
-| コマンド | 場面 | 表示する文の要点 | 対処 |
-| --- | --- | --- | --- |
-| `up`・`down`・`ls`・`open`・`close`とホストの`set` | rootが決まっていない | 「rootが決まっていない」。ホストの`set`だけはエラーにせず、書く先の検査を飛ばして書く | `wd init --root <dir>` |
-| `up` | `$WD_ROOT`のディレクトリが無い | 「rootが無い」 | `wd init --root <dir>` |
-| `up` | `$WD_ROOT`が`..`の成分を持つ | 値と出どころと、解決したパス | `WD_ROOT`か`config.yaml`の`root:`を解決したパスにする |
-| `up` | `$WD_ROOT`が0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含む | 値と出どころと、含む文字のコードポイント | その文字を含まないrootにする |
-| `init`・`up`・`down`・`ls`・`open`・`close`とホストの`set` | rootかその祖先に`.git`がある。文字列のままでもrealpathでも | 「rootがgitの作業ツリーの中にある」と見つけたパス | `.git`を消すか、rootを別の場所にする |
-| `init` | `--root <dir>`が絶対パスでない | 値を示す | 絶対パスで与える |
-| `init` | `config.yaml`の`root:`が違う値 | 両方の値 | 人が`config.yaml`を直す |
-| ホスト専用コマンド | コンテナの中で打った。ホストで`WD_WORKSPACE`がexportされている場合を含む | 「ホストで実行する」 | ホストで打つ。ホストなら`WD_WORKSPACE`を外す |
-| `wd internal` | ホストで打った | 「コンテナの中で実行する」 | 打たない |
-| `wd internal` | `WD_WORKSPACE`の値が名前の書式に合わない | 値を示す | `down`してから`up`で生成物を作り直す |
-| 呼び名を受けるコマンド | 引数がURLの2つの書式にも呼び名にも合わない | 引数を示して「URLの2つの書式にも呼び名にも合わない」 | 引数を直す |
-| `open`・`close`・`down`・`ls <…>` | URLを渡した | 「呼び名で指す」 | `wd ls`で呼び名を確かめる |
-| `up` | `--name`か`--identity`の値が名前の書式に合わない | 値を示す | 直す |
-| 記録を読む全コマンド | 記録の識別子がURLの書式に合わない。`name`・名義・リポ名が名前の書式に合わない。ラベルが欠けている | 「記録なし」 | `wd down <呼び名>`してからディレクトリを手で消し、`wd up <URL>`で作り直す |
-| 記録を読む全コマンド | `.devcontainer/`が実ディレクトリでない、symlink、配下にsymlinkか、通常ファイルでも実ディレクトリでもないものがある | 読まず書かずにエラーにする。パスを表示する | 中を確かめ、`wd down <呼び名>`してからディレクトリを手で消し、`wd up <URL>`で作り直す |
-| `up <URL>` | 走査で、読めないディレクトリか、記録が無いか検査を通らないディレクトリがある | その名前を表示する | `wd down <名前>`してからディレクトリを手で消し、`wd up <URL>`で作り直す |
-| `up <URL>` | 走査で、書式に合わない名前のディレクトリがある | その名前を表示する | 手で消す |
-| `up <URL>` | 実体化済みで、`--name`に別の名前を付けた | 「`<呼び名>`として実体化済み」 | `--name`を外す |
-| `up <URL>` | 未実体化で`--identity`が無い | 「`--identity`が要る」 | `--identity <キー>`を付ける |
-| `up` | 名義台帳にそのキーが無い | キーを示す | `--identity`で名義台帳にあるキーを選ぶか、`~/.config/wd/identities.yaml`にエントリを足す |
-| `up` | 名義台帳が受け付けるYAMLの書式に合わない | 行番号と列番号と理由を示す | 台帳を直す |
-| `up` | 前提検査。devcontainer CLIかdockerが無い | 無いものを示す | インストールする |
-| `up` | 前提検査。gitが無いか、バージョンが2.32より古い | gitのバージョン | gitを2.32以上にする |
-| `up` | 前提検査。発行ソケットへの試し発行が失敗 | ソケットのパスと失敗の内容 | `service/install`と発行サービスの起動、PEMの権限、時計のずれを確かめる |
-| `up` | 前提検査。Lingerが無い | 「Lingerが無い」 | `loginctl enable-linger` |
-| `up` | 前提検査。wdのReleaseかfeatureのバージョンが未公開、または届かない | タグか参照を示す | 公開されたバージョンのwdに入れ替えるか、pre-releaseを出す。届かないときは到達を確かめる |
-| `up` | 前提検査は全件を集めてから報告する | 欠けたものの一覧 | 上の各行 |
-| `up` | 手順7。project `wd-<呼び名>`のコンテナのラベルが別の場所を指す | 「別の場所のworkspaceが同名で存在する」とそのworking_dir | 最初の実体化なら`--name`で別の呼び名。実体化済みなら、別の場所のコンテナの中の作業を確かめてから`docker rm -f -v`で消し、ネットワーク`wd-<呼び名>_default`の`wd.workdir`が自分のrootのものでなければ、接続が無くなってから`docker network rm`で消し、`up`を打ち直す。wdの`down`は、別の場所のコンテナもネットワークも消さない |
-| `up <URL>` | controlのコピーを作る位置がsymlink | パスを表示する | 手で確かめて消す |
-| `up` | fetchが失敗 | URLを示して「controlに届かない」 | 到達と資格情報を確かめる。github-app型はGitHub Appの対象にcontrolがあること |
-| `up` | fetchの後にoriginのrefが1本も無い | 「originが空」 | 自分のcloneで`wd set`し、commit・push |
-| `up` | refはあるが`origin/HEAD`が決まらない。または`origin/HEAD`の先頭にworkspace.yamlが無い | 別ブランチにあればブランチ名を表示して「PRをマージする」。無ければ「自分のcloneで`wd set`し、commit・push」。実体化済みの呼び名なら「同期」の節の閉じ方も案内 | 左のとおり |
-| `up` | validateを通らない | 欠けたキーと不正な値の一覧。modeが100644でなければ「workspace.yamlが通常ファイルでない」とmode | 自分のcloneで直して、commit・push |
-| `up` | 手順3。`origin/HEAD`の先頭に`.devcontainer/devcontainer.json`が無い。`.devcontainer`がディレクトリでない | 「`origin/HEAD`に`.devcontainer/devcontainer.json`が無い」。ディレクトリでなければ「`.devcontainer`がディレクトリでない」とmode | controlの既定ブランチに、PRで`.devcontainer/devcontainer.json`を足す |
-| `up` | 手順3。`.devcontainer/`の下にsymlink、submodule、`100644`と`100755`以外のmodeのエントリがある | パスとmode | 通常ファイルにするか、消す |
-| `up` | 手順3。`.devcontainer/`の下のパス名が規則に合わない。ファイルの個数か、内容の合計か、devcontainer.jsonの1 MiBが上限を超える | パスか、超えた上限と値 | 名前を直すか、減らす |
-| `up` | 手順3。`.devcontainer/`の直下の最初の成分が`compose.yaml`のパスか、`devcontainer-lock.json`の下のパスがある | 「wdが書くファイルと重なる」とパス | 消すか、名前を変える |
-| `up` | 手順4。controlのdevcontainer.jsonがJSONCとして読めない。UTF-8でない、構文の誤り、重複キー、最上位がオブジェクトでない、入れ子が16段を超える | 行番号と列番号と理由 | 直す |
-| `up` | 手順4。devcontainer.jsonの型が合わない。`image`・`remoteUser`が文字列でない、`features`・`containerEnv`・`remoteEnv`がオブジェクトでない | 行番号と列番号とキーと型 | 直す |
-| `up` | 手順4。devcontainer.jsonに`image`と`build`の両方がある、またはどちらも無い | 行番号と列番号と「`image`か`build`のどちらか1つが要る」 | 直す |
-| `up` | 手順4。devcontainer.jsonの`build`の中身が合わない。`dockerfile`が無い、`dockerfile`・`context`・`args`・`target`以外のキーがある、型が合わない、`dockerfile`が`/`で始まるか`.devcontainer/`の外を指す、`context`が`.`でない、`args`のキーが`^[A-Za-z_][A-Za-z0-9_]*$`に合わない。最上位に`dockerFile`か`context`がある | 行番号と列番号とキーと理由 | `.devcontainer/`の中のDockerfileを`build`で指す |
-| `up` | 手順4。`image`か`build`の中の文字列が、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含む | 行番号と列番号とキーと、含む文字のコードポイント | 消す |
-| `up` | 手順4。devcontainer.jsonに`dockerComposeFile`がある | 行番号と列番号と「compose形式の構成は受け付けない」 | `image`か`build`で書く |
-| `up` | 手順4。devcontainer.jsonに`service`、`runServices`、`workspaceFolder`、`workspaceMount`のどれかがある | 行番号と列番号とキー名 | 消す |
-| `up` | 手順4。devcontainer.jsonの`features`にwdのfeatureかエージェントのfeatureがある。バージョンは問わない | 行番号と列番号と参照 | 消す。wdが足す |
-| `up` | 手順4。`containerEnv`か`remoteEnv`の名前が、`WD_`で始まるか、wdが書く環境変数か`PATH`と重なる | 行番号と列番号と名前 | 名前を変える。`PATH`はDockerfileの`ENV`で足す |
-| `up` | 手順4。devcontainer.jsonに、`${localEnv:`で始まる参照、`${env:`で始まる参照、`${localWorkspaceFolder}`、`${localWorkspaceFolderBasename}`か、その`:`で始まる既定値の付いた書き方がある | 行番号と列番号と見つけた参照 | 消す。生成物はホストによらず同じにする |
-| `up` | `control:`が指すrepos[]のurlの識別子がcontrolのコピーの識別子と違う | 両方の識別子 | workspace.yamlの`control:`か、指したURLを直す |
-| `up` | workspace.yamlの`name`が記録の`name`と違う | 両方の値 | 元の`name`に戻すPRをマージする。または「同期」の節の閉じ方で消してから`wd up <URL> --identity <キー>`で作り直す |
-| `up <URL>` | 呼び名が別のURLのworkspaceで使用済み | 呼び名と相手の識別子 | `--name <別の呼び名>` |
-| `up <呼び名>` | ディレクトリが無い | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 | `wd up <URL> --identity <キー>` |
-| `up <呼び名>` | 記録の識別子が指すcontrolのコピーが無い | 「controlのコピーが無い。URLで指し直す」 | `wd up <URL>` |
-| `up <呼び名>` | `--name`を付けた | 「`--name`はURLで指すときだけ」 | 外す |
-| `up` | `--identity`が記録と違い、コンテナの`wd.identity`のラベルが新しい名義と違う | 記録を書き換えたうえで「再作成が要る。`down`してから`up`」 | `wd down <呼び名>`、`wd up <呼び名>` |
-| `up` | 稼働中のコンテナが生成物と一致せず、dirtyか未pushがある | 「退避されていない作業がある」とリポとinstance。`down`は案内しない | `wd open`か`devcontainer exec`で入り、退避する |
-| `up` | 稼働中のコンテナが生成物と一致せず、dirtyも未pushも無い | 「再作成が要る。`down`してから`up`」 | `wd down <呼び名>`、`wd up <呼び名>` |
-| `up` | 停止中のコンテナが生成物と一致しない | 「生成物と一致しない停止コンテナがある。`down`してから`up`」 | 同上 |
-| `up`・`down` | `wd internal check`が終了1か、書式に合わない行を返した | 「先にコンテナ内で退避を確かめてから`down --force`」 | `wd open`か`devcontainer exec`で入り、確かめる |
-| `up` | `wd internal up`か`wd internal check`がコンテナの中から発行ソケットに接続できない | 「発行ソケットが無効になっている。`down`してから`up`」 | `wd down <呼び名>`、`wd up <呼び名>` |
-| `up` | `wd internal up`で、渡したSHAがcontrolのbareに無い | 「originとホストのcontrolのコピーが一致していない。ホストで`wd up`をやり直す」 | `wd up <呼び名>` |
-| `up` | `wd internal up`で、controlのbareか、repos[]のリポのbareの`remote.origin.url`が無いか、その識別子が渡したURLかrepos[]の`url`と違い、そのbareにinstanceのworktreeがある | リポ名と両方の識別子 | コンテナの中でそのbareのworktreeの作業を退避し、bareを消してから`wd up <呼び名>`。やり直すだけでは同じところでエラーになる |
-| `up` | `wd internal up`で、`git`か`gh`か`tmux`が無い | 無いツールを全部挙げて「imageに要るツールが無い」 | controlのDockerfileかimageに入れ、`wd down <呼び名>`、`wd up <呼び名>` |
-| `up` | `wd internal up`で、コンテナの`git`が2.36より古い | 見つけたバージョンと「コンテナのgitが古い」 | controlのDockerfileかimageのgitを2.36以上にし、`wd down <呼び名>`、`wd up <呼び名>` |
-| `up` | `wd internal up`でコンテナの中のfetchが失敗 | リポ名と「originに届かない」 | 到達と資格情報を確かめる |
-| `up` | `wd internal up`で、除去するbareかworktreeにdirtyか未pushがある | リポ名とinstance名 | 退避してからやり直す |
-| `up --check` | 未実体化のURLで、上の場面でエラーになるか、全部通った | `up`と同じ文。自分が作ったcontrolのコピーを消して終わる | 左のとおり |
-| `open` | 呼び名が実体化されていない | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 | `wd up <URL> --identity <キー>` |
-| `open` | コンテナが動いていない | 「稼働中のコンテナが無い。先に`wd up <呼び名>`」 | `wd up <呼び名>` |
-| `open` | Claudeにログインしていない。`devcontainer exec`で呼んだ`claude auth status`が0以外 | 「Claudeにログインしていない」とログインのコマンド行 | 表示された`devcontainer exec … -- claude auth login`を打つ |
-| `open` | `claude auth status`をコンテナの中で実行できない。`devcontainer exec`が失敗した、`claude`が無い | 「Claudeのログインを確かめられない」と出力の末尾 | imageとagentのfeatureを確かめ、`wd down <呼び名>`、`wd up <呼び名>` |
-| `open` | `.wd/workspace.yaml`が無い | 「`wd up`が終わっていない。ホストで`wd up`」 | `wd up <呼び名>` |
-| `open` | 引数が名前1つ、Issue1つ、PR1つ、別々のリポのPR複数、のどれでもない | 引数を示す | openの節の引数の書式にする |
-| `open` | コンテナが返した種別が`issue`でも`pr`でもない。題名を読めない | 引数を示す | リポと番号とbotの権限を確かめる |
-| `open` | 同じ名前のinstanceを違う`refs`で開き直した | 名前と両方の`refs` | `close`してから`open` |
-| `open` | 残っていたローカルの`wt/<instance名>`が基点に無いcommitを持つ | リポ名とブランチ名 | コンテナの中でpushするか整理する |
-| `open` | コンテナの中のfetchがoriginに届かない | リポ名とURL | 到達を確かめる |
-| `open` | claudeのログイン後の初回画面を進められない | 画面の末尾と接続のコマンド行 | セッションに入って進める |
-| `open` | claudeの、フォルダを信頼するかの確認に答えられない | 手動承認を案内 | セッションに入って承認する |
-| `open` | claudeが起動してすぐ終わった。`--continue`を外して起動し直しても終わった | 「claudeが起動してすぐ終わった」と画面の末尾 | コンテナの中で`claude`を起動して原因を確かめる |
-| `close` | コンテナが無いか停止中。`--force`でも同じ | 「稼働中のコンテナが無い。`wd up`で起動してから」 | `wd up <呼び名>` |
-| `close` | dirtyか未pushがある | リポ名 | 退避する。退避の方法は未決。shokkunrf/autopilot-sandbox#49で決める |
-| `down` | `$WD_ROOT/workspaces/<呼び名>/`が無い | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 | `wd ls`で呼び名を確かめる |
-| `down` | 記録が無いか検査を通らない | 「記録なし」と表示して進む。エラーにしない | コンテナとネットワークを消した後、ディレクトリを手で消し、`wd up <URL>`で作り直す |
-| `down` | 生成物と一致せず、`wd internal check`でdirtyか未push | 「退避されていない作業がある」 | 退避するか、`--force` |
-| `down` | ネットワーク`wd-<呼び名>_default`の`wd.workdir`が自分のrootと一致し、`wd.control`か`wd.name`が記録と一致しない。`--force`でも同じ | 「記録と一致しないネットワーク」と両方の値 | ネットワークに接続中のコンテナが無いことを確かめ、`docker network rm`で人が消してから`up` |
-| `down` | ネットワーク`wd-<呼び名>_default`に接続中のコンテナがある。`--force`でも同じ | 接続中のコンテナの名前 | そのコンテナを止めて消してからやり直す |
-| `ls <呼び名>` | 呼び名が実体化されていない | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 | `wd ls`で呼び名を確かめる |
-| `ls <呼び名>` | `instances`がsymlink | 列挙せずそのことを表示する | コンテナの中で確かめる |
-| `set` | ホストで、書く先が文字列のままかrealpathで`$WD_ROOT`の配下 | 「コンテナ内で打つ」 | instanceの中で打つ |
-| `set` | 書く先かその親がsymlink | 書かずにパスを表示する | 実ディレクトリで打つ |
-| `set` | 結果がvalidateを通らない | 欠けたキーと不正な値。書かない | 足りないキーを与える |
-| `set` | コンテナの中で、cwdがinstanceの外 | 「instanceの中で打つ」 | instanceの中で打つ |
-| `validate` | キー表に無いキーがある。`identity:`、`features:`、`image:`を含む | キーを示す | 消す |
-| `validate` | 受け付けるYAMLの書式に合わない。UTF-8として読めない、YAMLとして読めない、2つ目の文書、anchor、alias、core schemaに無いtag、重複キー、上限を超える、型の不一致 | 行番号と列番号と理由を示す。文字列を取るキーに引用符の無い`true`や数があれば、引用符で囲むよう促す | 直す |
-| `validate` | 値が書式に合わない。`name`、`url`、`default_ref`、`agent` | 値を示す。`url`のhostが`github.com`でなければそのhostを示す。`agent`は許す語を添える | 直す |
-| `validate` | `control:`が指す`name`がrepos[]に無い | `control:`の値と存在する`name` | 直す |
-| `validate` | repos[]の`name`が重複。URLの識別子が重複 | 重なる値 | 直す |
-| `validate` | repos[]が空 | 「repos[]が空」 | controlを足す |
 
 ## 終了コードと出力
 
@@ -1816,9 +1709,9 @@ controlの`.devcontainer/`の変更も、同じ流れで承認を受ける。上
 
 ### rootは1つ
 
-1つのホストで使うrootは1つで、`config.yaml`の`root:`である。複数のrootを使い分ける運用はしない。1つのrootの中で、同じURLは1つしか実体化しない。同じcontrolを別の名義で動かすときは、`wd up <呼び名> --identity <別のキー>`で名義を変えて作り直す。upの手順の節の名義の選び直しを見る。wd自身の開発で新しい版を試すときも、別のrootではなく試し用のcontrolリポを使う。バージョンの対応と未公開の検出の節のpre-releaseでの開発の反復を見る。
+1つのホストで使うrootは1つで、`config.yaml`の`root:`である。複数のrootを使い分ける運用はしない。1つのrootの中で、同じURLは1つしか実体化しない。同じcontrolを別の名義で動かすときは、`wd up <呼び名> --identity <別のキー>`で名義を変えて作り直す。[名義の選び直し](#名義の選び直し)を見る。wd自身の開発で新しい版を試すときも、別のrootではなく試し用のcontrolリポを使う。[pre-releaseでの開発の反復](#pre-releaseでの開発の反復)を見る。
 
-compose project名`wd-<呼び名>`はホスト全体で1つなので、以前のwdなどが作った別の場所のコンテナと名前がぶつかりうる。扱いは、生成物の記録項目の節の自分のrootの照合と、エラーの一覧の節の`up`の手順7の行を見る。
+compose project名`wd-<呼び名>`はホスト全体で1つなので、以前のwdなどが作った別の場所のコンテナと名前がぶつかりうる。扱いは[自分のrootの照合](#自分のrootの照合)を見る。
 
 ### controlのworkspace.yamlを消した後の閉じ方
 
@@ -1826,7 +1719,7 @@ compose project名`wd-<呼び名>`はホスト全体で1つなので、以前の
 
 | 状態 | 手順 |
 | --- | --- |
-| コンテナが稼働中 | `down`より先に`wd close <呼び名> <instance名>`を各instanceに打ち、次に`wd down <呼び名>`を打つ。どちらも`--force`を付けない。dirtyと未pushの検査が行われる。最後にディレクトリを手で消す。workspaceをホストから消すの節を見る |
+| コンテナが稼働中 | `down`より先に`wd close <呼び名> <instance名>`を各instanceに打ち、次に`wd down <呼び名>`を打つ。どちらも`--force`を付けない。dirtyと未pushの検査が行われる。最後にディレクトリを手で消す。[workspaceをホストから消す](#workspaceをホストから消す)を見る |
 | コンテナを消した後 | `up`で起動できない。ディレクトリを手で消す。未pushの作業の検査は行われない |
 
 実体化の後にworkspace.yamlの`name`が変わったworkspaceを作り直すときも同じ手順で消し、`wd up <URL> --identity <キー>`で作り直す。
@@ -1843,12 +1736,12 @@ compose project名`wd-<呼び名>`はホスト全体で1つなので、以前の
 | --- | --- | --- |
 | 発行サービスのサブコマンドの名前 | #24 | 発行サービスのファイルの段落。unitが起動するサブコマンド |
 | トークンを取得するコマンドの仕様と名前 | #31 | ADR-0020が挙げる3つ目の補助。この文書ではcredential helperと`gh`のshimが発行ソケットから直接トークンを得る |
-| controlのdevcontainer.jsonから通すキーの許可 | shokkunrf/autopilot-sandbox#128。shokkunrf/autopilot-sandbox#62と合わせる | 「生成物」の節の、controlのdevcontainer.jsonの検査の表の下にある、上に無いキーの一覧。controlのfeatureのメタデータが宣言する`mounts`、`privileged`、`capAdd`、`entrypoint`も含む。決まるまで、wdは通すキーを検査しない |
+| controlのdevcontainer.jsonから通すキーの許可 | shokkunrf/autopilot-sandbox#128。shokkunrf/autopilot-sandbox#62と合わせる | [生成物](#生成物)の、controlのdevcontainer.jsonの検査の表の下にある、上に無いキーの一覧。controlのfeatureのメタデータが宣言する`mounts`、`privileged`、`capAdd`、`entrypoint`も含む。決まるまで、wdは通すキーを検査しない |
 | closeの退避 | shokkunrf/autopilot-sandbox#49 | `close`が何をどこへ退避し、どのブランチにcommitするか |
-| controlのworkspace.yamlを消した後の閉じ方 | shokkunrf/autopilot-sandbox#66 | 「同期」の節の暫定の手順 |
-| github-user型のトークンの出どころ | #26 | 「名義と資格情報」の節の発行サービスが返すもの |
-| workspace.yamlのキー表の確定 | shokkunrf/autopilot-sandbox#47 | 「workspace.yaml」の節のキー表。決まるまでキーは`name`・`control`・`agent`・`repos`の4つ |
-| コンテナのrootのuidの扱い | shokkunrf/autopilot-sandbox#64 | 「配置」の節の所有の規則と「featureとバージョン」の節の`install.sh --container`が行うことと「workspaceをホストから消す」の節 |
-| owner違いのリポへのトークンの限定 | shokkunrf/autopilot-sandbox#26 | 「名義と資格情報」の節の発行サービスが返すもの |
-| CIへのwdのインストールの経路 | shokkunrf/autopilot-sandbox#63 | 「validate」の節のCI |
-| 名義台帳の置き場を環境変数で上書きする手段 | #14 | 「名義と資格情報」の節の名義台帳 |
+| controlのworkspace.yamlを消した後の閉じ方 | shokkunrf/autopilot-sandbox#66 | [同期](#同期)の暫定の手順 |
+| github-user型のトークンの出どころ | #26 | [発行サービスが返すもの](#発行サービスが返すもの) |
+| workspace.yamlのキー表の確定 | shokkunrf/autopilot-sandbox#47 | [キー表](#キー表)。決まるまでキーは`name`・`control`・`agent`・`repos`の4つ |
+| コンテナのrootのuidの扱い | shokkunrf/autopilot-sandbox#64 | [配置](#配置)の所有の規則と[`install.sh --container`が行うこと](#installsh---containerが行うこと)と[workspaceをホストから消す](#workspaceをホストから消す) |
+| owner違いのリポへのトークンの限定 | shokkunrf/autopilot-sandbox#26 | [発行サービスが返すもの](#発行サービスが返すもの) |
+| CIへのwdのインストールの経路 | shokkunrf/autopilot-sandbox#63 | [CI](#ci) |
+| 名義台帳の置き場を環境変数で上書きする手段 | #14 | [名義台帳](#名義台帳) |

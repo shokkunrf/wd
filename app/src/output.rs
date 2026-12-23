@@ -1,3 +1,5 @@
+//! The only place that writes to standard output and standard error, the quoting and cutting of text for them, and the type of the text that came from a container or from docker.
+
 use std::io::{self, Write};
 
 use crate::error::Error;

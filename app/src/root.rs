@@ -1,4 +1,4 @@
-//! The root, `$WD_ROOT`, checked to be absolute and outside any git working tree.
+//! The root, from WD_ROOT or else from config.yaml, checked to be absolute and outside any git working tree.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};

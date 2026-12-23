@@ -1,4 +1,4 @@
-//! The scan of `workspaces/` that tells which workspaces exist and which control each one has.
+//! The scan of `workspaces/` that tells which workspaces exist and which control each one has, and the reading of the record of one workspace by its name.
 
 use std::path::Path;
 
