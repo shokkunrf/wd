@@ -20,7 +20,7 @@ fn new_makes_only_the_worktrees_and_prints_the_name_and_an_open_makes_the_files(
         assert_eq!(container.head("work", repo, "HEAD"), base);
         assert_eq!(container.head("work", repo, "wt/work"), base);
     }
-    assert_passes(&container.open(&["work", "p"]));
+    assert_passes(&container.open(&["work"]));
     assert_eq!(
         names(&dir),
         [".claude", "CLAUDE.md", "NOTES.md", "artifacts", "repos"]
@@ -96,7 +96,7 @@ fn a_repo_that_goes_on_from_the_branch_of_origin_is_told_by_new_and_by_open() {
         "wd: the repo \"app\" goes on from the branch wt/work that origin has\n"
     );
     assert_eq!(container.head("work", "app", "HEAD"), next);
-    let out = container.open(&["other", "p"]);
+    let out = container.open(&["other"]);
     assert_passes(&out);
     assert_eq!(
         stderr(&out),

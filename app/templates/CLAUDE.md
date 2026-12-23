@@ -1,7 +1,5 @@
 # {{instance}}
 
-{{purpose}}
-
 ## 組
 
 workspace `{{workspace}}` のinstance。リポとブランチは次のとおり。controlは`repos/{{control}}/`。
@@ -12,6 +10,7 @@ workspace `{{workspace}}` のinstance。リポとブランチは次のとおり�
 
 - コンテナの中。gitのpushと`gh`は、発行サービスが出すworkspaceの名義のトークンで通る。トークンを表示しない
 - 既定ブランチへのpushはpre-push hookが拒む
+- PRの内容で作業するときは、instanceを作った直後に、そのリポのworktreeで`git fetch origin refs/pull/<N>/head`、`git reset --keep FETCH_HEAD`の順に打つ
 
 ## 境界
 
