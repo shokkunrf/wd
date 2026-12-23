@@ -486,6 +486,18 @@ pub fn start(command: &mut Command) -> (std::process::Child, String) {
 pub const WAITING: &str =
     "wd: another operation of wd is running in this workspace; waiting for it to end\n";
 
+/// Runs `verb` while the test holds the lock, and lets it go on after `change`.
+#[allow(clippy::unwrap_used)]
+pub fn run_after(container: &Container, verb: &str, args: &[&str], change: impl Fn()) -> Output {
+    let lock = fs::File::create(container.root().join(".wd/lock")).unwrap();
+    lock.lock().unwrap();
+    let (child, line) = start(&mut container.command(verb, args));
+    assert_eq!(line, WAITING);
+    change();
+    drop(lock);
+    child.wait_with_output().unwrap()
+}
+
 /// Makes the default branch of `app` in the copy of workspace.yaml one that origin does not have.
 #[allow(clippy::unwrap_used)]
 pub fn point_app_to_a_missing_branch(container: &Container) {

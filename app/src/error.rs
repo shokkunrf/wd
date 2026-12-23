@@ -8,6 +8,7 @@ use crate::args::error::ArgsError;
 use crate::bare::error::BareError;
 use crate::commands::down::error::DownError;
 use crate::commands::init::error::InitError;
+use crate::commands::internal::delete::error::InternalDeleteError;
 use crate::commands::internal::exec::error::InternalExecError;
 use crate::commands::internal::open::error::InternalOpenError;
 use crate::commands::internal::pre_push::error::PrePushError;
@@ -20,7 +21,9 @@ use crate::exec::error::ExecError;
 use crate::fs::{DirError, ReadError, WriteError};
 use crate::instance::error::InstanceError;
 use crate::location::error::LocationError;
-use crate::output::{CLIP, TAIL_CUT, Untrusted, clip, escape, fit, fit_lines, quote, quote_block};
+use crate::output::{
+    CLIP, TAIL_CUT, Untrusted, clip, escape, fit, fit_lines, quote, quote_block, quote_lines,
+};
 use crate::root::error::RootError;
 use crate::yaml;
 
@@ -39,6 +42,7 @@ pub enum Error {
     Init(InitError),
     Open(OpenError),
     Up(UpError),
+    VerbDelete(InternalDeleteError),
     VerbExec(InternalExecError),
     VerbOpen(InternalOpenError),
     PrePush(PrePushError),
@@ -193,6 +197,7 @@ impl fmt::Display for Error {
             Error::Init(err) => write!(f, "{err}"),
             Error::Open(err) => write!(f, "{err}"),
             Error::Up(err) => write!(f, "{err}"),
+            Error::VerbDelete(err) => write!(f, "{err}"),
             Error::VerbExec(err) => write!(f, "{err}"),
             Error::VerbOpen(err) => write!(f, "{err}"),
             Error::PrePush(err) => write!(f, "{err}"),
@@ -323,7 +328,12 @@ pub fn write_output(
         }
     }
     if !stdout.is_empty() {
-        write!(f, "\nits standard output:\n{}", block(stdout))?;
+        let lines: Vec<String> = stdout.iter().map(Untrusted::sanitized).collect();
+        write!(
+            f,
+            "\nits standard output:\n{}",
+            quote_lines(&lines).trim_end()
+        )?;
     }
     Ok(())
 }

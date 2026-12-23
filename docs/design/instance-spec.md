@@ -1,6 +1,6 @@
 # instance仕様
 
-workspace層はworkspace仕様`docs/design/workspace-spec.md`が扱い、instanceの内部はこの文書が扱う。workspace層とは、ホストの配置、controlのコピー、workspace.yaml、生成物、コマンド、コンテナの中のwdの動詞、instanceの名前とブランチの導出、`internal new`と`internal open`と`internal close`の手順である。instanceの内部とは、`instances/<instance名>/`の中にあるファイルとゾーン、閉じるときの検査と退避、名義と資格情報がコンテナにどう届くか、複数のマシンで作業するときの規則、検査項目である。土台はADR-0002で、ADR 0008から0016が改めた後の内容で書く。ADRと矛盾するときはADRが正で、ADRに無い細部はworkspace仕様とこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`も、そのリポのIssueである。両方に書いてある事柄はworkspace仕様が正で、この文書はその節を指す。
+workspace層はworkspace仕様`docs/design/workspace-spec.md`が扱い、instanceの内部はこの文書が扱う。workspace層とは、ホストの配置、controlのコピー、workspace.yaml、生成物、コマンド、コンテナの中のwdの動詞、instanceの名前とブランチの導出、`internal new`と`internal open`と`internal delete`の手順である。instanceの内部とは、`instances/<instance名>/`の中にあるファイルとゾーン、名義と資格情報がコンテナにどう届くか、複数のマシンで作業するときの規則、検査項目である。土台はADR-0002で、ADR 0008から0016が改めた後の内容で書く。ADRと矛盾するときはADRが正で、ADRに無い細部はworkspace仕様とこの文書が正である。ADRは非公開のshokkunrf/autopilot-sandboxの`docs/adr/`にあり、`ADR-<番号>`はその決定を指す。`shokkunrf/autopilot-sandbox#<番号>`も、そのリポのIssueである。両方に書いてある事柄はworkspace仕様が正で、この文書はその節を指す。
 
 この文書のパスはすべてコンテナの中のもので、ホストの配置は現れない。`<name>`はworkspace.yamlの`name`、`<instance名>`はinstance名、`<リポ名>`はrepos[]の`name`である。
 
@@ -26,7 +26,7 @@ workspace.yamlはcontrolの直下にあるworkspaceの定義で、キーは`name
 
 purposeはCLAUDE.mdに書くだけで、他のファイルには残さない。
 
-instanceの状態を記録するファイルは無い。instanceがあるかどうかは`instances/<instance名>/`の有無で、リポごとの状態はgitのworktreeの一覧で分かる。2.0.0の`internal open`が書いたinstance.lockが残っていても、読まず、消さない。
+instanceの状態を記録するファイルは無い。instanceがあるかどうかは`instances/<instance名>/`の有無で、リポごとの状態はgitのworktreeの一覧で分かる。2.0.0の`internal open`が書いたinstance.lockが残っていても、読まない。`wd delete`は、これと、purposeの行がある2.0.0のCLAUDE.mdを、wdが作ったものでないファイルとして扱う。
 
 4つあるrefの書式のうち、次だけを使う。
 
@@ -51,18 +51,18 @@ instanceはコンテナの中の`/workspaces/<name>/instances/<instance名>/`に
 
 `wd new`で作った直後は`repos/`だけがあり、ほかは`agent: claude`の最初の`wd open`が作る。`agent: none`では、ほかは作られない。
 
-| ゾーン | 実体 | 書く者 | `close`のとき |
+| ゾーン | 実体 | 書く者 | `wd delete`のとき |
 | --- | --- | --- | --- |
-| 定義層 | CLAUDE.md、`.claude/` | `internal open`が作る。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く | 破棄する |
-| 人のゾーン | NOTES.md | `internal open`が空で作り、人とagentが書く | 退避の方法は未決。shokkunrf/autopilot-sandbox#49で決める |
-| 作業ゾーン | `repos/<リポ名>/`。`/workspaces/<name>/repos/<リポ名>.git`の共有bareから作ったworktree。controlも`repos/<controlのリポ名>/`で同じ構成 | `internal new`か`internal open`が作り、`internal up`がrepos[]の増減に合わせて足し引きする | dirtyと未pushを検査する。下を見る |
-| 成果物ゾーン | `artifacts/` | `internal open`が空で作り、人とagentが置く。残したいものはここに置く、が唯一の規則である | 退避の方法は未決。shokkunrf/autopilot-sandbox#49で決める |
-| それ以外 | 上に無いファイルとディレクトリ | 人とagent | 退避の対象にするかは未決。shokkunrf/autopilot-sandbox#49で決める。残したいものは`artifacts/`に置く。`instances/<instance名>/`ごと消える |
+| 定義層 | CLAUDE.md、`.claude/` | `internal open`が作る。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く | wdが作ったものは消す。そのほかのファイルがあればエラーにする |
+| 人のゾーン | NOTES.md | `internal open`が空で作り、人とagentが書く | 空でなければエラーにする |
+| 作業ゾーン | `repos/<リポ名>/`。`/workspaces/<name>/repos/<リポ名>.git`の共有bareから作ったworktree。controlも`repos/<controlのリポ名>/`で同じ構成 | `internal new`か`internal open`が作り、`internal up`がrepos[]の増減に合わせて足し引きする | commitしていない変更か、pushしていないcommitがあればエラーにする |
+| 成果物ゾーン | `artifacts/` | `internal open`が空で作り、人とagentが、作ったものを置く | 空でなければエラーにする |
+| それ以外 | 上に無いファイルとディレクトリ | 人とagent | あればエラーにする |
 
-- 退避はコンテナの中で、controlのbareのブランチへcommitする。何をどこへ退避し、どのブランチにcommitするかは未決。shokkunrf/autopilot-sandbox#49で決める。workspaceごと消すときにwdが行う退避は無く、instanceごとに`close`で退避してから`down`し、workspaceのディレクトリを手で消す。手順は[workspace仕様のworkspaceをホストから消す](workspace-spec.md#workspaceをホストから消す)を見る。
-- `close`は`--force`が無ければ、各リポのworktreeのdirtyと未pushを検査し、1件でもあれば「退避されていない作業がある」というエラーにする。dirtyと未pushの定義と命令は[workspace仕様の`internal check`](workspace-spec.md#internal-check)と`internal close`を見る。PRを指したリポも同じで、無条件に破棄する規則は無い。
-- `--force`は検査を飛ばし、`git worktree remove --force`で外す。`--force`のときの退避は未決。shokkunrf/autopilot-sandbox#49で決める。
-- 作業ゾーンのcheckoutは共有bareのworktreeなので、ディレクトリを消すだけでは足りず、`git worktree remove`と`git worktree prune`で登録を外す。`wt/<instance名>`ブランチを消すかは未決。shokkunrf/autopilot-sandbox#49で決める。順序は[workspace仕様のclose](workspace-spec.md#close)と[`internal close`](workspace-spec.md#internal-close)を見る。
+- wdは、instanceの中のものを別の場所に移さない。残したいものは、消す前に人かagentが移す。
+- `wd delete`は、残っているものが1つでもあれば、何も消さずにエラーにする。`--force`は、確かめずに全部を消す。判定と、消す順番は、[workspace仕様のdelete](workspace-spec.md#delete)と、[`internal delete`](workspace-spec.md#internal-delete)を見る。
+- リポの`.gitignore`が無視するファイルは、確かめずに消す。
+- 作業ゾーンのcheckoutは共有bareのworktreeなので、ディレクトリを手で消すだけでは、bareにworktreeの登録とブランチ`wt/<instance名>`が残る。
 - pre-push hookは共有bareの`core.hooksPath`で設定するので、instanceごとには置かない。
 
 ## 4. ポートとミドルウェア
@@ -83,13 +83,13 @@ DB名やスキーマ名の分け方はwdが定めず、workspaceのシステム�
 
 - workspace.yamlと`.devcontainer/`はcontrolでgitで共有し、実体は各マシンで`wd up <URL> --identity <キー>`で実体化する。実体のファイル同期はしない。別のマシンでの実体化の手順はrunbookにある。
 - `internal new`と`internal open`はworktreeを作る前に全リポのbareをoriginからfetchし、PRを指していないリポでは`origin/wt/<instance名>`があればそれを基点にする。pushしてあれば、別のマシンで同じ名前の`new`か`open`が続きから始まる。ホストの`new`と`open`はcontrolのコピーをfetchしない。
-- 同じ`wt/<instance名>`を同時に触るのは1マシンまでである。移る前にcommitしてpushする。pushせずに移ると、移った先では古い`origin/wt/<instance名>`から切られ、元のマシンで`close`すると、残ったcommitが未pushとして検出され、エラーになる。
+- 同じ`wt/<instance名>`を同時に触るのは1マシンまでである。移る前にcommitしてpushする。pushせずに移ると、移った先では古い`origin/wt/<instance名>`から切られ、元のマシンで`wd delete`を打つと、pushしていないcommitがあるというエラーになる。
 - マシンを跨いで持ち運びたくなる情報は、instanceの外(リポやIssue)に出すべき情報である。NOTES.mdもDBも持ち運ばない。
 - 名義はマシンごとに選ぶ。複数のマシンが共通の名義を持つ保証は無く、同じworkspaceの成果物にマシンによって違う名義が現れうる。[workspace仕様の名義と資格情報](workspace-spec.md#名義と資格情報)を見る。
 
 ## 7. 検査項目
 
-検査の置き場は4つである。ホストの前提検査は[workspace仕様の前提検査](workspace-spec.md#前提検査)を見る。コンテナと生成物の不一致は`up`と`down`がコンテナのラベルのハッシュと今の生成物のハッシュで判定し、dirtyと未push、発行ソケットが無効になっていることは`internal check`が調べる。`internal check`は`up`の手順10と`down`が呼ぶ。Claudeのログインの状態は、`open`がセッションの起動の前にコンテナの中で確かめる。[workspace仕様のopen](workspace-spec.md#open)を見る。instanceを閉じるときのdirtyと未pushは`internal close`が調べる。どちらも[workspace仕様のコンテナの中のwd](workspace-spec.md#コンテナの中のwd)を見る。workspace仕様のコマンド表に診断だけを行うコマンドは無く、`up --check`は`up`から生成物の書き込みとコンテナの操作を除いたものである。
+検査の置き場は4つである。ホストの前提検査は[workspace仕様の前提検査](workspace-spec.md#前提検査)を見る。コンテナと生成物の不一致は`up`と`down`がコンテナのラベルのハッシュと今の生成物のハッシュで判定し、dirtyと未push、発行ソケットが無効になっていることは`internal check`が調べる。`internal check`は`up`の手順10と`down`が呼ぶ。Claudeのログインの状態は、`open`がセッションの起動の前にコンテナの中で確かめる。[workspace仕様のopen](workspace-spec.md#open)を見る。instanceに残っているものは`internal delete`が調べる。どちらも[workspace仕様のコンテナの中のwd](workspace-spec.md#コンテナの中のwd)を見る。workspace仕様のコマンド表に診断だけを行うコマンドは無く、`up --check`は`up`から生成物の書き込みとコンテナの操作を除いたものである。
 
 instanceの中の検査項目は次のとおりである。
 

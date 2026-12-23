@@ -266,6 +266,20 @@ pub fn remove_dir_tree(path: &Path) -> Result<(), DirError> {
     }
 }
 
+/// Removes everything in the directory. A symlink in it is removed and not followed.
+#[allow(clippy::disallowed_methods)]
+pub fn empty_dir(path: &Path) -> Result<(), DirError> {
+    for (name, kind) in list_dir(path)? {
+        let entry = path.join(name);
+        match kind {
+            Kind::Dir => std::fs::remove_dir_all(entry),
+            _ => std::fs::remove_file(entry),
+        }
+        .map_err(DirError::Io)?;
+    }
+    Ok(())
+}
+
 /// Follows a symlink at `path`, as connecting to a socket always does.
 #[allow(clippy::disallowed_methods)]
 pub fn connect(path: &Path) -> io::Result<UnixStream> {

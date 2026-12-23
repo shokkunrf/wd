@@ -48,20 +48,37 @@ pub fn utf8(value: OsString, what: &'static str) -> Result<String, Error> {
         .map_err(|value| Error::NotUtf8 { what, value })
 }
 
+/// The option, without its dashes, that skips the checks before something is removed.
+pub const FORCE: &str = "force";
+
 /// The arguments that are left, for a command that takes no option.
 pub fn values(command: &'static str, parser: &mut lexopt::Parser) -> Result<Vec<String>, Error> {
+    let (values, force) = values_and_force(command, parser)?;
+    if force {
+        return Err(lexopt::Arg::Long(FORCE).unexpected().into());
+    }
+    Ok(values)
+}
+
+/// The arguments that are left and whether `--force` is one of them, for a command that takes no other option.
+pub fn values_and_force(
+    command: &'static str,
+    parser: &mut lexopt::Parser,
+) -> Result<(Vec<String>, bool), Error> {
     use lexopt::prelude::*;
 
     let mut values = Vec::new();
+    let mut force = false;
     while let Some(arg) = parser.next()? {
         match arg {
+            Long(FORCE) => force = true,
             Value(value) => values.push(value.into_string().map_err(|value| {
                 Error::Arguments(ArgsError::ArgumentNotUtf8 { command, value })
             })?),
             _ => return Err(arg.unexpected().into()),
         }
     }
-    Ok(values)
+    Ok((values, force))
 }
 
 /// The arguments before the first `--`, and the command after it, which is empty when there is none.

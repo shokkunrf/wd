@@ -13,8 +13,10 @@ mod error;
 mod exec;
 mod executable;
 mod fs;
+mod gh;
 mod git_version;
 mod instance;
+mod instance_files;
 mod ledger;
 mod location;
 mod lock;
@@ -68,6 +70,7 @@ fn run(args: Vec<OsString>) -> Result<ExitCode, Error> {
         }
         Some(Value(command)) => {
             let (name, runs, run): (&'static str, Runs, RunCommand) = match command.to_str() {
+                Some("delete") => ("delete", commands::delete::RUNS, commands::delete::run),
                 Some("down") => ("down", commands::down::RUNS, commands::down::run),
                 // The only command whose status is not that of wd.
                 Some("exec") => {
@@ -112,6 +115,11 @@ fn internal(parser: &mut lexopt::Parser) -> Result<(), Error> {
             "internal credential",
             commands::internal::credential::RUNS,
             commands::internal::credential::run,
+        ),
+        Some("delete") => (
+            "internal delete",
+            commands::internal::delete::RUNS,
+            commands::internal::delete::run,
         ),
         Some("exec") => (
             "internal exec",

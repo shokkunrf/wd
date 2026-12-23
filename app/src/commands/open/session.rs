@@ -8,6 +8,7 @@ use crate::commands::open::error::OpenError;
 use crate::commands::open::error::TmuxNext;
 use crate::error::Error;
 use crate::exec::{self, Place};
+use crate::instance;
 use crate::name::Name;
 use crate::output::{self, TAIL_CUT, Untrusted};
 use crate::process::Logged;
@@ -49,7 +50,7 @@ pub struct Session {
 
 impl Session {
     fn tmux_name(&self) -> String {
-        format!("wd-{}", self.instance.as_str())
+        instance::session(&self.instance)
     }
 
     /// The session target that matches only the session of this exact name, not another one that starts with it.

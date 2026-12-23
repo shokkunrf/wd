@@ -4,5 +4,6 @@
 #![cfg(debug_assertions)]
 
 mod container;
+mod delete;
 mod new;
 mod open;

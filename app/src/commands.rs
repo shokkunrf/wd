@@ -1,3 +1,4 @@
+pub mod delete;
 pub mod down;
 pub mod exec;
 pub mod init;

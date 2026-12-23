@@ -22,6 +22,8 @@ pub mod error;
 const WORKSPACE_YAML: &str = "workspace.yaml";
 /// The most bytes of a file by which git links a worktree and its entry.
 const LINK_LIMIT: u64 = 64 * 1024;
+/// How `git ls-files --stage` begins the entry of a submodule.
+const SUBMODULE_MODE: &[u8] = b"160000 ";
 
 /// What the `remote.origin.url` of a bare is, compared with the URL that workspace.yaml gives the repo.
 #[derive(Debug, PartialEq, Eq)]
@@ -74,20 +76,32 @@ pub fn lack_at(listed: &[Worktree], path: &Path) -> Option<Lack> {
     }
 }
 
-/// Whether `text`, of the `.git` file at `link`, names an entry that is of this worktree and that git did not finish.
-fn is_link_to_unfinished(text: &[u8], link: &Path) -> bool {
-    let Some(entry) = text.strip_prefix(b"gitdir: ") else {
-        return false;
-    };
+/// The entry that `text`, of the `.git` file at `link`, names, if that entry is of this worktree.
+fn entry_of(text: &[u8], link: &Path) -> Option<PathBuf> {
     // git writes relative paths when it is configured to, from the directory of the file.
     let from = |dir: &Path, text: &[u8]| dir.join(OsStr::from_bytes(text.trim_ascii_end()));
-    let entry = from(link.parent().unwrap_or(link), entry);
-    let read = |name| match fs::read_nofollow(&entry.join(name), LINK_LIMIT) {
+    let entry = from(link.parent()?, text.strip_prefix(b"gitdir: ")?);
+    same_path(&from(&entry, &read_link(&entry.join("gitdir"))), link).then_some(entry)
+}
+
+/// The small file at `path`, or nothing when it cannot be read.
+fn read_link(path: &Path) -> Vec<u8> {
+    match fs::read_nofollow(path, LINK_LIMIT) {
         Ok(Some(text)) => text,
         _ => Vec::new(),
-    };
-    read("locked").trim_ascii_end() == b"initializing"
-        && same_path(&from(&entry, &read("gitdir")), link)
+    }
+}
+
+/// Removes the empty directory at `path`, if one is there, since git does not forget an entry while it is.
+pub fn remove_empty(path: &Path) -> Result<(), Error> {
+    match fs::remove_empty_dir(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::Filesystem {
+            action: "remove",
+            path: path.to_owned(),
+            reason: err.to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Whether two paths lead to the same place, the spelling and the symlinks aside.
@@ -379,21 +393,7 @@ impl Bare {
             OsStr::new("--exclude-per-directory=.gitignore"),
         ];
         for (command, args) in [("status", &status[..]), ("ls-files", &untracked[..])] {
-            let out = process::container_git(worktree, args, Stdio::null()).map_err(|err| {
-                Error::GitSpawn {
-                    reason: err.to_string(),
-                }
-            })?;
-            if !out.status.success() {
-                return Err(Error::Bare(BareError::BareGit {
-                    command,
-                    path: worktree.to_owned(),
-                    status: out.status.to_string(),
-                    stderr: out.stderr,
-                    retry: self.retry,
-                }));
-            }
-            if !out.stdout.is_empty() {
+            if !self.git_of(worktree, command, args)?.stdout.is_empty() {
                 return Ok(true);
             }
         }
@@ -411,6 +411,83 @@ impl Bare {
         ])?;
         self.succeeded("rev-list", &out)?;
         Ok(!out.stdout.is_empty())
+    }
+
+    /// Whether the commit is reachable from no ref of origin.
+    pub fn lacks_in_origin(&self, commit: &CommitId) -> Result<bool, Error> {
+        let out = self.git(&[
+            OsStr::new("rev-list"),
+            OsStr::new("--max-count=1"),
+            OsStr::new(commit.as_str()),
+            OsStr::new("--not"),
+            OsStr::new("--remotes=origin"),
+        ])?;
+        self.succeeded("rev-list", &out)?;
+        Ok(!out.stdout.is_empty())
+    }
+
+    /// Where the bare keeps what is only of the worktree at `path`, or None when what is there is not that worktree, but a clone or a copy of another one.
+    pub fn entry(&self, path: &Path) -> Option<PathBuf> {
+        let link = path.join(".git");
+        let entry = entry_of(&read_link(&link), &link)?;
+        same_path(entry.parent()?.parent()?, &self.path).then_some(entry)
+    }
+
+    /// Whether the worktree has a file that git was told not to look at, with `skip-worktree` or `assume-unchanged`, so that `is_dirty` does not see its changes. A sparse checkout marks the files that it leaves out.
+    pub fn hides_files(&self, worktree: &Path) -> Result<bool, Error> {
+        let args = [
+            OsStr::new("ls-files"),
+            OsStr::new("-v"),
+            OsStr::new("-z"),
+            OsStr::new("--full-name"),
+        ];
+        let out = self.git_of(worktree, "ls-files", &args)?;
+        Ok(out
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|entry| matches!(entry.first(), Some(b'S' | b'a'..=b'z')))
+            .filter_map(|entry| entry.get(2..))
+            .any(|path| {
+                matches!(
+                    fs::entry_exists(&worktree.join(OsStr::from_bytes(path))),
+                    Ok(true)
+                )
+            }))
+    }
+
+    /// Whether the worktree, whose entry is `entry`, has or had a submodule, with which `git worktree remove` refuses it unless it is forced.
+    pub fn has_submodules(&self, worktree: &Path, entry: &Path) -> Result<bool, Error> {
+        if matches!(fs::is_dir(&entry.join("modules")), Ok(true)) {
+            return Ok(true);
+        }
+        let staged = [
+            OsStr::new("ls-files"),
+            OsStr::new("--stage"),
+            OsStr::new("-z"),
+        ];
+        let out = self.git_of(worktree, "ls-files", &staged)?;
+        Ok(out
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|entry| entry.starts_with(SUBMODULE_MODE))
+            .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
+            .any(|path| {
+                let link = worktree.join(OsStr::from_bytes(path)).join(".git");
+                matches!(fs::entry_exists(&link), Ok(true))
+            }))
+    }
+
+    /// Deletes the local branch only if it is still at `tip`, and takes its upstream off, which a new branch of the name would have again.
+    pub fn delete_branch(&self, branch: &str, tip: &CommitId) -> Result<(), Error> {
+        let full = format!("refs/heads/{branch}");
+        let deleted = self.git(&[
+            OsStr::new("update-ref"),
+            OsStr::new("-d"),
+            OsStr::new(&full),
+            OsStr::new(tip.as_str()),
+        ])?;
+        self.check_moved(branch, tip, &deleted)?;
+        self.clear_upstream(branch)
     }
 
     /// The local branch `branch` of the bare, and whether `base`, a rev, has all of its commits.
@@ -491,18 +568,24 @@ impl Bare {
             OsStr::new(base.as_str()),
             OsStr::new(tip.as_str()),
         ])?;
-        if !moved.status.success() {
-            if self.resolve(&full)?.as_ref() == Some(tip) {
-                return Err(self.failed("update-ref", &moved));
-            }
-            return Err(Error::Bare(BareError::BranchMoved {
-                repo: self.repo.as_str().to_owned(),
-                branch: branch.to_owned(),
-                stderr: moved.stderr,
-                retry: self.retry,
-            }));
-        }
+        self.check_moved(branch, tip, &moved)?;
         self.clear_upstream(branch)
+    }
+
+    /// Tells an `update-ref` that failed since the branch is not at `tip` any more from one that failed otherwise.
+    fn check_moved(&self, branch: &str, tip: &CommitId, out: &Output) -> Result<(), Error> {
+        if out.status.success() {
+            return Ok(());
+        }
+        if self.resolve(&format!("refs/heads/{branch}"))?.as_ref() == Some(tip) {
+            return Err(self.failed("update-ref", out));
+        }
+        Err(Error::Bare(BareError::BranchMoved {
+            repo: self.repo.as_str().to_owned(),
+            branch: branch.to_owned(),
+            stderr: out.stderr.clone(),
+            retry: self.retry,
+        }))
     }
 
     /// Takes the upstream off the local branch, which a branch that was made from a remote ref may have, so that it never tracks the default branch.
@@ -627,7 +710,7 @@ impl Bare {
         Ok(true)
     }
 
-    /// Removes the worktree at `path` with whatever it holds, which no one has used. The second `--force` is for the lock of an unfinished one.
+    /// Removes the worktree at `path` with whatever it holds. The second `--force` is for a locked one, as an unfinished one is.
     pub fn discard_worktree(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
         let out = self.git_holding(
             lock,
@@ -650,7 +733,9 @@ impl Bare {
             Err(_) => false,
             Ok(entries) => match fs::read_nofollow(&link, LINK_LIMIT) {
                 Ok(Some(text)) if text.is_empty() => entries.len() == 1,
-                Ok(Some(text)) => is_link_to_unfinished(&text, &link),
+                Ok(Some(text)) => entry_of(&text, &link).is_some_and(|entry| {
+                    read_link(&entry.join("locked")).trim_ascii_end() == b"initializing"
+                }),
                 Ok(None) => entries.is_empty(),
                 Err(_) => false,
             },
@@ -678,7 +763,7 @@ impl Bare {
     }
 
     /// Forgets the one worktree of the bare at `path`, whose directory is gone or has no change, and no other entry. `git worktree remove` accepts a missing directory and refuses a locked entry.
-    fn forget_worktree(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
+    pub fn forget_worktree(&self, lock: &Lock, path: &Path) -> Result<(), Error> {
         let out = self.git_holding(
             lock,
             &[
@@ -704,6 +789,30 @@ impl Bare {
     /// Runs git on this bare.
     fn git(&self, args: &[&OsStr]) -> Result<Output, Error> {
         self.git_in(&self.path, args)
+    }
+
+    /// Runs git in the worktree, and stops when it fails.
+    fn git_of(
+        &self,
+        worktree: &Path,
+        command: &'static str,
+        args: &[&OsStr],
+    ) -> Result<Output, Error> {
+        let out = process::container_git(worktree, args, Stdio::null()).map_err(|err| {
+            Error::GitSpawn {
+                reason: err.to_string(),
+            }
+        })?;
+        if out.status.success() {
+            return Ok(out);
+        }
+        Err(Error::Bare(BareError::BareGit {
+            command,
+            path: worktree.to_owned(),
+            status: out.status.to_string(),
+            stderr: out.stderr,
+            retry: self.retry,
+        }))
     }
 
     /// Runs git on this bare for a change of its worktrees, which keeps the lock until it ends.

@@ -26,6 +26,9 @@ impl fmt::Display for LocationError {
                 f,
                 "`wd {command}` runs only on the host, but WD_WORKSPACE is set, which marks the inside of a container; run it on the host{}",
                 match *command {
+                    "delete" => {
+                        "; inside the container, wd internal delete <instance> deletes an instance"
+                    }
                     "exec" => {
                         "; inside the container, wd internal exec <instance> -- <command> runs a command in an instance"
                     }

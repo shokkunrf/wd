@@ -216,18 +216,6 @@ fn check_free(root: &Path, repo: &Name, listed: &[Worktree], path: &Path) -> Res
     }))
 }
 
-/// Removes the empty directory at `path`, if one is there, since git does not forget an entry while it is.
-fn remove_empty(path: &Path) -> Result<(), Error> {
-    match fs::remove_empty_dir(path) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(Error::Filesystem {
-            action: "remove",
-            path: path.to_owned(),
-            reason: err.to_string(),
-        }),
-        _ => Ok(()),
-    }
-}
-
 /// Step 10: the worktrees that the instances lack are made. One that cannot be made is told with why and does not stop the rest.
 fn add_worktrees(
     lock: &Lock,
@@ -302,7 +290,7 @@ fn add_worktree(
     })?;
     if lack != Lack::Unfinished {
         check_free(root, repo.name(), &bare.worktrees()?, path)?;
-        remove_empty(path)?;
+        bare::remove_empty(path)?;
     }
     // An unfinished one is discarded here too: the run that was making it has ended, since this one has the lock.
     match bare.forget_stale_at(lock, path, start.sha.as_str())? {
@@ -361,7 +349,7 @@ fn remove_repos(
                 Some(Lack::Unfinished) => bare.discard_unfinished(lock, &worktree)?,
                 Some(Lack::Absent | Lack::Gone) => {
                     check_free(root, repo, &listed, &worktree)?;
-                    remove_empty(&worktree)?;
+                    bare::remove_empty(&worktree)?;
                 }
             }
         }
