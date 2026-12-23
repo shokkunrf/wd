@@ -1,51 +1,93 @@
-//! The files of an instance that the executable carries: CLAUDE.md from its template, and `.claude/skills/` with the skills.
+//! The files of an instance apart from its worktrees: NOTES.md, `artifacts/`, `.claude/skills/` with the skills that the executable carries, and CLAUDE.md from its template.
 
 use std::path::Path;
 
 use crate::error::Error;
+use crate::fs;
+use crate::instance;
+use crate::name::Name;
+use crate::workspace::Workspace;
 
-use super::{make_dir, make_file};
+/// The modes of what wd makes in an instance.
+const FILE_MODE: u32 = 0o644;
+const DIR_MODE: u32 = 0o755;
 
-const CLAUDE_MD: &str = include_str!("../../../../templates/CLAUDE.md");
+const CLAUDE_MD: &str = include_str!("../templates/CLAUDE.md");
 
 /// The files of `skills/` of the repo, each with its path below `.claude/skills/`, which is `<skill>/<file>` and sorted. A test checks the list against the directory.
 const SKILLS: [(&str, &str); 8] = [
-    (
-        "adr/SKILL.md",
-        include_str!("../../../../../skills/adr/SKILL.md"),
-    ),
+    ("adr/SKILL.md", include_str!("../../skills/adr/SKILL.md")),
     (
         "conclude/SKILL.md",
-        include_str!("../../../../../skills/conclude/SKILL.md"),
+        include_str!("../../skills/conclude/SKILL.md"),
     ),
     (
         "grill/SKILL.md",
-        include_str!("../../../../../skills/grill/SKILL.md"),
+        include_str!("../../skills/grill/SKILL.md"),
     ),
     (
         "grill/upstream-LICENSE",
-        include_str!("../../../../../skills/grill/upstream-LICENSE"),
+        include_str!("../../skills/grill/upstream-LICENSE"),
     ),
     (
         "grill/upstream-grilling.md",
-        include_str!("../../../../../skills/grill/upstream-grilling.md"),
+        include_str!("../../skills/grill/upstream-grilling.md"),
     ),
     (
         "handoff/SKILL.md",
-        include_str!("../../../../../skills/handoff/SKILL.md"),
+        include_str!("../../skills/handoff/SKILL.md"),
     ),
-    (
-        "task/SKILL.md",
-        include_str!("../../../../../skills/task/SKILL.md"),
-    ),
+    ("task/SKILL.md", include_str!("../../skills/task/SKILL.md")),
     (
         "topic/SKILL.md",
-        include_str!("../../../../../skills/topic/SKILL.md"),
+        include_str!("../../skills/topic/SKILL.md"),
     ),
 ];
 
+/// Makes the files of the instance that are not there, with CLAUDE.md last, so that an instance that has it has all of them. What is there is left as it is.
+pub fn make(root: &Path, declared: &Workspace, name: &Name, purpose: &str) -> Result<(), Error> {
+    let dir = instance::dir(root, name);
+    make_file(&dir.join("NOTES.md"), b"")?;
+    make_dir(&dir.join("artifacts"))?;
+    make_skills(&dir)?;
+    let branch = instance::branch(name);
+    let repos: Vec<String> = declared
+        .repos()
+        .iter()
+        .map(|repo| format!("- `repos/{}/` \u{2014} `{branch}`", repo.name().as_str()))
+        .collect();
+    let values = [
+        ("instance", name.as_str().to_owned()),
+        ("purpose", purpose.to_owned()),
+        ("workspace", declared.name().as_str().to_owned()),
+        ("control", declared.control().as_str().to_owned()),
+        ("repos", repos.join("\n")),
+    ];
+    make_claude_md(&dir, &values)
+}
+
+/// Writes the file whole, unless something is at `path`.
+fn make_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    if instance::exists(path)? {
+        return Ok(());
+    }
+    fs::write_replace(path, bytes, FILE_MODE).map_err(|err| Error::write(path, err))
+}
+
+/// Makes the directory, unless something is at `path`.
+fn make_dir(path: &Path) -> Result<(), Error> {
+    match fs::make_dir(path, DIR_MODE) {
+        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(Error::Filesystem {
+            action: "create",
+            path: path.to_owned(),
+            reason: err.to_string(),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// Makes CLAUDE.md in the instance directory `dir`, with the placeholders of the template filled from `values`.
-pub fn make_claude_md(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
+fn make_claude_md(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
     make_file(
         &dir.join("CLAUDE.md"),
         &substitute(CLAUDE_MD.as_bytes(), values),
@@ -53,7 +95,7 @@ pub fn make_claude_md(dir: &Path, values: &[(&str, String)]) -> Result<(), Error
 }
 
 /// Makes `.claude/skills/` with the skills as they are in the instance directory `dir`. The directories are made even when nothing goes in them, since CLAUDE.md says where the skills are.
-pub fn make_skills(dir: &Path) -> Result<(), Error> {
+fn make_skills(dir: &Path) -> Result<(), Error> {
     let claude = dir.join(".claude");
     make_dir(&claude)?;
     let skills = claude.join("skills");
@@ -103,7 +145,6 @@ fn placeholder<'a>(text: &[u8], values: &'a [(&str, String)]) -> Option<(&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fs;
 
     fn values() -> Vec<(&'static str, String)> {
         vec![

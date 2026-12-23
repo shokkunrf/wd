@@ -6,16 +6,15 @@ use crate::args::error::ArgsError;
 use crate::commands::internal::open::error::InternalOpenError;
 use crate::create;
 use crate::error::Error;
-use crate::fs;
 use crate::instance;
 use crate::instance::error::InstanceError;
+use crate::instance_files;
 use crate::location::{self, Runs};
 use crate::lock::Lock;
 use crate::name::Name;
 use crate::output::{self, quote};
 use crate::workspace::{Agent, Workspace};
 
-mod claude;
 pub mod error;
 
 pub const RUNS: Runs = Runs::Container;
@@ -23,8 +22,6 @@ pub const RUNS: Runs = Runs::Container;
 const MAX_PURPOSE: usize = 200;
 /// The command that the user runs again after a stop.
 const RETRY: &str = "wd open";
-const DIR_MODE: u32 = 0o755;
-const FILE_MODE: u32 = 0o644;
 
 /// The arguments, each checked in its format.
 struct Args {
@@ -108,7 +105,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     }
     create::create(&lock, &root, &declared, &args.name, RETRY)?;
     // Something may use the instance from here on, so a stop leaves it, and the next run makes the files that it lacks.
-    make_files(&root, &declared, &args)
+    instance_files::make(&root, &declared, &args.name, args.purpose.as_str())
 }
 
 /// Checks that the instance that is there has every worktree, and makes its files when CLAUDE.md, the last of them, is not there.
@@ -124,7 +121,7 @@ fn reopen(root: &Path, declared: &Workspace, args: &Args) -> Result<(), Error> {
     let outcome = if instance::exists(&instance::dir(root, &args.name).join("CLAUDE.md"))? {
         "nothing was changed"
     } else {
-        make_files(root, declared, args)?;
+        instance_files::make(root, declared, &args.name, args.purpose.as_str())?;
         "only the files that it lacked were made"
     };
     output::notice(&format!(
@@ -132,48 +129,6 @@ fn reopen(root: &Path, declared: &Workspace, args: &Args) -> Result<(), Error> {
         quote(args.name.as_str())
     ));
     Ok(())
-}
-
-/// Makes the files of the instance that are not there, with CLAUDE.md last, so that an instance that has it has all of them. What is there is left as it is.
-fn make_files(root: &Path, declared: &Workspace, args: &Args) -> Result<(), Error> {
-    let dir = instance::dir(root, &args.name);
-    make_file(&dir.join("NOTES.md"), b"")?;
-    make_dir(&dir.join("artifacts"))?;
-    claude::make_skills(&dir)?;
-    let branch = instance::branch(&args.name);
-    let repos: Vec<String> = declared
-        .repos()
-        .iter()
-        .map(|repo| format!("- `repos/{}/` \u{2014} `{branch}`", repo.name().as_str()))
-        .collect();
-    let values = [
-        ("instance", args.name.as_str().to_owned()),
-        ("purpose", args.purpose.as_str().to_owned()),
-        ("workspace", declared.name().as_str().to_owned()),
-        ("control", declared.control().as_str().to_owned()),
-        ("repos", repos.join("\n")),
-    ];
-    claude::make_claude_md(&dir, &values)
-}
-
-/// Writes the file whole, unless something is at `path`.
-fn make_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    if instance::exists(path)? {
-        return Ok(());
-    }
-    fs::write_replace(path, bytes, FILE_MODE).map_err(|err| Error::write(path, err))
-}
-
-/// Makes the directory, unless something is at `path`.
-fn make_dir(path: &Path) -> Result<(), Error> {
-    match fs::make_dir(path, DIR_MODE) {
-        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(Error::Filesystem {
-            action: "create",
-            path: path.to_owned(),
-            reason: err.to_string(),
-        }),
-        _ => Ok(()),
-    }
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
