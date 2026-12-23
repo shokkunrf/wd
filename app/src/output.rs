@@ -62,9 +62,12 @@ pub fn report(err: &Error) {
     write_lines("wd: error: ", &err.to_string());
 }
 
+/// What a line that stops nothing starts with.
+pub const NOTICE: &str = "wd: ";
+
 /// Writes one `wd: ` line per line of `text`, for what stops nothing.
 pub fn notice(text: &str) {
-    write_lines("wd: ", text);
+    write_lines(NOTICE, text);
 }
 
 fn write_lines(prefix: &str, text: &str) {

@@ -3,9 +3,8 @@
 use std::path::Path;
 
 use crate::error::Error;
-use crate::fs;
 
-use super::{DIR_MODE, FILE_MODE};
+use super::{make_dir, make_file};
 
 const CLAUDE_MD: &str = include_str!("../../../../templates/CLAUDE.md");
 
@@ -45,11 +44,16 @@ const SKILLS: [(&str, &str); 8] = [
     ),
 ];
 
-/// Writes CLAUDE.md, with the placeholders of the template filled from `values`, and `.claude/skills/` with the skills as they are into the instance directory `dir`. The directories are made even when nothing goes in them, since CLAUDE.md says where the skills are.
-pub fn write(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
-    let path = dir.join("CLAUDE.md");
-    fs::write_replace(&path, &substitute(CLAUDE_MD.as_bytes(), values), FILE_MODE)
-        .map_err(|err| Error::write(&path, err))?;
+/// Makes CLAUDE.md in the instance directory `dir`, with the placeholders of the template filled from `values`.
+pub fn make_claude_md(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
+    make_file(
+        &dir.join("CLAUDE.md"),
+        &substitute(CLAUDE_MD.as_bytes(), values),
+    )
+}
+
+/// Makes `.claude/skills/` with the skills as they are in the instance directory `dir`. The directories are made even when nothing goes in them, since CLAUDE.md says where the skills are.
+pub fn make_skills(dir: &Path) -> Result<(), Error> {
     let claude = dir.join(".claude");
     make_dir(&claude)?;
     let skills = claude.join("skills");
@@ -61,19 +65,9 @@ pub fn write(dir: &Path, values: &[(&str, String)]) -> Result<(), Error> {
             make_dir(&skills.join(skill))?;
             made = skill;
         }
-        let file = skills.join(path);
-        fs::write_replace(&file, content.as_bytes(), FILE_MODE)
-            .map_err(|err| Error::write(&file, err))?;
+        make_file(&skills.join(path), content.as_bytes())?;
     }
     Ok(())
-}
-
-fn make_dir(path: &Path) -> Result<(), Error> {
-    fs::make_dir(path, DIR_MODE).map_err(|err| Error::Filesystem {
-        action: "create",
-        path: path.to_owned(),
-        reason: err.to_string(),
-    })
 }
 
 /// `template` with each `{{key}}` of `values` replaced in one pass from left to right, so that a value that has a placeholder in it is not filled in again. A `{{...}}` that is not a key of `values` stays as it is.
@@ -109,6 +103,7 @@ fn placeholder<'a>(text: &[u8], values: &'a [(&str, String)]) -> Option<(&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs;
 
     fn values() -> Vec<(&'static str, String)> {
         vec![

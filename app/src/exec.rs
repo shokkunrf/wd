@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::exec::error::ExecError;
+use crate::lock;
 use crate::name::Name;
 use crate::output::shell_word;
 use crate::process::{self, Logged};
@@ -54,7 +55,7 @@ impl Place {
     }
 }
 
-/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it.
+/// Runs `command` as separate arguments in the container of the workspace `name`, without a shell of the host. What it wrote is kept as `process::devcontainer` keeps it, and wd in the container that waits for the lock is told of at once.
 pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Error> {
     let mut args = vec![
         OsStr::new("exec"),
@@ -65,7 +66,7 @@ pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Err
         OsStr::new("--"),
     ];
     args.extend_from_slice(command);
-    process::devcontainer(&name.project(), &args, place.cwd()).map_err(|err| {
+    process::devcontainer(&name.project(), &args, place.cwd(), Some(lock::WAITING)).map_err(|err| {
         Error::DevcontainerExec(ExecError::DevcontainerSpawn {
             command: "devcontainer exec",
             reason: err.to_string(),

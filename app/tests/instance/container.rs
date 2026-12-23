@@ -212,22 +212,6 @@ impl Container {
         env
     }
 
-    pub fn lock(&self, name: &str, text: &str) {
-        let dir = self.root().join("instances").join(name);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("instance.lock"), text).unwrap();
-    }
-
-    pub fn read_lock(&self, name: &str) -> String {
-        fs::read_to_string(
-            self.root()
-                .join("instances")
-                .join(name)
-                .join("instance.lock"),
-        )
-        .unwrap()
-    }
-
     pub fn worktree(&self, instance: &str, repo: &str) -> PathBuf {
         self.root()
             .join("instances")
@@ -331,6 +315,20 @@ pub fn assert_stops(out: &Output, parts: &[&str]) -> String {
     text
 }
 
+/// Like `assert_stops`, for a stop that leaves an instance and tells so.
+pub fn assert_leaves(out: &Output, parts: &[&str]) -> String {
+    let text = stderr(out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains(" is left without some of its worktrees; wd up on the host makes the rest\n"),
+        "{text}"
+    );
+    for part in parts {
+        assert!(text.contains(part), "{part:?} is not in {text}");
+    }
+    text
+}
+
 /// A container where `wd internal up` has run for a workspace of `control` (branch `develop`), `app` (branch `main`) and `tool` (branch `develop`), in this order.
 pub fn ready(test: &str) -> Container {
     let container = Container::new(test);
@@ -403,13 +401,39 @@ impl Container {
         )
     }
 
-    /// Makes the run of `wd internal open work` stop when its last worktree is made, by taking `artifacts`, which comes next, in the instance.
-    pub fn stop_after_the_last_worktree(&self) {
-        let artifacts = self.instance_dir("work").join("artifacts");
+    /// Makes git of the container stop after it made the worktree of `repo`, with `paused` made, until `go` is there.
+    pub fn pause_after_adding(&self, repo: &str) {
         self.wrap_git(&format!(
-            "case \"$*\" in\n*'worktree add'*'repos/tool'*) /bin/mkdir -p {};;\nesac",
-            artifacts.display()
+            "case \"$*\" in\n*'worktree add'*'repos/{repo}'*) : > {}; i=0; until [ -e {} ] || [ $i -ge 6000 ]; do /bin/sleep 0.01; i=$((i + 1)); done;;\nesac",
+            self.path("paused").display(),
+            self.path("go").display()
         ));
+    }
+
+    #[allow(clippy::panic)]
+    pub fn wait_for_the_pause(&self) {
+        for _ in 0..12000 {
+            if self.path("paused").exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("git was not paused");
+    }
+
+    pub fn go_on(&self) {
+        fs::write(self.path("go"), "").unwrap();
+    }
+
+    /// Leaves the worktree as a git that was killed while it made it does: with the lock of git and an empty `.git` file, and without any other file.
+    pub fn unfinish(&self, instance: &str, repo: &str) {
+        let worktree = self.worktree(instance, repo);
+        let link = fs::read_to_string(worktree.join(".git")).unwrap();
+        let admin = PathBuf::from(link.trim().strip_prefix("gitdir: ").unwrap());
+        fs::write(admin.join("locked"), "initializing").unwrap();
+        fs::remove_dir_all(&worktree).unwrap();
+        fs::create_dir(&worktree).unwrap();
+        fs::write(worktree.join(".git"), "").unwrap();
     }
 
     /// Makes git of the container run the real git and then log its arguments to `git.log`.

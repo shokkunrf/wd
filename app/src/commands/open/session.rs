@@ -134,19 +134,19 @@ impl Session {
 pub fn start(session: &Session) -> Result<(), Error> {
     let attach = session.attach_line();
     if session.has_session()? {
-        output::notice(&format!(
-            "the session {} is already running",
-            session.tmux_name()
-        ));
-        output::notice(&format!("to attach from a terminal, run: {attach}"));
+        already_running(session, &attach);
         return Ok(());
     }
-    let screen = match drive_new(session, &attach, true) {
+    let started = match drive_new(session, &attach, true) {
         // A conversation to continue may not exist, which ends claude at once, so one more start without it has a fresh budget of looks.
         Err(Error::Open(OpenError::ClaudeExited { .. })) => {
             drive_new(session, &attach, false).map_err(exited_again)?
         }
         other => other?,
+    };
+    let Some(screen) = started else {
+        already_running(session, &attach);
+        return Ok(());
     };
     let screen = wait_for_url(session, screen)?;
     match screen.url() {
@@ -163,8 +163,16 @@ pub fn start(session: &Session) -> Result<(), Error> {
     Ok(())
 }
 
-/// Starts the session, with the last conversation continued or not, and drives it to the connected screen.
-fn drive_new(session: &Session, attach: &str, resume: bool) -> Result<Screen, Error> {
+fn already_running(session: &Session, attach: &str) {
+    output::notice(&format!(
+        "the session {} is already running",
+        session.tmux_name()
+    ));
+    output::notice(&format!("to attach from a terminal, run: {attach}"));
+}
+
+/// Starts the session, with the last conversation continued or not, and drives it to the connected screen. It is None when another run started the session meanwhile.
+fn drive_new(session: &Session, attach: &str, resume: bool) -> Result<Option<Screen>, Error> {
     let tmux_name = session.tmux_name();
     let directory = session.directory();
     let label = format!("{}/{}", session.name.as_str(), session.instance.as_str());
@@ -187,9 +195,12 @@ fn drive_new(session: &Session, attach: &str, resume: bool) -> Result<Screen, Er
     args.extend(["--remote-control", "--name", &label]);
     let logged = session.tmux(&args)?;
     if !logged.status.success() {
+        if session.has_session()? {
+            return Ok(None);
+        }
         return Err(session.failed("new-session", logged));
     }
-    drive(session, attach)
+    drive(session, attach).map(Some)
 }
 
 /// The stop for the session that is gone again after the start without `--continue`.

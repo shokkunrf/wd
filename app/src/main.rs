@@ -16,6 +16,7 @@ mod git_version;
 mod instance;
 mod ledger;
 mod location;
+mod lock;
 mod name;
 mod output;
 mod process;

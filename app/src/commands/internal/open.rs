@@ -3,15 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use crate::bare::error::BareError;
-use crate::bare::{Bare, Listed, Local};
+use crate::bare::{self, Bare, Listed, Local};
 use crate::commands::internal::open::error::InternalOpenError;
-use crate::commands::internal::open::error::LeftWorktree;
-use crate::commit_id::CommitId;
 use crate::error::Error;
 use crate::fs;
 use crate::instance::error::InstanceError;
-use crate::instance::{self, Instance, Lock};
+use crate::instance::{self, Start};
 use crate::location::{self, Runs};
+use crate::lock::Lock;
 use crate::name::Name;
 use crate::output::{self, quote};
 use crate::workspace::{self, Repo, Workspace};
@@ -27,8 +26,8 @@ const WORKSPACE_COPY: [&str; 2] = [".wd", "workspace.yaml"];
 const MAX_PURPOSE: usize = 200;
 /// The command that the user runs again after a stop.
 const RETRY: &str = "wd open";
-/// The digits of a commit ID that the template shows.
-const SHORT_SHA: usize = 12;
+/// The command that makes the worktrees that an instance lacks.
+const REST: &str = "wd up";
 const DIR_MODE: u32 = 0o755;
 const FILE_MODE: u32 = 0o644;
 
@@ -41,9 +40,15 @@ struct Args {
 }
 
 impl Args {
-    /// Each ref as `<repo>=pr:<N>`, sorted, so that two sets of refs compare whatever the order.
+    /// Each ref as `<repo>=pr:<N>`, sorted.
     fn ref_texts(&self) -> Vec<String> {
-        texts(&self.refs)
+        let mut texts: Vec<String> = self
+            .refs
+            .iter()
+            .map(|(repo, value)| format!("{}={value}", repo.as_str()))
+            .collect();
+        texts.sort();
+        texts
     }
 }
 
@@ -76,24 +81,13 @@ impl Purpose {
     }
 }
 
-fn texts(refs: &[(Name, String)]) -> Vec<String> {
-    let mut texts: Vec<String> = refs
-        .iter()
-        .map(|(repo, value)| format!("{}={value}", repo.as_str()))
-        .collect();
-    texts.sort();
-    texts
-}
-
 /// What a repo of the instance is made from, and where.
 struct Based {
     repo: Name,
-    /// The ref of origin that the worktree starts at, as `origin/<branch>`.
-    origin_ref: String,
-    sha: CommitId,
+    start: Start,
     path: PathBuf,
-    /// The commit that the local branch of the instance is at, when it is there and `sha` has all of it.
-    tip: Option<CommitId>,
+    /// What the local branch of the instance is, which is not `Kept`.
+    local: Local,
 }
 
 /// What the check of a repo finds.
@@ -106,38 +100,17 @@ enum Checked {
 /// `parser` has consumed the verb.
 pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
-    let workspace = location::workspace()?;
-    let root = location::container_root(&workspace);
-    // Step 1: `internal up` has finished, and the repos that the arguments name are the repos of the workspace.
-    let declared = read_workspace_copy(&root)?;
-    for (repo, _) in &args.refs {
-        if !declared.repos().iter().any(|own| own.name() == repo) {
-            return Err(Error::VerbOpen(InternalOpenError::RefRepoUnknown {
-                repo: repo.as_str().to_owned(),
-            }));
-        }
-    }
-    // Step 2: an instance that is open is not touched.
-    if let Some(open) = instance::find(&root, &args.name)? {
-        let recorded = texts(open.lock.refs());
-        if recorded != args.ref_texts() {
-            return Err(Error::VerbOpen(InternalOpenError::RefsDiffer {
-                instance: args.name.as_str().to_owned(),
-                requested: args.ref_texts(),
-                recorded,
-            }));
-        }
-        output::notice(&format!(
-            "the instance {} is open already, so nothing was changed",
-            quote(args.name.as_str())
-        ));
-        return Ok(());
-    }
     if !args.refs.is_empty() {
         return Err(Error::VerbOpen(InternalOpenError::RefsUnsupported {
             refs: args.ref_texts(),
         }));
     }
+    let workspace = location::workspace()?;
+    let root = location::container_root(&workspace);
+    // The lock comes before the reads, so that what they find is not what a run in progress has made so far.
+    let lock = Lock::take(&root)?;
+    let declared = read_workspace_copy(&root)?;
+    let present = instance::is_present(&root, &args.name)?;
     for repo in declared.repos() {
         let bare = Bare::new(&root, repo.name(), RETRY);
         if !bare.is_present()? {
@@ -147,36 +120,65 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
             }));
         }
     }
-    // Step 3, and the check of every repo, come before the claim, so that a stop that nothing of this run causes leaves nothing to take back, and names every repo that stops the open.
+    if present {
+        return reopen(&root, &declared, &args);
+    }
+    // The check of every repo comes before the claim, so that it leaves nothing behind and names every repo that stops the open.
     for repo in declared.repos() {
         Bare::new(&root, repo.name(), RETRY).fetch_only(repo.url())?;
     }
     let based = check(&root, &declared, &args.name)?;
-    let dir = claim(&root, &args.name)?;
-    let mut made = Vec::new();
-    build(&root, &declared, &args, based, &mut made)
-        .map_err(|cause| roll_back(&root, &dir, &made, cause))
+    claim(&root, &args.name)?;
+    add_worktrees(&lock, &root, &args.name, &based).inspect_err(|_| {
+        output::notice(&format!(
+            "the instance {} is left without some of its worktrees; {REST} on the host makes the rest",
+            quote(args.name.as_str())
+        ));
+    })?;
+    // Something may use the instance from here on, so a stop leaves it, and the next run makes the files that it lacks.
+    make_files(&root, &declared, &args)
 }
 
-/// Makes `instances/<instance>/`, which only one of the runs that try to make it can do.
-fn claim(root: &Path, name: &Name) -> Result<PathBuf, Error> {
+/// Checks that the instance that is there has every worktree, and makes its files when CLAUDE.md, the last of them, is not there.
+fn reopen(root: &Path, declared: &Workspace, args: &Args) -> Result<(), Error> {
+    let mut incomplete = Vec::new();
+    for repo in declared.repos() {
+        let listed = Bare::new(root, repo.name(), RETRY).worktrees()?;
+        let path = instance::worktree(root, &args.name, repo.name());
+        if let Some(lack) = bare::lack_at(&listed, &path) {
+            incomplete.push((repo.name().as_str().to_owned(), lack));
+        }
+    }
+    let instance = args.name.as_str();
+    if !incomplete.is_empty() {
+        return Err(Error::Instance(InstanceError::InstanceIncomplete {
+            instance: instance.to_owned(),
+            repos: incomplete,
+        }));
+    }
+    let outcome = if instance::exists(&instance::dir(root, &args.name).join("CLAUDE.md"))? {
+        "nothing was changed"
+    } else {
+        make_files(root, declared, args)?;
+        "only the files that it lacked were made"
+    };
+    output::notice(&format!(
+        "the instance {} is open already, so {outcome}",
+        quote(instance)
+    ));
+    Ok(())
+}
+
+/// Makes `instances/<instance>/`, which must not be there, so that two runs never make one instance.
+fn claim(root: &Path, name: &Name) -> Result<(), Error> {
     let instances = root.join("instances");
     fs::ensure_dir(&instances).map_err(|err| Error::dir("create", &instances, err))?;
     let dir = instance::dir(root, name);
-    match fs::make_dir(&dir, DIR_MODE) {
-        Ok(()) => Ok(dir),
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(Error::VerbOpen(InternalOpenError::InstanceClaimed {
-                instance: name.as_str().to_owned(),
-                path: dir,
-            }))
-        }
-        Err(err) => Err(Error::Filesystem {
-            action: "create",
-            path: dir,
-            reason: err.to_string(),
-        }),
-    }
+    fs::make_dir(&dir, DIR_MODE).map_err(|err| Error::Filesystem {
+        action: "create",
+        path: dir,
+        reason: err.to_string(),
+    })
 }
 
 /// The base and the state of the branch and of the path of each repo, read and not changed. Every repo that stops the open is named in the error.
@@ -199,38 +201,27 @@ fn check(root: &Path, declared: &Workspace, instance: &Name) -> Result<Vec<Based
     }
 }
 
-/// Step 4 for one repo, up to the point where something is changed: the base is `origin/wt/<instance>` when origin has that, and the default branch otherwise.
+/// What one repo starts from, up to the point where something is changed.
 fn check_repo(root: &Path, repo: &Repo, instance: &Name) -> Result<Checked, Error> {
     let bare = Bare::new(root, repo.name(), RETRY);
-    let branch = format!("wt/{}", instance.as_str());
-    let own = format!("origin/{branch}");
-    let (origin_ref, sha) = match bare.resolve(&format!("refs/remotes/{own}"))? {
-        Some(sha) => (own, sha),
-        None => {
-            let default = format!("origin/{}", repo.default_branch());
-            let Some(sha) = bare.resolve(&format!("refs/remotes/{default}"))? else {
-                return Ok(Checked::Blocked(Error::Instance(
-                    InstanceError::BaseMissing {
-                        repo: repo.name().as_str().to_owned(),
-                        branch: repo.default_branch().to_owned(),
-                        open: true,
-                    },
-                )));
-            };
-            (default, sha)
-        }
+    let Some(start) = instance::start(&bare, repo, instance)? else {
+        return Ok(Checked::Blocked(Error::Instance(
+            InstanceError::BaseMissing {
+                repo: repo.name().as_str().to_owned(),
+                branch: repo.default_branch().to_owned(),
+                open: true,
+            },
+        )));
     };
-    let path = instance::dir(root, instance)
-        .join("repos")
-        .join(repo.name().as_str());
+    let branch = instance::branch(instance);
     let mut one = Based {
         repo: repo.name().clone(),
-        origin_ref,
-        sha,
-        path,
-        tip: None,
+        start,
+        path: instance::worktree(root, instance, repo.name()),
+        local: Local::Absent,
     };
-    if let Some(problem) = one.in_the_way(bare.check_stale_at(&one.path, one.sha.as_str())?) {
+    let sha = one.start.sha.as_str();
+    if let Some(problem) = one.in_the_way(bare.check_stale_at(&one.path, sha)?, RETRY) {
         return Ok(Checked::Blocked(problem));
     }
     if let Some(other) = bare.branch_worktree(&branch, &one.path)? {
@@ -241,104 +232,71 @@ fn check_repo(root: &Path, repo: &Repo, instance: &Name) -> Result<Checked, Erro
             retry: RETRY,
         })));
     }
-    // The base is the commit that was read, so that the lock records what the worktree starts at whatever a fetch does meanwhile.
-    match bare.local_branch(&branch, one.sha.as_str())? {
-        Local::Absent => {}
-        Local::Contained(tip) => one.tip = Some(tip),
-        Local::Kept => {
-            return Ok(Checked::Blocked(Error::Instance(
-                InstanceError::BranchKept {
-                    repo: repo.name().as_str().to_owned(),
-                    branch,
-                    base: one.origin_ref,
-                    push_makes_base: true,
-                    retry: RETRY,
-                },
-            )));
-        }
+    let local = bare.local_branch(&branch, sha)?;
+    if let Local::Kept = local {
+        return Ok(Checked::Blocked(Error::Instance(
+            InstanceError::BranchKept {
+                repo: repo.name().as_str().to_owned(),
+                branch,
+                base: one.start.origin_ref,
+                retry: RETRY,
+            },
+        )));
     }
+    one.local = local;
     Ok(Checked::Ready(one))
 }
 
 impl Based {
     /// The stop that what git lists at the path of the worktree makes, if it makes one.
-    fn in_the_way(&self, listed: Listed) -> Option<Error> {
+    fn in_the_way(&self, listed: Listed, retry: &'static str) -> Option<Error> {
         match listed {
             Listed::Free => None,
             Listed::StaleDetached(head) => Some(Error::Bare(BareError::stale_detached(
                 self.repo.as_str(),
                 &self.path,
                 head.as_str(),
-                &self.origin_ref,
-                RETRY,
+                &self.start.origin_ref,
+                retry,
             ))),
-            Listed::Live(_) => Some(Error::Bare(BareError::WorktreeInTheWay {
+            Listed::Live => Some(Error::Bare(BareError::WorktreeInTheWay {
                 repo: self.repo.as_str().to_owned(),
                 path: self.path.clone(),
                 reason: format!(
                     "repos/{}.git lists a worktree there that git does not prune, for example because it is locked",
                     self.repo.as_str()
                 ),
-                retry: RETRY,
+                retry,
             })),
         }
     }
 }
 
-/// Steps 4 and 6. `made` gets each worktree that this run adds, for the rollback.
-fn build(
-    root: &Path,
-    declared: &Workspace,
-    args: &Args,
-    based: Vec<Based>,
-    made: &mut Vec<(Name, PathBuf)>,
-) -> Result<(), Error> {
-    let branch = format!("wt/{}", args.name.as_str());
-    for one in &based {
-        let bare = Bare::new(root, &one.repo, RETRY);
+fn add_worktrees(lock: &Lock, root: &Path, instance: &Name, based: &[Based]) -> Result<(), Error> {
+    let branch = instance::branch(instance);
+    for one in based {
+        let bare = Bare::new(root, &one.repo, REST);
         // Forgetting the stale entry is the first change, and the listing is read again, since a moment has passed.
-        let listed = bare.forget_stale_at(&one.path, one.sha.as_str())?;
-        if let Some(problem) = one.in_the_way(listed) {
+        let listed = bare.forget_stale_at(lock, &one.path, one.start.sha.as_str())?;
+        if let Some(problem) = one.in_the_way(listed, REST) {
             return Err(problem);
         }
-        let added = bare.add_worktree_over(&one.path, &branch, one.sha.as_str(), one.tip.as_ref());
-        // git keeps the worktree and still fails when only a hook of the checkout fails, so a listed one is this run's to take back.
-        if added.is_ok() || matches!(bare.worktree_at(&one.path), Ok(Some(_))) {
-            made.push((one.repo.clone(), one.path.clone()));
-        }
-        added?;
+        bare.add_worktree(lock, &one.path, &branch, &one.start.sha, &one.local)?;
     }
-    write_files(root, declared, args, based)
+    Ok(())
 }
 
-/// Step 6: the files of the instance, with instance.lock last, so that an instance whose lock reads is complete.
-fn write_files(
-    root: &Path,
-    declared: &Workspace,
-    args: &Args,
-    based: Vec<Based>,
-) -> Result<(), Error> {
+/// Makes the files of the instance that are not there, with CLAUDE.md last, so that an instance that has it has all of them. What is there is left as it is.
+fn make_files(root: &Path, declared: &Workspace, args: &Args) -> Result<(), Error> {
     let dir = instance::dir(root, &args.name);
-    let notes = dir.join("NOTES.md");
-    fs::write_replace(&notes, b"", FILE_MODE).map_err(|err| Error::write(&notes, err))?;
-    let artifacts = dir.join("artifacts");
-    fs::make_dir(&artifacts, DIR_MODE).map_err(|err| Error::Filesystem {
-        action: "create",
-        path: artifacts,
-        reason: err.to_string(),
-    })?;
-    let branch = format!("wt/{}", args.name.as_str());
-    let repos: Vec<String> = based
+    make_file(&dir.join("NOTES.md"), b"")?;
+    make_dir(&dir.join("artifacts"))?;
+    claude::make_skills(&dir)?;
+    let branch = instance::branch(&args.name);
+    let repos: Vec<String> = declared
+        .repos()
         .iter()
-        .map(|made| {
-            // The words are Japanese like the template: em dash, fullwidth parentheses, and the words for "base" and "of".
-            format!(
-                "- `repos/{}/` \u{2014} `{branch}`\u{ff08}\u{57fa}\u{70b9} `{}` \u{306e} `{}`\u{ff09}",
-                made.repo.as_str(),
-                made.origin_ref,
-                made.sha.as_str().get(..SHORT_SHA).unwrap_or_default()
-            )
-        })
+        .map(|repo| format!("- `repos/{}/` \u{2014} `{branch}`", repo.name().as_str()))
         .collect();
     let values = [
         ("instance", args.name.as_str().to_owned()),
@@ -347,43 +305,26 @@ fn write_files(
         ("control", declared.control().as_str().to_owned()),
         ("repos", repos.join("\n")),
     ];
-    claude::write(&dir, &values)?;
-    let shas = based
-        .into_iter()
-        .map(|made| (made.repo, made.sha))
-        .collect();
-    Instance::new(args.name.clone(), Lock::create(shas)?).save(root)
+    claude::make_claude_md(&dir, &values)
 }
 
-/// What a stop after the claim takes back: the worktrees that this run added, then `instances/<instance>/`, which this run made and nothing else writes in. Nothing is removed when a worktree stays, since the directory is where it lives. The branches stay. The error of the stop is returned, with what could not be taken back.
-fn roll_back(root: &Path, dir: &Path, made: &[(Name, PathBuf)], cause: Error) -> Error {
-    let mut worktrees = Vec::new();
-    for (repo, path) in made.iter().rev() {
-        let bare = Bare::new(root, repo, RETRY);
-        if let Err(err) = bare.remove_new_worktree(path) {
-            worktrees.push(LeftWorktree {
-                bare: bare.path().to_owned(),
-                path: path.clone(),
-                reason: err.reason(),
-            });
-        }
+/// Writes the file whole, unless something is at `path`.
+fn make_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    if instance::exists(path)? {
+        return Ok(());
     }
-    let mut dir_failure = None;
-    if worktrees.is_empty()
-        && let Err(err) = fs::remove_dir_tree(dir)
-    {
-        dir_failure = Some(Error::dir("remove", dir, err).reason());
-    }
-    if worktrees.is_empty() && dir_failure.is_none() {
-        cause
-    } else {
-        Error::VerbOpen(InternalOpenError::RollbackFailed {
-            cause: Box::new(cause),
-            root: root.to_owned(),
-            worktrees,
-            dir: dir.to_owned(),
-            dir_failure,
-        })
+    fs::write_replace(path, bytes, FILE_MODE).map_err(|err| Error::write(path, err))
+}
+
+/// Makes the directory, unless something is at `path`.
+fn make_dir(path: &Path) -> Result<(), Error> {
+    match fs::make_dir(path, DIR_MODE) {
+        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => Err(Error::Filesystem {
+            action: "create",
+            path: path.to_owned(),
+            reason: err.to_string(),
+        }),
+        _ => Ok(()),
     }
 }
 

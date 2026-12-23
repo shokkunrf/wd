@@ -2,13 +2,13 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// The fake `devcontainer`. It logs each `exec` and answers it from the files `answers/<key>.stdout`, `.stderr` and `.status`, where the key is the command that runs in the container. The n-th call of a key reads `<file>.<n>` first and falls back to `<file>`.
+/// The fake `devcontainer`. It logs each `exec` and answers it from the files `answers/<key>.stdout`, `.stderr` and `.status`, where the key is the command that runs in the container. The n-th call of a key reads `<file>.<n>` first and falls back to `<file>`. It does not end while `hold.<key>` is there.
 const DEVCONTAINER: &str = r#"#!/bin/sh
 dir=@DIR@
 if test "$1" != exec; then
@@ -40,6 +40,7 @@ answer() {
   fi
 }
 answer stderr >&2
+while test -e "$dir/hold.$key"; do sleep 0.01; done
 answer stdout
 status=$(answer status)
 exit "${status:-0}"
@@ -722,6 +723,42 @@ fn a_stop_of_internal_open_shows_what_it_wrote_as_a_quote_block() {
 }
 
 #[test]
+fn a_wait_of_wd_in_the_container_is_told_while_it_waits_and_not_again_with_the_rest() {
+    let host = Host::new("internal-open-waits");
+    host.ready();
+    let waiting =
+        "wd: another operation of wd is running in this workspace; waiting for it to end\n";
+    host.answers("wd-open", &format!("{waiting}wd: error: stopped\n"), "", 1);
+    let hold = host.dir.join("hold.wd-open");
+    fs::write(&hold, "").unwrap();
+    let mut child = host
+        .command(&["demo", "work"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = BufReader::new(child.stderr.take().unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut first = String::new();
+        pipe.read_line(&mut first).unwrap();
+        sender.send((first, pipe))
+    });
+    let read = receiver.recv_timeout(std::time::Duration::from_secs(60));
+    let running = child.try_wait().unwrap().is_none();
+    fs::remove_file(&hold).unwrap();
+    let (first, mut pipe) = read.expect("it wrote no line while it waited");
+    assert_eq!(first, waiting);
+    assert!(running);
+    let mut rest = String::new();
+    pipe.read_to_string(&mut rest).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert!(rest.contains("> wd: error: stopped"), "{rest}");
+    assert!(!rest.contains("another operation"), "{rest}");
+}
+
+#[test]
 fn only_the_last_twenty_lines_of_what_internal_open_wrote_are_shown() {
     let host = Host::new("internal-open-tail");
     host.ready();
@@ -801,6 +838,26 @@ fn a_session_that_already_runs_is_not_started_again() {
         )
     );
     assert_eq!(host.commands_of("tmux").len(), 1);
+}
+
+#[test]
+fn a_session_that_another_open_starts_first_is_attached_to_and_is_not_a_failure() {
+    let host = Host::new("session-race");
+    host.ready();
+    host.answers("tmux-new-session", "duplicate session: wd-work\n", "", 1);
+    host.answer_nth("tmux-has-session", 2, "", 0);
+    let out = host.open(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+    let text = stderr(&out);
+    assert!(
+        text.ends_with(&format!(
+            "wd: the session wd-work is already running\nwd: to attach from a terminal, run: {}\n",
+            host.attach_line()
+        )),
+        "{text}"
+    );
+    assert!(host.commands_of("tmux capture-pane").is_empty());
 }
 
 #[test]
