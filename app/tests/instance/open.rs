@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::container::{
-    CONTROL_URL, Container, REPOS, WAITING, assert_passes, assert_stops, names,
+    CONTROL_URL, Container, REPOS, WAITING, assert_made, assert_passes, assert_stops, names,
     point_app_to_a_missing_branch, ready, real_git, start, stderr, tree, workspace_yaml,
 };
 
@@ -33,6 +33,31 @@ fn run_after(container: &Container, verb: &str, args: &[&str], change: impl Fn()
     change();
     drop(lock);
     child.wait_with_output().unwrap()
+}
+
+/// A container like that of `ready` whose workspace.yaml has `agent: none`, brought up without tmux.
+#[allow(clippy::unwrap_used)]
+fn ready_without_agent(test: &str) -> Container {
+    let container = Container::new(test);
+    container.origin("app", "main", &[("app.txt", "a")]);
+    container.origin("tool", "develop", &[("tool.txt", "t")]);
+    let sha = container.origin(
+        "control",
+        "develop",
+        &[(
+            "workspace.yaml",
+            &workspace_yaml(&REPOS).replace("agent: claude", "agent: none"),
+        )],
+    );
+    fs::remove_file(container.path("bin/tmux")).unwrap();
+    let args = ["demo", &sha, "control", CONTROL_URL];
+    let out = container
+        .command("up", &args)
+        .env("WD_AGENT", "none")
+        .output()
+        .unwrap();
+    assert_passes(&out);
+    container
 }
 
 #[test]
@@ -1111,4 +1136,51 @@ fn the_skills_of_the_repo_are_written_to_the_claude_directory_as_they_are() {
     ] {
         assert_eq!(mode(dir.join(path)), 0o644, "{path}");
     }
+}
+
+#[test]
+fn without_an_agent_up_needs_no_tmux_and_open_makes_nothing_and_tells_of_new_and_exec() {
+    let container = ready_without_agent("no_agent");
+    let run = |verb: &str, args: &[&str]| {
+        container
+            .command(verb, args)
+            .env("WD_AGENT", "none")
+            .output()
+            .unwrap()
+    };
+    assert_stops(
+        &run("open", &["work", "p"]),
+        &[
+            "this workspace has agent: none",
+            "make the instance with wd internal new work",
+            "run a command in it with wd internal exec work -- <command>",
+        ],
+    );
+    assert!(!container.root().join("instances").exists());
+    assert_made(&run("new", &["work"]));
+    assert_eq!(names(&container.instance_dir("work")), ["repos"]);
+    assert_stops(
+        &run("new", &["work"]),
+        &["is there already", "run wd exec on the host to work in it"],
+    );
+}
+
+#[test]
+fn an_open_in_a_container_made_for_another_agent_than_the_applied_one_tells_to_run_up() {
+    let container = ready_without_agent("agent_differs");
+    assert_stops(
+        &container.open(&["work", "p"]),
+        &[
+            "this container was made for agent: claude, but workspace.yaml that wd up applied has agent: none",
+            "run wd up for this workspace on the host",
+        ],
+    );
+    let claude = ready("agent_differs_too");
+    let out = claude
+        .command("open", &["work", "p"])
+        .env("WD_AGENT", "none")
+        .output()
+        .unwrap();
+    assert_stops(&out, &["made for agent: none", "has agent: claude"]);
+    assert!(!claude.root().join("instances").exists());
 }

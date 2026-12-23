@@ -319,11 +319,11 @@ fn urlquery(text: &str) -> String {
     quoted
 }
 
-/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`.
+/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`, and without `wd.agent`.
 fn ps_full(id: &str, state: &str, working_dir: &str, labels: [&str; 5]) -> String {
     let labels: Vec<String> = labels.iter().map(|label| urlquery(label)).collect();
     format!(
-        "{id} {state} {} {}",
+        "{id} {state} {} {} ",
         urlquery(working_dir),
         labels.join(" ")
     )
@@ -1417,4 +1417,20 @@ fn new_inside_the_container_stops_and_tells_of_internal_new() {
         "{text}"
     );
     assert!(text.contains("wd internal new <instance>"), "{text}");
+}
+
+#[test]
+fn an_open_of_a_workspace_without_an_agent_makes_nothing_and_tells_of_new_and_exec() {
+    let host = Host::new("no-agent");
+    host.workspace("demo");
+    let row = host.row("0a1b", "running", "demo", HASH);
+    host.containers(&[format!("{row}none")]);
+    assert_eq!(
+        host.stops(&["demo", "work"]),
+        "wd: error: the container of the workspace \"demo\" was made for agent: none, so wd starts no agent in it and nothing was made; make the instance with wd new demo work, and run a command in it with wd exec demo work -- <command>; if workspace.yaml has another agent now, run wd up demo first\n"
+    );
+    assert!(host.exec_calls().is_empty());
+    let out = host.new_instance(&["demo", "work"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(host.commands(), ["/usr/local/wd/wd internal new work"]);
 }

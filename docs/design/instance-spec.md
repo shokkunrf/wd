@@ -49,7 +49,7 @@ instanceはコンテナの中の`/workspaces/<name>/instances/<instance名>/`に
 └── repos/<リポ名>/      # 共有bareのworktree。controlも同じ構成
 ```
 
-`wd new`で作った直後は`repos/`だけがあり、ほかは最初の`wd open`が作る。
+`wd new`で作った直後は`repos/`だけがあり、ほかは`agent: claude`の最初の`wd open`が作る。`agent: none`では、ほかは作られない。
 
 | ゾーン | 実体 | 書く者 | `close`のとき |
 | --- | --- | --- | --- |
@@ -76,7 +76,7 @@ DB名やスキーマ名の分け方はwdが定めず、workspaceのシステム�
 - 名義。ホストが選んで生成物に記録した名義台帳のキーが、コンテナの名義である。ホストは生成のときに、そのキーのエントリの`login`と`email`を生成composeの`environment:`に`GIT_AUTHOR_NAME`、`GIT_COMMITTER_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_EMAIL`として書き、キーを`WD_IDENTITY`として書く。app型もuser型も同じ方法で渡し、セッション起動時の注入は無い。コンテナは1名義で動き、名義を変えると`down`してから`up`で作り直す。記録は[workspace仕様の生成物の記録項目](workspace-spec.md#生成物の記録項目)、環境変数の表は[workspace仕様の生成物](workspace-spec.md#生成物)、選び方は[workspace仕様の名義と資格情報](workspace-spec.md#名義と資格情報)を見る。
 - 資格情報。コンテナの中の`git`と`gh`は、名義の型を問わず発行ソケット`/wd/token.sock`からトークンを得る。発行を頼むのはcredential helperの`/usr/local/wd/wd internal credential`と、`gh`のshimの`/usr/local/wd/gh`で、`WD_IDENTITY`と`WD_TOKEN_REPOS`を添えて発行を頼む。`WD_TOKEN_REPOS`はrepos[]の全リポである。app型のトークンはその一覧に限定され1時間で失効し、user型は開発者のトークンの範囲のままである。キャッシュは`/dev/shm`だけでディスクに置かない。`GH_TOKEN`と`SSH_AUTH_SOCK`は生成物に無い。経路と発行サービスが返すものは[workspace仕様の名義と資格情報](workspace-spec.md#名義と資格情報)を、`gh`のshimとhelperの動きは[workspace仕様のfeatureとバージョン](workspace-spec.md#featureとバージョン)を見る。
 - gitの経路。生成composeの`GIT_CONFIG_*`でcredential helperの登録と、`git@github.com:`から`https://github.com/`への`insteadOf`が置かれるので、コンテナの中のgitはhttpsだけで動く。sshを使わないので、SSHの鍵はコンテナに入らず、known_hostsは書かない。`safe.directory`は書かない。コンテナに渡さないものは[workspace仕様の資格情報の経路](workspace-spec.md#資格情報の経路)を見る。
-- Claude認証。置き場は環境変数`CLAUDE_CONFIG_DIR`が指す`/workspaces/<name>/.wd/claude`で、コンテナが所有する。ホストはこの場所を作らず、読まず、検査しない。ログインはコンテナの中で人が行う。ログインの状態は、`open`がセッションの起動の前に、コンテナの中の`claude auth status`の終了コードで確かめる。環境変数は[workspace仕様の生成物](workspace-spec.md#生成物)を、ログインの確かめ方と初回画面の扱いは[workspace仕様のopen](workspace-spec.md#open)を、決定はADR-0028を見る。
+- Claude認証。`agent: claude`での置き場は環境変数`CLAUDE_CONFIG_DIR`が指す`/workspaces/<name>/.wd/claude`で、コンテナが所有する。ホストはこの場所を作らず、読まず、検査しない。ログインはコンテナの中で人が行う。ログインの状態は、`open`がセッションの起動の前に、コンテナの中の`claude auth status`の終了コードで確かめる。環境変数は[workspace仕様の生成物](workspace-spec.md#生成物)を、ログインの確かめ方と初回画面の扱いは[workspace仕様のopen](workspace-spec.md#open)を、決定はADR-0028を見る。`agent: none`では、エージェントの認証は利用者が受け持つ。置き場は[workspace仕様のagentの語とfeatureの対応](workspace-spec.md#agentの語とfeatureの対応)を見る。
 - 場所の判定とインストール先。コンテナには`WD_WORKSPACE`としてworkspace.yamlの`name`が渡り、instanceのパスは`/workspaces/$WD_WORKSPACE/instances/<instance名>/`である。コンテナの中のwdと`gh`のshimとhookは`/usr/local/wd/`にあり、credential helperはその`/usr/local/wd/wd internal credential`である。wdのfeatureが`/usr/local/wd`をPATHの先頭に置く。ホストはPATHに頼らず`/usr/local/wd/wd`を絶対パスで呼ぶ。
 
 ## 6. 複数のマシンで作業するときの規則
@@ -99,5 +99,5 @@ instanceの中の検査項目は次のとおりである。
 | 共有bare。`/workspaces/<name>/repos/<リポ名>.git`はworkspaceの全instanceの土台で、1つのinstanceからbareの設定やrefを書き換えると全instanceに効く。`core.hooksPath`を外すとpre-push hookが効かなくなる | 次の`internal up`が`core.hooksPath`を書き直す |
 | 名義の一致。稼働中のセッションの名義は、コンテナを作ったときに生成composeの`environment:`から渡された値で、tmuxのサーバは`devcontainer exec`を跨いで生きるので途中で変わらない。生成物の記録の名義と一致しないことがある | 一致検査の相手は生成物の記録である。コンテナのラベル`wd.identity`と生成物の記録の`wd.identity`が違えば、`ls`は「再作成待ち」を添え、`up`は「再作成が要る。`down`してから`up`」というエラーにする。[workspace仕様の名義の選び直し](workspace-spec.md#名義の選び直し)と[ls](workspace-spec.md#ls)を見る |
 | 発行ソケットが無効になること。ホストの発行サービスのunitを再起動すると、稼働中のコンテナから`/wd/token.sock`への接続が切れ、`git`と`gh`がトークンを得られなくなる | `up`の前提検査の試し発行はホストの側を確かめ、コンテナの中からの接続は`internal up`と`internal check`が試す。失敗すれば「発行ソケットが無効になっている。`down`してから`up`」である。gitとghの資格情報の経路は発行ソケットだけなので、他の資格情報の生存の検査は無い |
-| Claude認証。ログインの状態は、コンテナが動いてからでないと確かめられない。置き場は`/workspaces/<name>/.wd/claude`で、ホストは作らず、読まず、検査しない | `open`が稼働中のコンテナの中で`devcontainer exec`で`claude auth status`を呼び、0以外なら「Claudeにログインしていない」と表示し、ログインのコマンド行を案内してエラーにする。[workspace仕様のopen](workspace-spec.md#open)を見る |
-| フォルダを信頼するかの確認。claudeの確認に答えていないと、tmuxのセッションは生きたまま確認の画面で待ち続けるので、セッションの生存だけでは起動の成功と判定できない | 画面の確認を見つけて`open`が答え、答えられなければ接続のコマンド行を案内してエラーにする。[workspace仕様のセッションの起動](workspace-spec.md#セッションの起動)を見る |
+| `agent: claude`でのClaude認証。ログインの状態は、コンテナが動いてからでないと確かめられない。置き場は`/workspaces/<name>/.wd/claude`で、ホストは作らず、読まず、検査しない | `open`が稼働中のコンテナの中で`devcontainer exec`で`claude auth status`を呼び、0以外なら「Claudeにログインしていない」と表示し、ログインのコマンド行を案内してエラーにする。[workspace仕様のopen](workspace-spec.md#open)を見る |
+| `agent: claude`でのフォルダを信頼するかの確認。claudeの確認に答えていないと、tmuxのセッションは生きたまま確認の画面で待ち続けるので、セッションの生存だけでは起動の成功と判定できない | 画面の確認を見つけて`open`が答え、答えられなければ接続のコマンド行を案内してエラーにする。[workspace仕様のセッションの起動](workspace-spec.md#セッションの起動)を見る |

@@ -21,7 +21,7 @@ use crate::output::{self, CLIP, clip, quote};
 use crate::process;
 use crate::repo_url::RepoUrl;
 use crate::token;
-use crate::workspace::{self, Repo, Workspace};
+use crate::workspace::{self, Agent, Repo, Workspace};
 
 pub mod error;
 
@@ -33,7 +33,7 @@ const SHIMS: &str = "/usr/local/wd";
 const HOOKS: &str = "/usr/local/wd/hooks";
 /// The mode of the copy of workspace.yaml, which a verb of any user of the container reads.
 const COPY_MODE: u32 = 0o644;
-const TOOLS: [&str; 3] = ["git", "gh", "tmux"];
+const TOOLS: [&str; 2] = ["git", "gh"];
 /// The oldest git that has `git worktree list --porcelain -z`, as (major, minor).
 const MIN_GIT: (u32, u32) = (2, 36);
 
@@ -62,7 +62,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         }));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    check_tools(&path)?;
+    check_tools(&path, location::agent())?;
     check_git_version()?;
     check_socket()?;
     let root = location::container_root(&workspace);
@@ -485,10 +485,11 @@ fn argument(parser: &mut lexopt::Parser, what: &'static str) -> Result<String, E
     }
 }
 
-/// Step 2: `git`, `gh` and `tmux` are in PATH, all of the missing named at once. `gh` is looked for outside the shims, since the shim is not the real one.
-fn check_tools(path: &OsStr) -> Result<(), Error> {
+/// Step 2: `git` and `gh`, and `tmux` when wd starts the session of an agent, are in PATH, all of the missing named at once. `gh` is looked for outside the shims, since the shim is not the real one.
+fn check_tools(path: &OsStr, agent: Agent) -> Result<(), Error> {
     let missing: Vec<&'static str> = TOOLS
         .into_iter()
+        .chain((agent == Agent::Claude).then_some("tmux"))
         .filter(|tool| {
             // An empty path to skip leaves nothing out, as only gh has a shim.
             let skip = if *tool == "gh" { SHIMS } else { "" };

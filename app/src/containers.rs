@@ -35,15 +35,14 @@ pub fn split(root: &Root, name: &Name) -> Result<(Vec<Container>, Vec<Container>
         .partition(|container| container.working_dir.is(&expected)))
 }
 
-/// Stops unless a container of this root runs, since the commands that need one never start it. Only the state and the working directory are used, so a label of a record that is broken does not stop it.
-pub fn running(root: &Root, name: &Name) -> Result<(), Error> {
+/// The running container of this root, or a stop when there is none, since the commands that need one never start it. Only the state and the working directory are used, so a label of a record that is broken does not stop it.
+pub fn running(root: &Root, name: &Name) -> Result<Container, Error> {
     let (own, _other) = split(root, name)?;
-    if own.iter().any(Container::is_running) {
-        return Ok(());
-    }
-    Err(Error::Docker(DockerError::NoRunningContainer {
-        name: name.as_str().to_owned(),
-    }))
+    own.into_iter().find(Container::is_running).ok_or_else(|| {
+        Error::Docker(DockerError::NoRunningContainer {
+            name: name.as_str().to_owned(),
+        })
+    })
 }
 
 /// Reads the labels of each container as a record, as every read of a record does. A container whose labels fail is returned with the first label that fails.

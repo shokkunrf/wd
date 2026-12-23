@@ -28,7 +28,10 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         let repos = instance::lacking(&root, &declared, &name, RETRY)?;
         let instance = name.as_str().to_owned();
         return Err(if repos.is_empty() {
-            Error::Instance(InstanceError::InstanceExists { instance })
+            Error::Instance(InstanceError::InstanceExists {
+                instance,
+                agent: location::agent(),
+            })
         } else {
             Error::Instance(InstanceError::InstanceIncomplete {
                 instance,

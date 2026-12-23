@@ -515,3 +515,10 @@ pub fn tree(dir: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     dirs.sort();
     (files, dirs)
 }
+
+/// Asserts that `wd internal new` made the instance `work` and wrote only its name to standard output.
+#[allow(clippy::unwrap_used)]
+pub fn assert_made(out: &Output) {
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(out));
+    assert_eq!(String::from_utf8(out.stdout.clone()).unwrap(), "work\n");
+}

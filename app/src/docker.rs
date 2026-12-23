@@ -10,7 +10,7 @@ pub mod error;
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
-/// The order of `Container::labels`.
+/// The order of `Container::labels`, which `wd.agent` follows.
 const RECORD_LABELS: [&str; 5] = [
     record::CONTROL,
     record::NAME,
@@ -29,6 +29,8 @@ pub struct Container {
     pub working_dir: Untrusted,
     /// The labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`, in this order, each empty when the container has none.
     pub labels: [Untrusted; 5],
+    /// The label `wd.agent`, which is empty when the container has none.
+    pub agent: Untrusted,
 }
 
 impl Container {
@@ -44,7 +46,7 @@ impl Container {
             .any(|state| self.state.is(state))
     }
 
-    /// The five labels as a record, which a label that is missing or malformed fails.
+    /// The labels as a record, which a label that is missing or malformed fails.
     pub fn record(&self) -> Result<Record, Invalid> {
         let [control, name, identity, repos, hash] = &self.labels;
         record::check(&Labels {
@@ -53,6 +55,7 @@ impl Container {
             identity: identity.to_check().to_owned(),
             repos: repos.to_check().to_owned(),
             hash: hash.to_check().to_owned(),
+            agent: self.agent.to_check().to_owned(),
         })
     }
 }
@@ -62,7 +65,7 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
     // Space separates the fields, and a label goes through urlquery so that no value can hold a space or a newline.
     let mut format =
         format!("{{{{.ID}}}} {{{{.State}}}} {{{{urlquery (.Label \"{WORKING_DIR_LABEL}\")}}}}");
-    for label in RECORD_LABELS {
+    for label in RECORD_LABELS.into_iter().chain([record::AGENT]) {
         format.push_str(&format!(" {{{{urlquery (.Label \"{label}\")}}}}"));
     }
     let filter = format!("label={PROJECT_LABEL}={project}");
@@ -110,7 +113,7 @@ fn lines(bytes: &[u8]) -> Vec<Untrusted> {
         .collect()
 }
 
-/// `<id> <state> <working dir, urlquoted> <the five labels, urlquoted>`.
+/// `<id> <state> <working dir, urlquoted> <the five labels and wd.agent, urlquoted>`.
 fn parse(line: &str) -> Option<Container> {
     let mut fields = line.split(' ');
     let id = fields.next()?;
@@ -120,6 +123,7 @@ fn parse(line: &str) -> Option<Container> {
     for _ in RECORD_LABELS {
         labels.push(Untrusted::new(unquote(fields.next()?)?));
     }
+    let agent = Untrusted::new(unquote(fields.next()?)?);
     if fields.next().is_some() || id.is_empty() || state.is_empty() {
         return None;
     }
@@ -128,6 +132,7 @@ fn parse(line: &str) -> Option<Container> {
         state: Untrusted::new(state.to_owned()),
         working_dir: Untrusted::new(working_dir),
         labels: labels.try_into().ok()?,
+        agent,
     })
 }
 
@@ -170,28 +175,29 @@ mod tests {
     }
 
     #[test]
-    fn a_line_is_an_id_a_state_a_working_dir_and_the_five_labels() {
-        let container = parse("0a1b running %2Fw%2F.devcontainer c n i r+x h").unwrap();
+    fn a_line_is_an_id_a_state_a_working_dir_the_five_labels_and_the_agent() {
+        let container = parse("0a1b running %2Fw%2F.devcontainer c n i r+x h none").unwrap();
         assert!(container.id.is("0a1b"));
         assert!(container.is_running());
         assert!(container.working_dir.is("/w/.devcontainer"));
         let [control, name, identity, repos, hash] = &container.labels;
         assert!(control.is("c") && name.is("n") && identity.is("i"));
-        assert!(repos.is("r x") && hash.is("h"));
-        let bare = parse("0a1b exited      ").unwrap();
+        assert!(repos.is("r x") && hash.is("h") && container.agent.is("none"));
+        let bare = parse("0a1b exited       ").unwrap();
         assert!(!bare.is_running());
         assert!(bare.working_dir.is("") && bare.labels.iter().all(|label| label.is("")));
+        assert!(bare.agent.is(""));
         for line in [
             "",
             "0a1b",
             "0a1b running",
             "0a1b running x",
-            "0a1b running x c n i r",
-            " running x c n i r h",
-            "0a1b  x c n i r h",
-            "0a1b running x c n i r h z",
-            "0a1b running % c n i r h",
-            "0a1b running x c n i r %",
+            "0a1b running x c n i r h",
+            " running x c n i r h ",
+            "0a1b  x c n i r h ",
+            "0a1b running x c n i r h none z",
+            "0a1b running % c n i r h ",
+            "0a1b running x c n i r % ",
         ] {
             assert!(parse(line).is_none(), "{line:?}");
         }
@@ -209,7 +215,7 @@ mod tests {
             ("removing", false),
             ("anything-else", false),
         ] {
-            let container = parse(&format!("0a1b {state}      ")).unwrap();
+            let container = parse(&format!("0a1b {state}       ")).unwrap();
             assert_eq!(container.is_stopped(), stopped, "{state}");
         }
     }
@@ -217,28 +223,30 @@ mod tests {
     #[test]
     fn the_labels_are_checked_as_a_record_and_a_missing_one_names_itself() {
         let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let good = format!("0a1b running x github.com%2Fme%2Fcontrol demo me control%2Cwd {hash}");
+        let good = format!("0a1b running x github.com%2Fme%2Fcontrol demo me control%2Cwd {hash} ");
         let record = parse(&good).unwrap().record().unwrap();
         assert_eq!(record.identity().as_str(), "me");
         assert_eq!(record.hash(), hash);
+        assert!(parse(&format!("{good}none")).unwrap().record().is_ok());
         for (line, label) in [
-            (format!("0a1b running x   me control {hash}"), "wd.control"),
+            (format!("0a1b running x   me control {hash} "), "wd.control"),
             (
-                format!("0a1b running x github.com%2Fme%2Fcontrol Demo me control {hash}"),
+                format!("0a1b running x github.com%2Fme%2Fcontrol Demo me control {hash} "),
                 "wd.name",
             ),
             (
-                format!("0a1b running x github.com%2Fme%2Fcontrol demo  control {hash}"),
+                format!("0a1b running x github.com%2Fme%2Fcontrol demo  control {hash} "),
                 "wd.identity",
             ),
             (
-                format!("0a1b running x github.com%2Fme%2Fcontrol demo me  {hash}"),
+                format!("0a1b running x github.com%2Fme%2Fcontrol demo me  {hash} "),
                 "wd.repos",
             ),
             (
-                "0a1b running x github.com%2Fme%2Fcontrol demo me control ".to_owned(),
+                "0a1b running x github.com%2Fme%2Fcontrol demo me control  ".to_owned(),
                 "wd.hash",
             ),
+            (format!("{good}claude"), "wd.agent"),
         ] {
             let found = parse(&line).unwrap().record().unwrap_err();
             assert_eq!(found.label, label, "{line}");

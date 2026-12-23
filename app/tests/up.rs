@@ -451,11 +451,11 @@ fn ps_row(id: &str, working_dir: &str) -> String {
     ps_full(id, "running", working_dir, [""; 5])
 }
 
-/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`; an empty label is printed as nothing.
+/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`; an empty label is printed as nothing, and without `wd.agent`.
 fn ps_full(id: &str, state: &str, working_dir: &str, labels: [&str; 5]) -> String {
     let labels: Vec<String> = labels.iter().map(|label| urlquery(label)).collect();
     format!(
-        "{id} {state} {} {}",
+        "{id} {state} {} {} ",
         urlquery(working_dir),
         labels.join(" ")
     )
@@ -2139,6 +2139,94 @@ fn generated(host: &Host, relative: &str) -> PathBuf {
         .join(relative)
 }
 
+/// An origin of the control whose `.devcontainer/` installs Claude Code itself and whose workspace.yaml names `agent`.
+fn control_with_own_claude(host: &Host, agent: &str, variables: &str) {
+    host.origin(
+        "me/control.git",
+        "develop",
+        &[
+            (
+                "workspace.yaml",
+                &WORKSPACE_YAML.replace("agent: claude", &format!("agent: {agent}")),
+            ),
+            (
+                ".devcontainer/devcontainer.json",
+                &format!("{{\"image\": \"ubuntu\", \"{variables}\": {{\"CLAUDE_CONFIG_DIR\": \"/workspaces/demo/.wd/auth/claude\"}}, \"features\": {{\"ghcr.io/shokkunrf/devcontainer-features/claude-code:1\": {{}}}}}}"),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn without_an_agent_the_control_installs_its_own_and_up_goes_on_from_its_record() {
+    for variables in ["containerEnv", "remoteEnv"] {
+        let host = Host::new(&format!("agent_none_{variables}"));
+        control_with_own_claude(&host, "none", variables);
+        assert_passes(&host.up(&[URL, "--identity", "me"]));
+        let compose = fs::read_to_string(generated(&host, "compose.yaml")).unwrap();
+        assert_eq!(compose_label(&compose, "wd.agent"), "none");
+        assert!(compose.contains("      WD_AGENT: \"none\"\n"), "{compose}");
+        assert!(!compose.contains("CLAUDE_CONFIG_DIR"), "{compose}");
+        let json = fs::read_to_string(generated(&host, "devcontainer.json")).unwrap();
+        assert!(json.contains("/workspaces/demo/.wd/auth/claude"), "{json}");
+        assert_eq!(json.matches("claude-code").count(), 1, "{json}");
+        assert_passes(&host.up(&["demo"]));
+    }
+}
+
+#[test]
+fn a_workspace_can_go_to_no_agent_and_back_and_keeps_the_directory_of_claude() {
+    let host = Host::new("agent_switch");
+    let control = |agent: &str| {
+        host.origin(
+            "me/control.git",
+            "develop",
+            &[
+                (
+                    "workspace.yaml",
+                    &WORKSPACE_YAML.replace("agent: claude", &format!("agent: {agent}")),
+                ),
+                (".devcontainer/devcontainer.json", "{\"image\": \"ubuntu\"}"),
+            ],
+        );
+    };
+    let read = || {
+        ["compose.yaml", "devcontainer.json"]
+            .map(|name| fs::read_to_string(generated(&host, name)).unwrap())
+    };
+    control("claude");
+    assert_passes(&host.up(&[URL, "--identity", "me"]));
+    let first = read();
+    let kept = PathBuf::from(workdir_of(&host, "demo")).with_file_name(".wd/claude/kept");
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::write(&kept, "kept").unwrap();
+    control("none");
+    assert_passes(&host.up(&["demo"]));
+    assert_ne!(read(), first);
+    assert!(kept.is_file());
+    control("claude");
+    assert_passes(&host.up(&["demo"]));
+    assert_eq!(read(), first);
+    assert!(kept.is_file());
+}
+
+#[test]
+fn with_claude_the_control_can_neither_install_it_nor_point_its_configuration() {
+    let host = Host::new("agent_claude");
+    control_with_own_claude(&host, "claude", "containerEnv");
+    let out = host.up(&[URL, "--identity", "me"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    assert!(
+        text.contains("which wd adds itself in any version"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"CLAUDE_CONFIG_DIR\", but wd sets it"),
+        "{text}"
+    );
+}
+
 #[allow(clippy::unwrap_used)]
 fn mode_of(path: &Path) -> u32 {
     fs::symlink_metadata(path).unwrap().mode() & 0o7777
@@ -3016,7 +3104,7 @@ fn a_name_that_the_control_renamed_stops_up_like_the_url_does() {
     );
 }
 
-const WORKDIR_FORMAT: &str = "ps -a --no-trunc --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{.State}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}} {{urlquery (.Label \"wd.control\")}} {{urlquery (.Label \"wd.name\")}} {{urlquery (.Label \"wd.identity\")}} {{urlquery (.Label \"wd.repos\")}} {{urlquery (.Label \"wd.hash\")}}";
+const WORKDIR_FORMAT: &str = "ps -a --no-trunc --filter label=com.docker.compose.project=wd-demo --format {{.ID}} {{.State}} {{urlquery (.Label \"com.docker.compose.project.working_dir\")}} {{urlquery (.Label \"wd.control\")}} {{urlquery (.Label \"wd.name\")}} {{urlquery (.Label \"wd.identity\")}} {{urlquery (.Label \"wd.repos\")}} {{urlquery (.Label \"wd.hash\")}} {{urlquery (.Label \"wd.agent\")}}";
 
 fn workdir_of(host: &Host, name: &str) -> String {
     format!("{}/workspaces/{name}/.devcontainer", host.root().display())

@@ -325,7 +325,7 @@ fn bad_values_and_an_empty_repos_are_listed() {
         content,
         &[
             "line 1, column 7: `name` is invalid: \"Autopilot\" is not a canonical name; use 2 to 30 lowercase letters, digits and hyphens, starting with a letter, with no trailing or doubled hyphen",
-            "line 3, column 8: `agent` is invalid: \"gemini\" is not an agent; the allowed words are \"claude\"",
+            "line 3, column 8: `agent` is invalid: \"gemini\" is not an agent; the allowed words are \"claude\", \"none\"",
             "line 2, column 10: `control` is \"sandbox\", but `repos` has no elements",
             "line 4, column 8: `repos` is empty; it needs at least one element",
         ],

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::bare::Lack;
 use crate::error::{DETAIL_LINES, Error, more_lines, quote_path};
 use crate::output::{CLIP, clip, escape, fit, quote};
+use crate::workspace::Agent;
 use crate::yaml;
 
 #[derive(Debug)]
@@ -41,7 +42,7 @@ pub enum InstanceError {
         retry: Option<&'static str>,
     },
     /// `instances/<instance>/` of a new instance is there already, with every worktree.
-    InstanceExists { instance: String },
+    InstanceExists { instance: String, agent: Agent },
     /// The bare of a repo of workspace.yaml is not there.
     BareMissing { repo: String, path: PathBuf },
     /// Several repos stop the making of an instance before anything is made, each with a message of one line.
@@ -132,10 +133,14 @@ impl fmt::Display for InstanceError {
                     retry.map_or_else(String::new, |retry| format!(", and run {retry} again"))
                 )
             }
-            InstanceError::InstanceExists { instance } => write!(
+            InstanceError::InstanceExists { instance, agent } => write!(
                 f,
-                "the instance {} is there already, so nothing was changed\nrun wd open on the host to work in it, or give another name",
-                quote(instance)
+                "the instance {} is there already, so nothing was changed\nrun {} on the host to work in it, or give another name",
+                quote(instance),
+                match agent {
+                    Agent::Claude => "wd open",
+                    Agent::None => "wd exec",
+                }
             ),
             InstanceError::BareMissing { repo, path } => write!(
                 f,
@@ -247,6 +252,7 @@ mod tests {
             },
             InstanceError::InstanceExists {
                 instance: long_name(),
+                agent: Agent::Claude,
             },
             InstanceError::BareMissing {
                 repo: long_name(),

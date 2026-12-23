@@ -4,14 +4,14 @@ use super::features;
 use super::jsonc::{self, Kind, Member, Value};
 use crate::output::quote;
 use crate::unwritable;
+use crate::workspace::Agent;
 use crate::yaml::{Error, Pos};
 
-/// The names that wd writes in the environment of the container, which the control cannot set.
-pub(super) const COMPOSE_ENV: [&str; 13] = [
+/// The names that wd writes in the environment of every container.
+const COMPOSE_ENV: [&str; 12] = [
     "WD_WORKSPACE",
     "WD_IDENTITY",
     "WD_TOKEN_REPOS",
-    "CLAUDE_CONFIG_DIR",
     "GIT_AUTHOR_NAME",
     "GIT_COMMITTER_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -38,6 +38,16 @@ const HOST_REFERENCES: [&str; 6] = [
     "${localWorkspaceFolderBasename}",
     "${localWorkspaceFolderBasename:",
 ];
+
+/// The names that wd writes in the environment of a container for `agent`, which the control cannot set.
+pub(super) fn compose_env(agent: Agent) -> Vec<&'static str> {
+    let mut names = COMPOSE_ENV.to_vec();
+    names.push(match agent {
+        Agent::Claude => "CLAUDE_CONFIG_DIR",
+        Agent::None => "WD_AGENT",
+    });
+    names
+}
 
 /// How the container is made, which goes to compose.yaml.
 #[derive(Debug, PartialEq, Eq)]
@@ -87,8 +97,8 @@ impl Checked {
     }
 }
 
-/// Checks the bytes of devcontainer.json, or gives every problem with its position.
-pub(super) fn check(bytes: &[u8]) -> Result<Checked, Vec<Error>> {
+/// Checks the bytes of devcontainer.json for a workspace with `agent`, or gives every problem with its position.
+pub(super) fn check(bytes: &[u8], agent: Agent) -> Result<Checked, Vec<Error>> {
     let root = jsonc::parse(bytes).map_err(|err| vec![err])?;
     let members = root.members.as_slice();
     let mut problems = Vec::new();
@@ -148,10 +158,10 @@ pub(super) fn check(bytes: &[u8]) -> Result<Checked, Vec<Error>> {
             ));
         }
     }
-    features_check(members, &mut problems);
+    features_check(members, agent, &mut problems);
     typed_string(members, "remoteUser", &mut problems);
     for key in ["containerEnv", "remoteEnv"] {
-        env_check(members, key, &mut problems);
+        env_check(members, key, agent, &mut problems);
     }
     for member in members {
         host_references(&member.key, member.key_pos, &mut problems);
@@ -375,7 +385,7 @@ fn walk(value: &Value, path: &str, visit: &mut impl FnMut(&str, Pos, &str)) {
     }
 }
 
-fn features_check(members: &[Member], problems: &mut Vec<Error>) {
+fn features_check(members: &[Member], agent: Agent, problems: &mut Vec<Error>) {
     let Some(value) = find(members, "features") else {
         return;
     };
@@ -384,7 +394,7 @@ fn features_check(members: &[Member], problems: &mut Vec<Error>) {
         return;
     };
     for feature in features {
-        if features::is_reserved(&feature.key) {
+        if features::is_reserved(&feature.key, agent) {
             problems.push(Error::new(
                 feature.key_pos,
                 format!(
@@ -396,7 +406,7 @@ fn features_check(members: &[Member], problems: &mut Vec<Error>) {
     }
 }
 
-fn env_check(members: &[Member], key: &str, problems: &mut Vec<Error>) {
+fn env_check(members: &[Member], key: &str, agent: Agent, problems: &mut Vec<Error>) {
     let Some(value) = find(members, key) else {
         return;
     };
@@ -408,7 +418,7 @@ fn env_check(members: &[Member], key: &str, problems: &mut Vec<Error>) {
         let name = var.key.as_str();
         let reason = if name.starts_with("WD_") {
             "a name that starts with \"WD_\" is wd's"
-        } else if COMPOSE_ENV.contains(&name) {
+        } else if compose_env(agent).contains(&name) {
             "wd sets it in the environment of the container"
         } else if name == "PATH" {
             "the wd feature sets it; add to it with ENV in the Dockerfile"
@@ -449,7 +459,7 @@ mod tests {
     use super::*;
 
     fn problems(text: &str) -> Vec<String> {
-        match check(text.as_bytes()) {
+        match check(text.as_bytes(), Agent::Claude) {
             Err(problems) => problems.iter().map(ToString::to_string).collect(),
             Ok(checked) => panic!("passed: {checked:?}"),
         }
@@ -462,7 +472,7 @@ mod tests {
     }
 
     fn passes(text: &str) -> Checked {
-        check(text.as_bytes()).unwrap_or_else(|p| panic!("{p:?}"))
+        check(text.as_bytes(), Agent::Claude).unwrap_or_else(|p| panic!("{p:?}"))
     }
 
     #[test]

@@ -32,7 +32,7 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 | controlのコピー | ホストだけが触るcontrolのbare。[controlのコピー](#controlのコピー)を見る |
 | 識別子 | controlのURLから導く3成分。[controlのコピー](#controlのコピー)を見る |
 | 生成物 | wdが書く`.devcontainer/`の中身。compose.yamlとdevcontainer.jsonと、controlの`.devcontainer/`から写したファイル。[生成物](#生成物)を見る |
-| 記録 | 生成物のcompose.yamlの`services.dev.labels`に置く5つのラベルの組。ホストが選んだcontrolの識別子と名義、生成時のworkspace.yamlの`name`とリポ名の一覧、生成物のハッシュ。[生成物の記録項目](#生成物の記録項目)を見る |
+| 記録 | 生成物のcompose.yamlの`services.dev.labels`に置くラベルの組。ホストが選んだcontrolの識別子と名義、生成時のworkspace.yamlの`name`とリポ名の一覧、生成物のハッシュ。[生成物の記録項目](#生成物の記録項目)を見る |
 | 名前の書式 | 呼び名、instance名、リポ名などの書式。[呼び名](#呼び名)を見る |
 | ホスト所有、コンテナ所有 | 書けるのがホストだけの場所か、コンテナだけの場所か。[配置](#配置)を見る |
 | `gh`のshim | `PATH`で本来の`gh`より前に置かれ、発行ソケットから得たトークンを`GH_TOKEN`に載せて本来の`gh`を実行する`/usr/local/wd/gh`。ADR-0020の「ghの代理」である。[featureとバージョン](#featureとバージョン)を見る |
@@ -92,7 +92,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
     │   └── devcontainer-lock.json   # controlのlockを種にし、CLIが書き足す
     ├── repos/<name>.git         # 全リポの共有bare。controlも部品もここ
     ├── instances/<instance>/    # repos/<name>/ CLAUDE.md .claude/ NOTES.md artifacts/
-    └── .wd/                     # lockとworkspace.yamlとclaude/。instanceのworktreeを変える操作のロックと、internal upが適用したworkspace.yamlのコピーと、Claude Codeの認証と設定の置き場。コンテナの中のwdとスキルはcontrolのリポ名をここから取る。コンテナ所有
+    └── .wd/                     # lockとworkspace.yamlとclaude/とauth/。instanceのworktreeを変える操作のロックと、internal upが適用したworkspace.yamlのコピーと、エージェントの認証と設定の置き場。コンテナの中のwdとスキルはcontrolのリポ名をここから取る。コンテナ所有
 ```
 
 各ディレクトリの書く者と消す者は次のとおりである。
@@ -105,7 +105,7 @@ $WD_ROOT/                        # 選択と作業状態。全部wdが作り、�
 | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer-lock.json` | featureの版の固定。コンテナを作るときにwdがcontrolのlockと同じにし、その後はdevcontainer CLIが書き足す。生成物の比較の外 | wdとdevcontainer CLI | wdがコンテナを作るときの規則で書き、消す。人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/repos/<name>.git` | 全リポの共有bare。controlも部品も同じ構成 | コンテナの中のwd | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
 | `$WD_ROOT/workspaces/<呼び名>/instances/<instance>/` | instance。中身はinstance仕様 | コンテナの中のwd | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
-| `$WD_ROOT/workspaces/<呼び名>/.wd/` | `lock`と`workspace.yaml`と`claude/`。instanceのworktreeを変える操作のロックと、`internal up`が適用したworkspace.yamlのコピーと、Claude Codeの認証と利用者単位の設定と会話の記録。コンテナの中の`set`とスキルと、`internal up`を除く`internal`の各動詞は、controlのリポ名をこのコピーの`control:`から取る。`claude/`は環境変数`CLAUDE_CONFIG_DIR`が指す場所で、ホストは作らず、読まず、検査しない | コンテナの中のwdと、コンテナの中のClaude Code | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
+| `$WD_ROOT/workspaces/<呼び名>/.wd/` | `lock`と`workspace.yaml`と`claude/`。instanceのworktreeを変える操作のロックと、`internal up`が適用したworkspace.yamlのコピーと、Claude Codeの認証と利用者単位の設定と会話の記録。`agent: none`では、利用者が入れたエージェントの認証と設定の置き場`auth/`もここに置く。コンテナの中の`set`とスキルと、`internal up`を除く`internal`の各動詞は、controlのリポ名をこのコピーの`control:`から取る。`claude/`は、`agent: claude`で環境変数`CLAUDE_CONFIG_DIR`が指す場所である。ホストは`claude/`と`auth/`を作らず、読まず、検査しない | コンテナの中のwdと、コンテナの中のエージェント | コンテナの中のwd。人がworkspaceのディレクトリごと消す |
 
 所有の規則は次のとおりである。
 
@@ -351,7 +351,7 @@ workspace.yamlはworkspaceの定義の1つで、もう1つはcontrolの`.devcont
 | --- | --- | --- |
 | `name` | workspaceの名前。コンテナの中のパス`/workspaces/<name>`、環境変数`WD_WORKSPACE`の値、呼び名の既定になる。リモートに出る名前はすべてこの値である | 名前の書式 |
 | `control` | controlであるリポ。repos[]の要素の`name`で指す。コンテナの中ではcontrolも部品と同じ構造で、違いはADRと退避を書く先になることだけである | 名前の書式。repos[]のいずれかの`name`と一致する |
-| `agent` | コーディングエージェント。生成器がfeatureを導く元になる | agentの語 |
+| `agent` | wdが扱うコーディングエージェント。生成器がfeatureを導く元になる。`none`なら、wdはエージェントを扱わない | agentの語 |
 | `repos` | 扱うリポの一覧。controlも部品もここに書く。要素は1つ以上 | 要素の表を見る |
 
 repos[]の要素。3つのキーがすべて必須で、既定値は無い。
@@ -369,13 +369,20 @@ repos[]の要素。3つのキーがすべて必須で、既定値は無い。
 | 書式の名前 | 書式 |
 | --- | --- |
 | 名前の書式 | [名前の書式](#名前の書式) |
-| agentの語 | wdの実行ファイルが持つ一覧の語のどれか。今は`claude`だけ。下の[agentの語とfeatureの対応](#agentの語とfeatureの対応) |
+| agentの語 | wdの実行ファイルが持つ一覧の語のどれか。`claude`と`none`。下の[agentの語とfeatureの対応](#agentの語とfeatureの対応) |
 | URLの2つの書式 | 下の[URLの2つの書式](#urlの2つの書式) |
 | ブランチ名 | 下の[ブランチ名](#ブランチ名) |
 
 ### agentの語とfeatureの対応
 
 対応表は[`agent:`の対応表](#agentの対応表)を見る。対応表はwdの実行ファイルが持ち、バージョンはwdのリリースが決める。一覧に無い値は、その値と許す語を示してエラーにする。新しいエージェントを足すにはwdのリリースが要る。workspace.yamlからfeatureの参照を直接書く手段は無い。
+
+`none`は、wdがエージェントを扱わないことを表す語である。`agent`を省くことはできない。書き忘れと見分けられないためである。`none`のworkspaceでは、次のとおりにする。
+
+- wdは、エージェントのfeatureを足さず、`CLAUDE_CONFIG_DIR`を設定しない。利用者は、controlの`.devcontainer/`で好きなエージェントを入れ、設定の置き場を環境変数で指定する。
+- `open`と`internal open`は、何も作らずにエラーにし、`new`と`exec`を案内する。
+- エージェントの認証と設定の置き場には、`/workspaces/<name>/.wd/auth/`の下を使う。workspaceのディレクトリの中なので、コンテナを作り直しても残る。wdは、この場所を作らず、読まず、消さない。
+- `claude`から`none`に変えても、wdは`.wd/claude/`を消さない。
 
 ### URLの2つの書式
 
@@ -731,11 +738,11 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 8. 名義の変更の判定。`--identity`の値が記録の名義台帳のキーと違えば、名義の変更として扱う。手順9で記録を書き換え、コンテナの`wd.identity`のラベルが新しい名義と違えば、手順10が再作成の案内を出してエラーにする。[名義の選び直し](#名義の選び直し)を見る。
 9. 生成物の計算と書き込み。
    - 入力は[生成物](#生成物)の入力の表のとおりである。今ある生成物から読むのは記録だけで、それ以外の内容は入力にしない。
-   - 生成物は、compose.yamlとdevcontainer.jsonと、controlから写すファイルである。記録の5つのラベルはcompose.yamlが持つ。ハッシュの対象はこの全部とcontrolの`.devcontainer/devcontainer-lock.json`で、生成物の置き場の今のdevcontainer-lock.jsonとハッシュの行自体は除く。対象の並べ方は[ハッシュ](#ハッシュ)を見る。ラベルのキー名は[生成物の記録項目](#生成物の記録項目)を見る。
+   - 生成物は、compose.yamlとdevcontainer.jsonと、controlから写すファイルである。記録のラベルはcompose.yamlが持つ。ハッシュの対象はこの全部とcontrolの`.devcontainer/devcontainer-lock.json`で、生成物の置き場の今のdevcontainer-lock.jsonとハッシュの行自体は除く。対象の並べ方は[ハッシュ](#ハッシュ)を見る。ラベルのキー名は[生成物の記録項目](#生成物の記録項目)を見る。
    - 書く前に、workspaceのディレクトリ直下の想定外のエントリを名前で表示する。消さない。想定内は[一覧](#一覧)を見る。`.devcontainer/`が実ディレクトリでsymlinkでなく、配下が通常ファイルと実ディレクトリだけであることを、再帰して確かめ、違えば書かずにエラーにする。
    - 計算した生成物を今あるものと比べ、違うときだけ`$WD_ROOT/workspaces/<呼び名>/.devcontainer/`に書く。計算した生成物に無いファイルと、空になったディレクトリは消す。devcontainer-lock.jsonは比べない。手順7で自分のrootのコンテナが1つも無かったときだけ、devcontainer-lock.jsonをcontrolの`.devcontainer/devcontainer-lock.json`と同じ内容にする。controlに無ければ消す。コンテナがあるときは触らない。最初の実体化ではディレクトリを作って書く。
 10. コンテナと生成物の不一致の判定。
-    - 手順7を通ったコンテナ、停止中を含む、のハッシュのラベルと、手順9で計算した生成物のハッシュを比べる。同じなら手順11へ進む。コンテナの5つのラベルは、手順7で列挙するときに[読むたびの検査](#読むたびの検査)で確かめ、通らなければ「コンテナの記録が壊れている」というエラーにする。
+    - 手順7を通ったコンテナ、停止中を含む、のハッシュのラベルと、手順9で計算した生成物のハッシュを比べる。同じなら手順11へ進む。コンテナの記録のラベルは、手順7で列挙するときに[読むたびの検査](#読むたびの検査)で確かめ、通らなければ「コンテナの記録が壊れている」というエラーにする。
     - 稼働中で違うとき。先に`wd internal check <外す予定のリポ名…>`を読むだけ実行する。外す予定のリポ名は、コンテナのラベルにある作成時のrepos[]の名前の一覧から、今の生成物のrepos[]の名前の一覧を引いてホストが導く。手順9が生成物を先に書き換えているので、今ある生成物を旧集合の出どころにしない。結果の読み方は「手順10の読み取り」の小節を見る。
     - 停止中で違うとき。「生成物と一致しない停止コンテナがある。`down`してから`up`」というエラーにする。
     - エラーにするときは、稼働中のコンテナへ入る手段として`wd open`と`devcontainer exec`のコマンド行を案内に添える。コンテナ由来の文字列の表示の書式は[終了コードと出力](#終了コードと出力)を見る。
@@ -871,9 +878,9 @@ controlの`.devcontainer/`の下のファイルを、controlでのパスのま�
 | 最上位の`dockerFile`と`context` | あればエラーにし、キーを示す。`build`に書く |  |
 | `dockerComposeFile` | あればエラーにする。compose形式の構成は受け付けない |  |
 | `service`、`runServices`、`workspaceFolder`、`workspaceMount` | あればエラーにし、キーを示す。wdが決める |  |
-| `features` | オブジェクト。各参照から、`@<ダイジェスト>`と、最後の`/`より後の`:<タグ>`を除き、大文字と小文字を区別せずに比べる。wdのfeatureか、`agent:`の対応表のfeatureの、同じように除いたものと同じならエラーにし、その参照を示す。バージョンは問わない | controlの並びのまま書き、後ろにwdが足す2つを足す。[featureとバージョン](#featureとバージョン)を見る |
+| `features` | オブジェクト。各参照から、`@<ダイジェスト>`と、最後の`/`より後の`:<タグ>`を除き、大文字と小文字を区別せずに比べる。wdのfeatureか、`agent:`の対応表のfeatureの、同じように除いたものと同じならエラーにし、その参照を示す。バージョンは問わない。比べるエージェントのfeatureは、今の`agent:`の値のものだけで、`none`には無い | controlの並びのまま書き、後ろにwdが足すものを足す。[featureとバージョン](#featureとバージョン)を見る |
 | `remoteUser` | 文字列 | controlの値をそのまま書く。無ければ書かない |
-| `containerEnv`、`remoteEnv` | オブジェクト。名前が`WD_`で始まるもの、compose.yamlの環境変数の表にある名前、`PATH`のどれかならエラーにし、名前を示す。`PATH`はwdのfeatureが決め、足すときはDockerfileの`ENV`で書く | 値を変えずに書く |
+| `containerEnv`、`remoteEnv` | オブジェクト。名前が`WD_`で始まるもの、compose.yamlの環境変数の表のうちwdが書く名前、`PATH`のどれかならエラーにし、名前を示す。`PATH`はwdのfeatureが決め、足すときはDockerfileの`ENV`で書く | 値を変えずに書く |
 | すべての文字列 | キーにも値にも、`${localEnv:`で始まる参照、`${env:`で始まる参照、`${localWorkspaceFolder}`、`${localWorkspaceFolderBasename}`を含まない。`:`で始まる既定値の付いた書き方も含む。コメントは対象外 |  |
 | 上に無いキー | 検査しない | 値を変えずに書く |
 
@@ -894,8 +901,8 @@ controlの`.devcontainer/`の下のファイルを、controlでのパスのま�
 | `services.dev.volumes`の1行目 | `..:/workspaces/<name>` | workspace.yamlの値 |
 | `services.dev.volumes`の2行目 | `../.devcontainer:/workspaces/<name>/.devcontainer:ro` | workspace.yamlの値 |
 | `services.dev.volumes`の3行目 | `<発行ソケットの絶対パス>:/wd/token.sock` | ホストで解決する値 |
-| `services.dev.environment` | 下の環境変数の表の全項目 |  |
-| `services.dev.labels` | [生成物の記録項目](#生成物の記録項目)の5つ |  |
+| `services.dev.environment` | 下の環境変数の表の項目 |  |
+| `services.dev.labels` | [生成物の記録項目](#生成物の記録項目)のラベル |  |
 | `networks` | 最上位に`default`を1つ宣言し、`labels`に[ネットワークのラベル](#ネットワークのラベル)の3つを付ける |  |
 
 `services.dev.build`の中は次のとおりで、この順に書く。値は二重引用符で囲む。
@@ -916,7 +923,8 @@ controlの`.devcontainer/`の下のファイルを、controlでのパスのま�
 | `WD_WORKSPACE` | workspace.yamlの`name` |
 | `WD_IDENTITY` | 記録する名義台帳のキー |
 | `WD_TOKEN_REPOS` | repos[]の各`url`の`<repo>`から末尾の`.git`を除いたものを、repos[]の順に空白1つで連結したもの |
-| `CLAUDE_CONFIG_DIR` | `/workspaces/<name>/.wd/claude`。`<name>`はworkspace.yamlの`name` |
+| `CLAUDE_CONFIG_DIR` | `/workspaces/<name>/.wd/claude`。`<name>`はworkspace.yamlの`name`。`agent: claude`のときだけ書く |
+| `WD_AGENT` | `none`。`agent: none`のときだけ書く |
 | `GIT_AUTHOR_NAME`と`GIT_COMMITTER_NAME` | 名義台帳のそのキーのエントリの`login` |
 | `GIT_AUTHOR_EMAIL`と`GIT_COMMITTER_EMAIL` | 名義台帳のそのキーのエントリの`email` |
 | `GIT_CONFIG_COUNT` | `2` |
@@ -939,7 +947,7 @@ controlのキーを除き、表に無いキーは書かない。
 | `service` | `"dev"` | 固定 |
 | `workspaceFolder` | `"/workspaces/<name>"` | workspace.yamlの値 |
 | `remoteUser` | controlの値。controlに無ければ書かない | controlの値 |
-| `features` | controlのfeature、wdのfeature、エージェントの順。wdのfeatureとエージェントは[featureとバージョン](#featureとバージョン)の2つ | controlの値と、wdの実行ファイルが持つfeatureのバージョンの表と、ホストのwdのバージョンとworkspace.yamlの`agent` |
+| `features` | controlのfeature、wdのfeature、エージェントの順。wdのfeatureとエージェントは[featureとバージョン](#featureとバージョン)を見る | controlの値と、wdの実行ファイルが持つfeatureのバージョンの表と、ホストのwdのバージョンとworkspace.yamlの`agent` |
 | 上以外のキー | controlのdevcontainer.jsonのキーを、`image`と`build`を除いて、値を変えずに書く | controlの値 |
 
 書く順と書式は固定である。
@@ -1066,7 +1074,7 @@ networks:
 
 ## 生成物の記録項目
 
-記録はcompose.yamlの`services.dev.labels`に置く5つのラベルである。コンテナにも同じラベルが付くので、存在するコンテナが作成時に持った値を`docker inspect`で読める。横断の索引は持たない。記録はworkspaceごとで、workspaceを消せば一緒に消える。
+記録はcompose.yamlの`services.dev.labels`に置く5つのラベルと、`agent: none`のときだけ足す`wd.agent`である。コンテナにも同じラベルが付くので、存在するコンテナが作成時に持った値を`docker inspect`で読める。横断の索引は持たない。記録はworkspaceごとで、workspaceを消せば一緒に消える。
 
 | ラベル | 値 | 書式 | 出どころ |
 | --- | --- | --- | --- |
@@ -1074,9 +1082,10 @@ networks:
 | `wd.name` | workspace.yamlの`name` | [名前の書式](#名前の書式) | 生成時のworkspace.yaml |
 | `wd.identity` | 名義台帳のキー | 名前の書式 | `--identity`の値。以後は記録 |
 | `wd.repos` | repos[]の`name`をrepos[]の順に`,`で連結したもの | 各要素が名前の書式に合う。空と重複は不可 | 生成時のworkspace.yaml |
+| `wd.agent` | `none`。`agent: none`のときだけ書く | `none` | 生成時のworkspace.yaml |
 | `wd.hash` | 生成物のハッシュ | `^[0-9a-f]{64}$` | 生成器 |
 
-5つのうちホストで行った選択をコピーしたものは`wd.control`と`wd.identity`の2つである。`wd.name`と`wd.repos`と`wd.hash`は生成時のworkspace.yamlと生成物のコピーで、一致の検査に使う。
+ホストで行った選択をコピーしたものは`wd.control`と`wd.identity`の2つである。`wd.name`と`wd.repos`と`wd.agent`と`wd.hash`は生成時のworkspace.yamlと生成物のコピーで、一致の検査に使う。`wd.agent`は、`open`がコンテナの作られたときの`agent:`を知るために使う。2.0.0のwdは、`wd.agent`のある記録を読めない。
 
 ### ハッシュ
 
@@ -1104,14 +1113,15 @@ networks:
 | `up <URL>` | `$WD_ROOT/workspaces/`直下の全ディレクトリのcompose.yaml | `wd.control` | 実体化済みの判定 |
 | `up`、`down`、`new`、`open`、`close`、`ls` | project `wd-<呼び名>`のコンテナのラベル | `com.docker.compose.project.working_dir` | 自分のrootの照合 |
 | `up`、`down` | 自分のrootのコンテナのラベル | `wd.hash`、`wd.repos` | 生成物との不一致の判定と、外す予定のリポの旧集合 |
+| `open` | 自分のrootの稼働中のコンテナのラベル | `wd.agent` | `none`ならエラーにする。ラベルが無ければ`claude`として扱う |
 | `ls` | 自分のrootのコンテナのラベル | `wd.identity` | 記録の名義と違えば再作成待ちと表示 |
 | `down` | ネットワーク`wd-<呼び名>_default`のラベル | `wd.control`、`wd.name`、`wd.workdir` | 消す前の一致の検査 |
 
-ファイルから読むときは`services.dev.labels`の5行だけを読む。1行の書式は`      wd.<キー>: "<値>"`である。他の行は入力にしない。
+ファイルから読むときは`services.dev.labels`の行だけを読む。1行の書式は`      wd.<キー>: "<値>"`である。他の行は入力にしない。
 
 ### 読むたびの検査
 
-記録を読むたびに、上の表の書式で全項目を検査する。5つのラベルが1つずつ揃っていないか、どれかが書式に合わなければ、その記録は使わない。
+記録を読むたびに、上の表の書式で全項目を検査する。`wd.agent`を除く5つのラベルが1つずつ揃っていないか、どれかが書式に合わなければ、その記録は使わない。
 
 | 読んだ場所 | 通らないときのエラー | 対処 |
 | --- | --- | --- |
@@ -1128,7 +1138,7 @@ compose project `wd-<呼び名>`のコンテナは、停止中を含めて列挙
 
 ## featureとバージョン
 
-生成器がdevcontainer.jsonの`features`に足すのは次の2つだけで、controlの`features`の後に、この順に書く。利用者のfeatureは、controlのdevcontainer.jsonの`features`に書く。wdはcontrolのfeatureの中身を検査せず、controlでの並びのまま通す。controlがこの2つのfeatureを、バージョンを問わず挙げればエラーにする。検査は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。wdの実行ファイルをコンテナに入れる決定はADR-0035を見る。
+生成器がdevcontainer.jsonの`features`に足すのは次の2つだけで、エージェントのfeatureは`agent: none`では足さない。どちらもcontrolの`features`の後に、この順に書く。利用者のfeatureは、controlのdevcontainer.jsonの`features`に書く。wdはcontrolのfeatureの中身を検査せず、controlでの並びのまま通す。controlが、wdの足すfeatureを、バージョンを問わず挙げればエラーにする。検査は[controlのdevcontainer.jsonの検査](#controlのdevcontainerjsonの検査)を見る。wdの実行ファイルをコンテナに入れる決定はADR-0035を見る。
 
 | feature | 参照 | option | バージョンの出どころ |
 | --- | --- | --- | --- |
@@ -1150,6 +1160,7 @@ wdが足す2つともfeatureの参照のバージョンはexactで、majorだけ
 | `agent:`の値 | feature |
 | --- | --- |
 | `claude` | `ghcr.io/shokkunrf/devcontainer-features/claude-code:<バージョン>` |
+| `none` | 足さない |
 
 表に無い値は`validate`が、その値と許す語を示してエラーにする。表はwdの実行ファイルが持ち、語を足すにはwdのリリースが要る。
 
@@ -1210,11 +1221,11 @@ wdはimageに何も足さず、Dockerfileに`RUN`も足さない。次のもの�
 | `sha256sum`、`tar`、`mktemp`、`install`、`mv`、`rm`、`id`、`uname` | `install.sh --container`。Debian、Ubuntu、Alpineの基本のimageは持つ |
 | `git` | `internal`の各動詞。2.36以上。`git worktree list --porcelain -z`を使うためである |
 | `gh` | `internal ref`と、`gh`のshimが実行する本来の`gh` |
-| `tmux` | `open`が起動するセッション |
+| `tmux` | `open`が起動するセッション。`agent: none`では要らない |
 | `remoteUser`のアカウント | controlが`remoteUser`を書くとき、そのアカウント。書かなければdevcontainerの既定のユーザー |
 | ホストの利用者と同じUIDにできること | 同じUIDの別のアカウントがあると、devcontainer CLIはUIDを合わせない。たとえば`ubuntu:24.04`はUID 1000の`ubuntu`を持つので、Dockerfileで消す |
 
-コンテナの中のwdは、`internal up`で`git`と`gh`と`tmux`があることと、`git`のバージョンを確かめる。`/bin/sh`と`remoteUser`のアカウントは確かめない。
+コンテナの中のwdは、`internal up`で`git`と`gh`と、`agent: claude`なら`tmux`があることと、`git`のバージョンを確かめる。`/bin/sh`と`remoteUser`のアカウントは確かめない。
 
 ## バージョンの対応と未公開の検出
 
@@ -1328,7 +1339,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 行う順は次のとおりである。途中でエラーになれば終了1で、それまでに変えたものは戻さない。次の`internal up`がやり直す。手順4から手順12までは、下の[排他](#排他)のロックを持つ。
 
 1. 引数を書式で検査する。`<name>`が`WD_WORKSPACE`と違えば両方を表示してエラーにする。
-2. `git`と`gh`と`tmux`が実行できることを、`PATH`を探して、実行できるファイルがあることを確かめる。`gh`は、`PATH`から`/usr/local/wd`を除いて探す。`gh`のshimではなく本来のツールを確かめるためである。無いものを全部挙げて「imageに要るツールが無い」というエラーにする。ツールの一覧は[imageに要るもの](#imageに要るもの)を見る。続けて`git --version`が示すバージョンが2.36以上であることを確かめ、古ければ見つけたバージョンを表示して「コンテナのgitが古い」というエラーにする。どちらの対処も、controlのDockerfileかimageを直し、`down`してから`up`でコンテナを作り直すことである。
+2. `git`と`gh`と、環境変数`WD_AGENT`が`none`でなければ`tmux`が実行できることを、`PATH`を探して、実行できるファイルがあることを確かめる。`gh`は、`PATH`から`/usr/local/wd`を除いて探す。`gh`のshimではなく本来のツールを確かめるためである。無いものを全部挙げて「imageに要るツールが無い」というエラーにする。ツールの一覧は[imageに要るもの](#imageに要るもの)を見る。続けて`git --version`が示すバージョンが2.36以上であることを確かめ、古ければ見つけたバージョンを表示して「コンテナのgitが古い」というエラーにする。どちらの対処も、controlのDockerfileかimageを直し、`down`してから`up`でコンテナを作り直すことである。
 3. 発行ソケット`/wd/token.sock`に接続を試す。失敗すれば「発行ソケットが無効になっている。`down`してから`up`」というエラーにする。
 4. controlのbare `repos/<controlのリポ名>.git`を揃える。無いか、作っている途中で強制終了されてgitがリポとして開けなければ、`git init --bare`を打つ。新しく作ったbareでは`git remote add origin <controlのURL>`を打ち、前からあったbareでは`remote.origin.url`の識別子が`<controlのURL>`の識別子と一致することを確かめる。無いか違えば、下のoriginの直し方による。
 5. controlのbareで`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればURLを示して「originに届かない」というエラーにする。
@@ -1418,7 +1429,7 @@ instanceのworktreeを変える操作は、workspaceごとに1つのロック`/w
 instanceのworktreeだけを作る。NOTES.md、`artifacts/`、`.claude/`、CLAUDE.mdは作らない。
 
 1. 引数を書式で検査し、ロックを取り、`.wd/workspace.yaml`を読む。`internal open`の手順1と同じである。
-2. `instances/<instance名>/`があれば、何も変えずにエラーにする。作成完了の判定を満たさないリポがあれば、リポ名を表示し、`wd up`を案内する。満たしていれば、`wd open`を案内する。
+2. `instances/<instance名>/`があれば、何も変えずにエラーにする。作成完了の判定を満たさないリポがあれば、リポ名を表示し、`wd up`を案内する。満たしていれば、環境変数`WD_AGENT`が`none`なら`wd exec`を、そうでなければ`wd open`を案内する。
 3. `internal open`の手順3と手順4を行う。途中でエラーになったときも同じである。
 4. instance名を標準出力に出す。
 
@@ -1428,7 +1439,7 @@ instanceのworktreeだけを作る。NOTES.md、`artifacts/`、`.claude/`、CLAU
 
 行う順は次のとおりである。途中でエラーになっても、作ったところまでは消さない。手順4でworktreeを作る途中なら、残りのworktreeを`wd up`で作るよう案内する。
 
-1. 引数を書式で検査する。`<リポ名>=pr:<N>`があれば、対応していないというエラーにする。この引数はshokkunrf/wd#28で消す。[排他](#排他)のロックを取り、`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。
+1. 引数を書式で検査する。`<リポ名>=pr:<N>`があれば、対応していないというエラーにする。この引数はshokkunrf/wd#28で消す。[排他](#排他)のロックを取り、`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。環境変数`WD_AGENT`とそのファイルの`agent:`が食い違えば、`wd up`のやり直しを案内し、どちらも`none`なら、`wd internal new`と`wd internal exec`を案内して、エラーにする。`WD_AGENT`が無ければ`claude`とみなす。
 2. `instances/<instance名>/`があれば、作成完了の判定を行う。満たさないリポがあれば、リポ名を表示し、`wd up`を案内してエラーにする。満たしていれば、CLAUDE.mdがあれば何も変えず、無ければ手順5のうち無いものを作り、終了0である。fetchもworktreeの移動もしない。
 3. controlのbareを含む全リポのbareで`git fetch --prune origin`を打つ。fetchが失敗すればリポ名を表示して「originに届かない」というエラーにする。ホストのcontrolのコピーはfetchしない。
 4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。パスに、ディレクトリの無い登録か`locked initializing`の登録が残っていれば、[worktreeの修復](#worktreeの修復)の手順2と手順4と同じに外してから作る。全リポのworktreeを作った後に、`origin/wt/<instance名>`を基点にしたリポの名前を標準エラーに出す。
@@ -1490,7 +1501,7 @@ ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、
 `wd new <呼び名> <instance名>`は、instanceを作るだけのコマンドである。ログインを確かめず、セッションを起動しない。`open`と同じく、`up`を呼ばず、controlのコピーをfetchしない。ホストは`instances/`に書かない。
 
 - 引数は、呼び名とinstance名だけである。
-- 呼び名、生成物の記録、稼働中のコンテナを、`open`がエラーになる条件と同じ順に確かめる。
+- 呼び名、生成物の記録、稼働中のコンテナを、`open`がエラーになる条件と同じ順に確かめる。`agent:`の値では動きが変わらない。
 - コンテナの中で`internal new <instance名>`を呼ぶ。終了1なら、その出力を引用ブロックで表示してエラーにする。
 - `internal new`が、`origin/wt/<instance名>`から始めたリポを知らせたら、表示する。知らせる文がホストの組み立てた文と一致する行だけを表示する。`open`も同じである。
 - 成功したら、instance名を標準出力に出す。
@@ -1534,6 +1545,7 @@ ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、
 | `$WD_ROOT/workspaces/<呼び名>/`が無い | 「実体化されていない。先に`wd up <URL> --identity <キー>`」 |
 | 生成物の記録が無いか検査を通らない | 「記録なし」。`down`してからディレクトリを手で消し、`up <URL>`で作り直すことを案内する |
 | project `wd-<呼び名>`に、ラベルが一致する稼働中のコンテナが無い。ラベルの照合は[自分のrootの照合](#自分のrootの照合)を見る | 「稼働中のコンテナが無い。先に`wd up <呼び名>`」。自動では起動しない |
+| そのコンテナのラベル`wd.agent`が`none` | 「コンテナが`agent: none`で作られているので、wdはエージェントを起動しない」。`wd new`と`wd exec`と、workspace.yamlの`agent:`を変えたときの`wd up <呼び名>`を案内する |
 | `claude auth status`をコンテナの中で実行できない。`devcontainer exec`が失敗した、`claude`が無い、など | 「Claudeのログインを確かめられない」と出力の末尾。imageとエージェントのfeatureを確かめるよう案内する |
 | コンテナの中の`claude auth status`が0以外で終わる | 「Claudeにログインしていない」とログインのコマンド行`devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $WD_ROOT/workspaces/<呼び名>/.devcontainer/devcontainer.json -- claude auth login` |
 | `internal ref`が終了1 | その出力を引用ブロックで表示し、リポ名と番号を表示してエラーにする |
@@ -1593,7 +1605,7 @@ workspaceをホストから消すコマンドは無い。wdはworkspaceのディ
 
 - 消す前に`down`が`internal check`を読み、dirtyと未pushの一覧を表示する。[down](#down)を見る。
 - controlのコピー`$WD_ROOT/controls/<host>/<owner>/<repo>.git`は残る。次の`up <URL>`が消して作り直す。二度と`up`しないなら手で消す。[使われていないcontrolのコピー](#使われていないcontrolのコピー)を見る。
-- Claude Codeのログインは`.wd/claude/`にあるので、ディレクトリと一緒に消える。サーバ側のトークンを失効させたいときは、`down`の前にコンテナの中で`claude auth logout`を打つ。
+- エージェントのログインは`.wd/claude/`か`.wd/auth/`にあるので、ディレクトリと一緒に消える。Claude Codeのサーバ側のトークンを失効させたいときは、`down`の前にコンテナの中で`claude auth logout`を打つ。
 - コンテナのrootが作ったファイルが残っていて人の`rm -rf`が失敗する件は未決。shokkunrf/autopilot-sandbox#64で決める。
 - controlのworkspace.yamlを消した後の閉じ方は[同期](#同期)を見る。
 

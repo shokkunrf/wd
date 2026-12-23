@@ -36,6 +36,11 @@ pub enum OpenError {
         stderr_cut: bool,
         stdout: Vec<Untrusted>,
     },
+    /// `wd open` of a workspace whose container was made for no agent.
+    OpenWithoutAgent {
+        workspace: Box<str>,
+        instance: Box<str>,
+    },
     /// A tmux command in the container ended without success.
     TmuxFailed {
         what: &'static str,
@@ -68,6 +73,19 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            OpenError::OpenWithoutAgent {
+                workspace,
+                instance,
+            } => write!(
+                f,
+                "the container of the workspace {} was made for agent: none, so wd starts no agent in it and nothing was made; make the instance with wd new {} {}, and run a command in it with wd exec {} {} -- <command>; if workspace.yaml has another agent now, run wd up {} first",
+                quote(workspace),
+                escape(workspace),
+                escape(instance),
+                escape(workspace),
+                escape(instance),
+                escape(workspace)
+            ),
             OpenError::NotLoggedIn {
                 name,
                 status,

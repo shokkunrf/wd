@@ -153,7 +153,7 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     let head = copy.workspace_yaml()?;
     let devcontainer = copy.devcontainer(&head.sha)?;
     let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
-    let checked = inspect::check(&devcontainer.json).map_err(|problems| {
+    let checked = inspect::check(&devcontainer.json, workspace.agent()).map_err(|problems| {
         Error::Up(UpError::ControlDevcontainerJson {
             url: copy.url().as_str().to_owned(),
             problems,

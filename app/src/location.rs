@@ -7,10 +7,12 @@ use crate::error::Error;
 use crate::location::error::LocationError;
 use crate::name::Name;
 use crate::output::{CLIP, clip, quote};
+use crate::workspace::Agent;
 
 pub mod error;
 
 const WORKSPACE_VAR: &str = "WD_WORKSPACE";
+const AGENT_VAR: &str = "WD_AGENT";
 const WORKSPACES: &str = "/workspaces";
 
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +39,14 @@ pub fn workspace() -> Result<Name, Error> {
             parse_var(text)
                 .map_err(|reason| Error::Location(LocationError::BadWorkspaceVar { reason }))
         })
+}
+
+/// The agent that the container was made for, which only a container without one names.
+pub fn agent() -> Agent {
+    match std::env::var_os(AGENT_VAR) {
+        Some(word) if word == Agent::None.word() => Agent::None,
+        _ => Agent::Claude,
+    }
 }
 
 /// `/workspaces/<name>`, the root of the workspace in the container. Only a build with debug assertions, which the tests use, lets WD_TEST_WORKSPACES name another directory for `/workspaces`, so that a release build has the one fixed path.
