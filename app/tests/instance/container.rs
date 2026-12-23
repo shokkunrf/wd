@@ -257,6 +257,10 @@ impl Container {
             .unwrap()
     }
 
+    pub fn new_instance(&self, args: &[&str]) -> Output {
+        self.command("new", args).output().unwrap()
+    }
+
     /// `wd internal open` as the host gives its arguments.
     pub fn open(&self, args: &[&str]) -> Output {
         self.command("open", args).output().unwrap()
@@ -309,20 +313,6 @@ pub fn assert_stops(out: &Output, parts: &[&str]) -> String {
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(out.stdout.is_empty());
     assert!(text.starts_with("wd: error: "), "{text}");
-    for part in parts {
-        assert!(text.contains(part), "{part:?} is not in {text}");
-    }
-    text
-}
-
-/// Like `assert_stops`, for a stop that leaves an instance and tells so.
-pub fn assert_leaves(out: &Output, parts: &[&str]) -> String {
-    let text = stderr(out);
-    assert_eq!(out.status.code(), Some(1), "{text}");
-    assert!(
-        text.contains(" is left without some of its worktrees; wd up on the host makes the rest\n"),
-        "{text}"
-    );
     for part in parts {
         assert!(text.contains(part), "{part:?} is not in {text}");
     }
@@ -463,4 +453,65 @@ pub fn names(dir: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Starts `command` and returns it with the first line that it writes to its standard error.
+#[allow(clippy::unwrap_used, clippy::panic)]
+pub fn start(command: &mut Command) -> (std::process::Child, String) {
+    use std::io::BufRead;
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut written = child.stderr.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        std::io::BufReader::with_capacity(1, &mut written)
+            .read_line(&mut line)
+            .unwrap();
+        sender.send((line, written))
+    });
+    let Ok((line, written)) = receiver.recv_timeout(std::time::Duration::from_secs(60)) else {
+        child.kill().unwrap();
+        panic!("it wrote no line");
+    };
+    child.stderr = Some(written);
+    (child, line)
+}
+
+pub const WAITING: &str =
+    "wd: another operation of wd is running in this workspace; waiting for it to end\n";
+
+/// Makes the default branch of `app` in the copy of workspace.yaml one that origin does not have.
+#[allow(clippy::unwrap_used)]
+pub fn point_app_to_a_missing_branch(container: &Container) {
+    let copy = container.root().join(".wd/workspace.yaml");
+    let text = fs::read_to_string(&copy).unwrap();
+    fs::write(&copy, text.replace("branch:main", "branch:gone")).unwrap();
+}
+
+/// The files under `dir` with their paths relative to it, and the directories apart from `dir` itself.
+#[allow(clippy::unwrap_used)]
+pub fn tree(dir: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    let mut pending = vec![PathBuf::new()];
+    while let Some(rel) = pending.pop() {
+        for entry in fs::read_dir(dir.join(&rel)).unwrap() {
+            let path = rel.join(entry.unwrap().file_name());
+            let name = path.to_str().unwrap().to_owned();
+            if dir.join(&path).is_dir() {
+                dirs.push(name);
+                pending.push(path);
+            } else {
+                files.push((name, fs::read(dir.join(&path)).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    dirs.sort();
+    (files, dirs)
 }

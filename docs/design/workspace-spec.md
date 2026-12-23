@@ -70,7 +70,7 @@ wdが配る実行物は1つの実行ファイルで、役割はサブコマン�
 
 `up`が読む`$WD_ROOT`は、`..`の成分を持たない絶対パスである。持てばエラーにし、解決したパスに書き換えるよう案内する。生成物のcompose.yamlに書くので、`image`と`build`の中の文字列と同じく、0x00から0x1F、0x7F、U+0080からU+009F、U+2028、U+2029、U+FFFE、U+FFFFを含めばエラーにする。`.`の成分と重なった`/`は、生成物とdevcontainer CLIに渡すときに除く。`wd init --root <dir>`は、`<dir>`が`..`を持てば、存在する最も近い祖先をrealpathで解決し、残りを字句の上で正規化した絶対パスを`config.yaml`に書く。`..`をカーネルと同じに解決し、生成物とdevcontainer CLIに渡すパスを文字列のまま比べられるようにするためである。
 
-rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`open`・`close`とホストの`set`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いは[set](#set)を見る。
+rootかその祖先に`.git`という名前のファイルかディレクトリがあれば拒む。祖先は文字列のままのパスとrealpathの両方で辿る。realpathは、存在する最も近い祖先まで解決してそこから辿る。文字列のままのパスは`/`まで全部辿る。gitは呼ばない。rootを解決するすべてのコマンド、つまり`init --root`・`up`・`up --check`・`down`・`ls`・`new`・`open`・`close`とホストの`set`が、同じ関数でrootを解決し、同じ文言でエラーになる。文言は「rootがgitの作業ツリーの中にある」と見つけたパスで、どのコマンドでも同じである。後から祖先に`.git`ができた場合もエラーにするので、その`.git`を消すかrootを移してから使う。`init`は`--root`の値を同じ検査に通し、`config.yaml`を書く前に検査し、通らなければ書かない。ホストの`set`が`$WD_ROOT`を解決できないときの扱いは[set](#set)を見る。
 
 `$WD_ROOT`と`$WD_ROOT/controls/`と`$WD_ROOT/workspaces/`は`wd init --root <dir>`が作る。`up`は`$WD_ROOT`が無ければ「rootが無い」と`wd init --root <dir>`を案内してエラーにする。`$WD_ROOT/controls/<host>/<owner>/`と`$WD_ROOT/workspaces/<呼び名>/`は`up`が作る。
 
@@ -200,7 +200,7 @@ controlのコピーを作るのは、未実体化のURLの`up`と`up --check`、
 
 ### fetchのたびに行うこと
 
-`up`と`up --check`のたびに、上の表の4と5を打つ。`fetch --prune`でoriginに無いrefをcontrolのコピーから消し、`set-head -a`で`origin/HEAD`をoriginの今の既定ブランチに合わせる。これで既定ブランチの改名にも、旧既定ブランチの削除にも追随する。`open`はcontrolのコピーをfetchしない。
+`up`と`up --check`のたびに、上の表の4と5を打つ。`fetch --prune`でoriginに無いrefをcontrolのコピーから消し、`set-head -a`で`origin/HEAD`をoriginの今の既定ブランチに合わせる。これで既定ブランチの改名にも、旧既定ブランチの削除にも追随する。`new`と`open`はcontrolのコピーをfetchしない。
 
 | 結果 | 扱い |
 | --- | --- |
@@ -297,7 +297,7 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 | --- | --- |
 | workspace.yamlの`name` | `validate`と、記録を読むたび |
 | 呼び名 | 引数を受けたとき、`--name`の値、`$WD_ROOT/workspaces/`の列挙 |
-| instance名 | `open`と`close`の引数、`instances/`の列挙 |
+| instance名 | `new`と`open`と`close`の引数、`instances/`の列挙 |
 | 名義台帳のキー | `--identity`の値、名義台帳を読むとき、記録を読むたび |
 | repos[]の`name` | `validate`と、記録を読むたび |
 
@@ -324,7 +324,7 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 | 引数 | 判定 |
 | --- | --- |
 | URLの2つの書式のどちらかに合う | URL。受けるのは`up`だけ |
-| 名前の書式に合う | 呼び名。`up`・`open`・`close`・`down`・`ls <呼び名>`が受ける |
+| 名前の書式に合う | 呼び名。`up`・`new`・`open`・`close`・`down`・`ls <呼び名>`が受ける |
 | どちらにも合わない | 引数を示して「URLの2つの書式にも呼び名にも合わない」というエラーにする |
 
 最初の1回だけURLで指し、2回目からは呼び名で指す。呼び名だけを受けるコマンドにURLを渡すと「呼び名で指す」というエラーにする。
@@ -335,7 +335,7 @@ github-app型のhelperの実体は実装で決める。要件は、トークン�
 
 ### compose projectの名前
 
-compose projectの名前は`wd-<呼び名>`で、生成composeの`name:`に書く。別の場所のworkspace(以前のwdや、別の`$WD_ROOT`で作ったもの)に同じ呼び名があるとproject名が同じになるので、`up`・`down`・`open`・`close`・`ls`はラベルで自分のものかを確かめ、別の場所のworkspaceは触らない。照合の規則は[自分のrootの照合](#自分のrootの照合)を見る。
+compose projectの名前は`wd-<呼び名>`で、生成composeの`name:`に書く。別の場所のworkspace(以前のwdや、別の`$WD_ROOT`で作ったもの)に同じ呼び名があるとproject名が同じになるので、`up`・`down`・`new`・`open`・`close`・`ls`はラベルで自分のものかを確かめ、別の場所のworkspaceは触らない。照合の規則は[自分のrootの照合](#自分のrootの照合)を見る。
 
 ## workspace.yaml
 
@@ -649,7 +649,7 @@ github-user型のエントリがトークンの出どころをどう持つかは
 
 ## コマンド表
 
-コマンドは8つ。名詞のworkspaceやinstanceはコマンド名に出さず、動詞と引数だけで書く。workspaceをホストから消すコマンドは無い。[workspaceをホストから消す](#workspaceをホストから消す)を見る。
+コマンドは9つ。名詞のworkspaceやinstanceはコマンド名に出さず、動詞と引数だけで書く。workspaceをホストから消すコマンドは無い。[workspaceをホストから消す](#workspaceをホストから消す)を見る。
 
 | コマンド | 引数 | フラグ | 実行場所 | 説明 |
 | --- | --- | --- | --- | --- |
@@ -659,6 +659,7 @@ github-user型のエントリがトークンの出どころをどう持つかは
 | `up` | `<URL \| 呼び名>` | `--name <呼び名>`、`--identity <キー>`、`--check` | ホスト | workspaceをホストに実体化し、生成物を揃え、コンテナを起動し、コンテナの中の実体を揃える |
 | `down` | `<呼び名>` | `--force` | ホスト | 消す前にdirtyと未pushの一覧を表示し、コンテナとネットワークを消す。生成物とcontrolのコピーとworkspaceのディレクトリは残す |
 | `ls` | `[<呼び名>]` | なし | ホスト | workspaceの一覧。呼び名を与えるとそのinstanceの一覧 |
+| `new` | `<呼び名> <instance名>` | なし | ホスト | instanceを作るだけで、セッションを開かない。既存ならエラーにする |
 | `open` | `<呼び名> <instance名 \| repo#N …>` | なし | ホスト | instanceを作り、セッションを開く。既存なら開き直す。引数の書式は[open](#open)、名前の導出は[instanceの名前とブランチ](#instanceの名前とブランチ)を見る |
 | `close` | `<呼び名> <instance名>` | `--force` | ホスト | セッションを終え、退避し、instanceを消す |
 
@@ -668,7 +669,7 @@ github-user型のエントリがトークンの出どころをどう持つかは
 
 workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指す。引数がURLか呼び名かの判定は[指し方](#指し方)を見る。
 
-- URLを受けるのは`up`だけである。`down`・`ls <呼び名>`・`open`・`close`は呼び名だけを受け、URLを渡されたら「呼び名で指す」というエラーにする。
+- URLを受けるのは`up`だけである。`down`・`ls <呼び名>`・`new`・`open`・`close`は呼び名だけを受け、URLを渡されたら「呼び名で指す」というエラーにする。
 - `--name`と`--identity`を受けるのも`up`だけである。
 - `--name`はURLで指すときにだけ付ける。呼び名で指すときに付いていればエラーにする。値は名前の書式に合うかを検査する。
 - `--identity`は最初の実体化では必須である。以後は名義を変えるときに、URLでも呼び名でも付けられる。値は名前の書式に合うかを検査する。
@@ -679,20 +680,20 @@ workspaceは、最初の1回だけURLで指し、2回目からは呼び名で指
 
 | 群 | コマンド | 動く場所 |
 | --- | --- | --- |
-| ホスト専用 | `init`・`up`・`down`・`ls`・`open`・`close` | ホストだけ |
+| ホスト専用 | `init`・`up`・`down`・`ls`・`new`・`open`・`close` | ホストだけ |
 | どこでも | `set`・`validate` | ホストでもコンテナの中でも |
 | コンテナ内部 | `wd internal <verb>` | コンテナの中だけ。隠しコマンド |
 
 - 場所の判定は環境変数`WD_WORKSPACE`の有無だけで行う。あればコンテナの中、無ければホストである。
 - `WD_WORKSPACE`は場所の判定にだけ使い、信頼の判定には使わない。値は名前の書式に合うかを検査し、合わなければ、`down`してから`up`で生成物を作り直すよう案内してエラーにする。
 - `WD_WORKSPACE`は生成composeの`environment:`がコンテナに渡す。ホストは`WD_WORKSPACE`をexportしない。
-- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにする。`wd internal`をホストで打つと、動詞を示してエラーにする。
+- ホスト専用のコマンドをコンテナの中で打つと、コマンド名を示して「ホストで実行する」というエラーにする。`new`では、コンテナの中で使える`wd internal new <instance名>`も案内する。`wd internal`をホストで打つと、動詞を示してエラーにする。
 - `wd internal`の基準のディレクトリは`/workspaces/$WD_WORKSPACE`に固定する。`$WD_ROOT`と`~/.config/wd/`を読まない。
 - コンテナの中の`set`と、`internal up`を除く`wd internal`の各動詞は、controlのリポ名を`/workspaces/$WD_WORKSPACE/.wd/workspace.yaml`の`control:`から取る。`internal up`は引数で受け、[`internal up`](#internal-up)の手順12でこのファイルをコピーする。
 - ホスト専用のコマンドとホストの`set`は、開始時にrootを解決する。解決の規則と、rootかその祖先に`.git`があるときの拒みは、[配置](#配置)を見る。`validate`はrootを使わない。ホストの`set`はrootが解決できないときも書ける。[set](#set)を見る。
 - ホストが`wd internal`を呼ぶときの呼び方は[コンテナの中のwd](#コンテナの中のwd)を見る。
 - `--help`は「ホスト」「どこでも」の2節で、`internal`は載せない。
-- `wd internal`の動詞は`up`・`check`・`ref`・`open`・`close`である。`ls`の動詞は無く、`down`のgit部分は`check`である。
+- `wd internal`の動詞は`up`・`check`・`ref`・`new`・`open`・`close`である。`ls`の動詞は無く、`down`のgit部分は`check`である。
 
 ## upの手順
 
@@ -1101,7 +1102,7 @@ networks:
 | --- | --- | --- | --- |
 | 呼び名で指したコマンド | `$WD_ROOT/workspaces/<呼び名>/.devcontainer/compose.yaml` | `wd.control`、`wd.name`、`wd.identity` | controlの識別子、`name`の一致、名義 |
 | `up <URL>` | `$WD_ROOT/workspaces/`直下の全ディレクトリのcompose.yaml | `wd.control` | 実体化済みの判定 |
-| `up`、`down`、`open`、`close`、`ls` | project `wd-<呼び名>`のコンテナのラベル | `com.docker.compose.project.working_dir` | 自分のrootの照合 |
+| `up`、`down`、`new`、`open`、`close`、`ls` | project `wd-<呼び名>`のコンテナのラベル | `com.docker.compose.project.working_dir` | 自分のrootの照合 |
 | `up`、`down` | 自分のrootのコンテナのラベル | `wd.hash`、`wd.repos` | 生成物との不一致の判定と、外す予定のリポの旧集合 |
 | `ls` | 自分のrootのコンテナのラベル | `wd.identity` | 記録の名義と違えば再作成待ちと表示 |
 | `down` | ネットワーク`wd-<呼び名>_default`のラベル | `wd.control`、`wd.name`、`wd.workdir` | 消す前の一致の検査 |
@@ -1242,7 +1243,7 @@ Releaseに添付するだけで、リリースの作業はレジストリに書�
 
 ### 未公開の検出
 
-`up`と`up --check`の前提検査で、wdのReleaseと、wdのfeatureと対応表の全エージェントのfeatureの参照を確かめる。`open`は確かめない。
+`up`と`up --check`の前提検査で、wdのReleaseと、wdのfeatureと対応表の全エージェントのfeatureの参照を確かめる。`new`と`open`は確かめない。
 
 wdのReleaseは、`https://github.com/shokkunrf/wd/releases/download/v<バージョン>/install.sh`を、トークンを付けずにリダイレクトをたどって取得し、最後の応答で確かめる。wdのfeatureが取るものと同じである。wdのfeatureとエージェントのfeatureは、同じ方法で、`ghcr.io`に対する`/v2/<名前空間>/<id>/manifests/<バージョン>`の取得で確かめる。wdのfeatureなら`/v2/shokkunrf/devcontainer-features/wd/manifests/<バージョン>`、`claude`なら`/v2/shokkunrf/devcontainer-features/claude-code/manifests/<バージョン>`である。`<バージョン>`はwdの実行ファイルが持つ表のものである。
 
@@ -1313,6 +1314,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 | `internal up <name> <SHA> <controlのリポ名> <controlのURL>` | `up`の手順12 | ツールを確かめ、全リポの共有bareを作りfetchし、`core.hooksPath`を設定し、既存のinstanceにworktreeを足し、repos[]から外れたリポを除く |
 | `internal check [<リポ名>…]` | `up`の手順10、`down` | dirtyと未push、発行ソケットが無効になっていることを調べて報告する。何も変えない |
 | `internal ref <リポ名> <N>` | `open` | IssueかPRの種別と題名を返す |
+| `internal new <instance名>` | `new` | instanceのworktreeだけを作る |
 | `internal open <instance名> <purpose> [<リポ名>=pr:<N>…]` | `open` | instanceのworktreeとファイルを作る |
 | `internal close <instance名> [--force]` | `close` | instanceを検査し、退避し、worktreeを外し、消す |
 | `internal credential <操作>` | 無い。gitが、`credential.helper`の値の`/usr/local/wd/wd internal credential`として呼ぶ | gitのcredential helperとして答える。`<操作>`は`get`、`store`、`erase`のどれか。[`gh`のshimとcredential helper](#ghのshimとcredential-helper)を見る |
@@ -1336,7 +1338,7 @@ devcontainer exec --workspace-folder $WD_ROOT/workspaces/<呼び名> --config $W
 9. repos[]の各リポについて`repos/<リポ名>.git`を、手順4と同じに揃える。識別子は`url`のものと比べる。`git fetch --prune origin`と`git remote set-head origin -a`を打つ。fetchが失敗すればリポ名を表示してエラーにする。`git config core.hooksPath /usr/local/wd/hooks`を書く。
 10. 既存のinstanceに足りないworktreeを作る。`instances/`直下の、名前が書式に合うディレクトリをすべてinstanceとして扱い、repos[]の各リポのworktreeが下の作成完了の判定を満たさなければ、下の[worktreeの修復](#worktreeの修復)のとおりに作る。NOTES.mdなどのファイルは作らない。次の`internal open`が作る。書式に合わない名前のエントリと、ディレクトリでないエントリは触らず、名前を表示して続ける。
 11. 除去の対象のリポについて、各instanceの`repos/<リポ名>/`を`git worktree remove`で外し、`git worktree prune`を打ち、`repos/<リポ名>.git`を消す。
-12. 読んだworkspace.yamlを`.wd/workspace.yaml`にコピーする。`internal open`はこれを読む。
+12. 読んだworkspace.yamlを`.wd/workspace.yaml`にコピーする。`internal new`と`internal open`はこれを読む。
 
 手順4と手順9で、bareの`remote.origin.url`が無いか識別子が違うとき、bareの`git worktree list --porcelain`にbare自身のほかのworktreeが無ければ、`git remote set-url origin <URL>`（無ければ`git remote add origin <URL>`）で直し、直したことをリポ名と両方の識別子で表示して進む。続く`git fetch --prune origin`が古いoriginの追跡refを消す。worktreeが1つでもあれば、リポ名と両方の識別子を表示してエラーにする。新しいURLが同じリポの新しい名前か別のリポかをwdは見分けられず、別のリポなら、古いリポのcommitが未pushと判定されて別のリポへpushされうるためである。対処は、コンテナの中でそのbareのworktreeの作業を保存し、bareを消してから`wd up <呼び名>`を打つことである。
 
@@ -1381,12 +1383,12 @@ instanceのworktreeを変える操作は、workspaceごとに1つのロック`/w
 | 操作 | ロックを持つ範囲 |
 | --- | --- |
 | `internal up` | 手順4から、`.wd/workspace.yaml`を書き終えるまで |
-| `internal open` | `.wd/workspace.yaml`と`instances/<instance名>/`の有無を読む前から、終わるまで |
+| `internal new`、`internal open` | `.wd/workspace.yaml`と`instances/<instance名>/`の有無を読む前から、終わるまで |
 
 - ロックは`flock`で取る。ファイルの中身は使わない。プロセスが強制終了されても解放される。
 - ロックは、worktreeを作るgitと外すgitに引き継ぐ。wdだけが強制終了されても、そのgitが終わるまで解放されないようにするためである。`git fetch`には引き継がない。fetchが裏で始める`git gc`が終わるまで、解放されなくなるためである。
 - 別の操作が持っていれば、実行中であることを表示して待つ。ホストのwdは、その1行を受け取るとすぐに表示する。
-- 同じ名前の`wd open`を2つ同時に打つと、後の`internal open`は、先のものが終わるのを待ち、できたinstanceを開く。
+- 同じ名前の`wd open`を2つ同時に打つと、後の`internal open`は、先のものが終わるのを待ち、できたinstanceを開く。`wd new`を2つ同時に打つと、後のものは、同じ名前のinstanceがあるというエラーになる。
 
 ### `internal check`
 
@@ -1411,6 +1413,17 @@ instanceのworktreeを変える操作は、workspaceごとに1つのロック`/w
 - 標準出力の1行目に種別`issue`か`pr`、2行目に題名を出す。
 - 番号が無ければ、リポ名と番号を示してエラーにする。
 
+### `internal new`
+
+instanceのworktreeだけを作る。NOTES.md、`artifacts/`、`.claude/`、CLAUDE.mdは作らない。
+
+1. 引数を書式で検査し、ロックを取り、`.wd/workspace.yaml`を読む。`internal open`の手順1と同じである。
+2. `instances/<instance名>/`があれば、何も変えずにエラーにする。作成完了の判定を満たさないリポがあれば、リポ名を表示し、`wd up`を案内する。満たしていれば、`wd open`を案内する。
+3. `internal open`の手順3と手順4を行う。途中でエラーになったときも同じである。
+4. instance名を標準出力に出す。
+
+エラーでやり直しを案内するときは、`wd open`ではなく`wd new`と書く。
+
 ### `internal open`
 
 行う順は次のとおりである。途中でエラーになっても、作ったところまでは消さない。手順4でworktreeを作る途中なら、残りのworktreeを`wd up`で作るよう案内する。
@@ -1418,7 +1431,7 @@ instanceのworktreeを変える操作は、workspaceごとに1つのロック`/w
 1. 引数を書式で検査する。`<リポ名>=pr:<N>`があれば、対応していないというエラーにする。この引数はshokkunrf/wd#28で消す。[排他](#排他)のロックを取り、`.wd/workspace.yaml`が無ければ「`wd up`が終わっていない。ホストで`wd up`」というエラーにする。
 2. `instances/<instance名>/`があれば、作成完了の判定を行う。満たさないリポがあれば、リポ名を表示し、`wd up`を案内してエラーにする。満たしていれば、CLAUDE.mdがあれば何も変えず、無ければ手順5のうち無いものを作り、終了0である。fetchもworktreeの移動もしない。
 3. controlのbareを含む全リポのbareで`git fetch --prune origin`を打つ。fetchが失敗すればリポ名を表示して「originに届かない」というエラーにする。ホストのcontrolのコピーはfetchしない。
-4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。パスに、ディレクトリの無い登録か`locked initializing`の登録が残っていれば、[worktreeの修復](#worktreeの修復)の手順2と手順4と同じに外してから作る。
+4. リポごとにworktreeを`instances/<instance名>/repos/<リポ名>/`に作る。基点は[instanceの名前とブランチ](#instanceの名前とブランチ)の表に従う。bareにローカルの`wt/<instance名>`が無ければ`git worktree add -b wt/<instance名> <path> <基点>`。残っていて`git merge-base --is-ancestor wt/<instance名> <基点>`が真なら、`git update-ref refs/heads/wt/<instance名> <基点> <検査したときの先頭>`で基点に合わせて切り直してから`git worktree add <path> wt/<instance名>`。検査の後にブランチが動いていれば`update-ref`が失敗してエラーになるので、検査していないcommitを捨てない。偽なら、リポ名とブランチ名を表示して「originに無いcommitを持つブランチが残っている」というエラーにする。パスに、ディレクトリの無い登録か`locked initializing`の登録が残っていれば、[worktreeの修復](#worktreeの修復)の手順2と手順4と同じに外してから作る。全リポのworktreeを作った後に、`origin/wt/<instance名>`を基点にしたリポの名前を標準エラーに出す。
 5. ファイルを、空のNOTES.md、空の`artifacts/`、`.claude/`、CLAUDE.mdの順に作る。既にあるものは上書きせず、`.claude/`は中のファイルごとに見て、無いものを作る。CLAUDE.mdを最後にするのは、途中でエラーになったときに、次の`internal open`が残りを作るためである。CLAUDE.mdと`.claude/`はwdの実行ファイルが持つ雛形から作り、雛形に埋めるのはinstance名、purpose、リポ名とそのブランチである。`.claude/skills/`には実行ファイルが持つスキルを書く。purposeはCLAUDE.mdにだけ書き、他のファイルには残さない。hookはbareの`core.hooksPath`で設定してあるので、instanceごとには置かない。
 
 ### `internal close`
@@ -1448,11 +1461,11 @@ instance名はホストが引数と種別から導く。コンテナが返した
 
 名前を与えたときは導出しない。名前と`<リポ名>#<N>`は併用できない。purposeは題名から制御文字と改行を除き、200文字で切ったものである。
 
-`refs`があるときは、`internal open`が対応していないというエラーにする。`refs`とPRの引数はshokkunrf/wd#28で消す。同じ名前のinstanceがあれば、セッションを開き直す。
+`refs`があるときは、`internal open`が対応していないというエラーにする。`refs`とPRの引数はshokkunrf/wd#28で消す。同じ名前のinstanceがあれば、`open`はセッションを開き直し、`new`はエラーにする。
 
 ### ブランチと基点
 
-instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どのリポを編集するかを名前で限定しない。基点は`internal open`がfetchした後に決める。
+instanceは1つの名前で、全リポに`wt/<instance名>`を切る。どのリポを編集するかを名前で限定しない。基点は、`internal new`か`internal open`がfetchした後に決める。
 
 | リポ | ブランチ | 基点 |
 | --- | --- | --- |
@@ -1471,6 +1484,18 @@ ADRの規約とtopicのテンプレートはworkspaceごとに決めるので、
 | --- | --- | --- |
 | `docs/adr/README.md` | ADRの規約とテンプレート。番号の付け方を必ず書く | adr、conclude |
 | `.github/ISSUE_TEMPLATE/topic.md` | topicのIssueの本文のテンプレートと、Issueに付けるラベル。GitHubのIssueテンプレートの形式で書き、人がGitHubの画面から起票するときにも使う。front matterの`labels`に付けるラベルを書く | topic、conclude |
+
+## new
+
+`wd new <呼び名> <instance名>`は、instanceを作るだけのコマンドである。ログインを確かめず、セッションを起動しない。`open`と同じく、`up`を呼ばず、controlのコピーをfetchしない。ホストは`instances/`に書かない。
+
+- 引数は、呼び名とinstance名だけである。
+- 呼び名、生成物の記録、稼働中のコンテナを、`open`がエラーになる条件と同じ順に確かめる。
+- コンテナの中で`internal new <instance名>`を呼ぶ。終了1なら、その出力を引用ブロックで表示してエラーにする。
+- `internal new`が、`origin/wt/<instance名>`から始めたリポを知らせたら、表示する。知らせる文がホストの組み立てた文と一致する行だけを表示する。`open`も同じである。
+- 成功したら、instance名を標準出力に出す。
+
+`wd new`で作ったinstanceを`wd open`で開くと、`internal open`がNOTES.md、`artifacts/`、`.claude/`、CLAUDE.mdを作る。
 
 ## open
 
@@ -1669,6 +1694,7 @@ instanceの列挙である。`$WD_ROOT/workspaces/<呼び名>/`が無ければ�
 | `ls` | 1行1workspaceの一覧 |
 | `ls <呼び名>` | instanceの一覧 |
 | `set` | 作成か更新かと、書いたパス |
+| `new`、`wd internal new` | instance名 |
 | `open` | 接続URLだけ。接続のコマンド行は標準エラー |
 | `wd --version` | バージョン |
 

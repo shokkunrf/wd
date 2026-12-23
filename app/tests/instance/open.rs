@@ -5,40 +5,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::container::{
-    CONTROL_URL, Container, REPOS, assert_leaves, assert_passes, assert_stops, names, ready,
-    real_git, stderr, workspace_yaml,
+    CONTROL_URL, Container, REPOS, WAITING, assert_passes, assert_stops, names,
+    point_app_to_a_missing_branch, ready, real_git, start, stderr, tree, workspace_yaml,
 };
 
-/// Starts `command` and returns it with the first line that it writes to its standard error.
-#[allow(clippy::unwrap_used, clippy::panic)]
-fn start(command: &mut Command) -> (std::process::Child, String) {
-    use std::io::BufRead;
-
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut written = child.stderr.take().unwrap();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        std::io::BufReader::with_capacity(1, &mut written)
-            .read_line(&mut line)
-            .unwrap();
-        sender.send((line, written))
-    });
-    let Ok((line, written)) = receiver.recv_timeout(std::time::Duration::from_secs(60)) else {
-        child.kill().unwrap();
-        panic!("it wrote no line");
-    };
-    child.stderr = Some(written);
-    (child, line)
+/// Like `assert_stops`, for a stop that leaves an instance and tells so.
+fn assert_leaves(out: &Output, parts: &[&str]) -> String {
+    let text = stderr(out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains(" is left without some of its worktrees; wd up on the host makes the rest\n"),
+        "{text}"
+    );
+    for part in parts {
+        assert!(text.contains(part), "{part:?} is not in {text}");
+    }
+    text
 }
-
-const WAITING: &str =
-    "wd: another operation of wd is running in this workspace; waiting for it to end\n";
 
 /// Runs `verb` while the test holds the lock, and lets it go on after `change`.
 #[allow(clippy::unwrap_used)]
@@ -50,36 +33,6 @@ fn run_after(container: &Container, verb: &str, args: &[&str], change: impl Fn()
     change();
     drop(lock);
     child.wait_with_output().unwrap()
-}
-
-/// Makes the default branch of `app` in the copy of workspace.yaml one that origin does not have.
-#[allow(clippy::unwrap_used)]
-fn point_app_to_a_missing_branch(container: &Container) {
-    let copy = container.root().join(".wd/workspace.yaml");
-    let text = fs::read_to_string(&copy).unwrap();
-    fs::write(&copy, text.replace("branch:main", "branch:gone")).unwrap();
-}
-
-/// The files under `dir` with their paths relative to it, and the directories apart from `dir` itself.
-#[allow(clippy::unwrap_used)]
-fn tree(dir: &Path) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
-    let (mut files, mut dirs) = (Vec::new(), Vec::new());
-    let mut pending = vec![PathBuf::new()];
-    while let Some(rel) = pending.pop() {
-        for entry in fs::read_dir(dir.join(&rel)).unwrap() {
-            let path = rel.join(entry.unwrap().file_name());
-            let name = path.to_str().unwrap().to_owned();
-            if dir.join(&path).is_dir() {
-                dirs.push(name);
-                pending.push(path);
-            } else {
-                files.push((name, fs::read(dir.join(&path)).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    dirs.sort();
-    (files, dirs)
 }
 
 #[test]
@@ -1158,17 +1111,4 @@ fn the_skills_of_the_repo_are_written_to_the_claude_directory_as_they_are() {
     ] {
         assert_eq!(mode(dir.join(path)), 0o644, "{path}");
     }
-}
-
-#[test]
-fn a_repo_that_goes_on_from_the_branch_of_origin_is_told() {
-    let container = ready("goes_on");
-    let origin = container.path("origins/me/app.git");
-    container.setup_git(&origin, &["branch", "wt/work", "main"]);
-    let out = container.open(&["work", "p"]);
-    assert_passes(&out);
-    assert_eq!(
-        stderr(&out),
-        "wd: the repo \"app\" goes on from the branch wt/work that origin has\n"
-    );
 }

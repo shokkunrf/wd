@@ -40,6 +40,8 @@ pub enum InstanceError {
         /// The command that the user runs again, when it goes on with the instance.
         retry: Option<&'static str>,
     },
+    /// `instances/<instance>/` of a new instance is there already, with every worktree.
+    InstanceExists { instance: String },
     /// The bare of a repo of workspace.yaml is not there.
     BareMissing { repo: String, path: PathBuf },
     /// Several repos stop the making of an instance before anything is made, each with a message of one line.
@@ -130,6 +132,11 @@ impl fmt::Display for InstanceError {
                     retry.map_or_else(String::new, |retry| format!(", and run {retry} again"))
                 )
             }
+            InstanceError::InstanceExists { instance } => write!(
+                f,
+                "the instance {} is there already, so nothing was changed\nrun wd open on the host to work in it, or give another name",
+                quote(instance)
+            ),
             InstanceError::BareMissing { repo, path } => write!(
                 f,
                 "the bare of the repo {} is not there\n{}\nrun wd up on the host",
@@ -237,6 +244,9 @@ mod tests {
                     .map(|n| (format!("{n}{}", long_name()), Lack::Unfinished))
                     .collect(),
                 retry: Some("wd open"),
+            },
+            InstanceError::InstanceExists {
+                instance: long_name(),
             },
             InstanceError::BareMissing {
                 repo: long_name(),
