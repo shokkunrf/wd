@@ -21,7 +21,7 @@ controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を�
 | curl | wdのインストールと発行サービスで使う |
 | openssl | 発行サービスが使う |
 
-`wd up`は、devcontainer CLI、docker、gitのバージョン、名義台帳、発行サービスへの試し発行、Lingerを前提検査で確かめる。欠けているものがあれば、それを示してエラーで終了する。名義台帳のエントリが読めないときは、試し発行を行わない。
+`wd up`は、devcontainer CLI、docker、gitのバージョン、名義台帳、発行サービスへの試し発行、Lingerを前提検査で確かめる。欠けているものがあれば、それを示してエラーにする。名義台帳のエントリが読めないときは、試し発行を行わない。
 
 ### wdのインストール
 
@@ -87,10 +87,10 @@ identities:
 - `bot`は名義のキーで、`wd up --identity`に渡す
 - `app_id`はAppのID、`installation_id`はインストールのIDで、インストールの設定ページのURL`…/settings/installations/<数字>`の末尾の数字である。どちらも整数で書く。`pem`は秘密鍵の絶対パスで書く。`~`は使えない
 - `<slug>`は、AppのURL`https://github.com/apps/<slug>`の末尾の部分である。`login`は`<slug>[bot]`、`email`は`<ID>+<slug>[bot]@users.noreply.github.com`である。`<ID>`はbotのユーザーのIDで、`https://api.github.com/users/<slug>%5Bbot%5D`の`id`である。`app_id`とは違う
-- 字下げと書式は例のとおりにし、値を引用符で囲まない。発行サービスは、例の形の行しか読まない
+- 字下げと書式は例のとおりにし、値を引用符で囲まない。発行サービスは、例の書式の行しか読まない
 - `wd up`の試し発行が`issue failed: HTTP …`でエラーになったら、Appのインストール先にcontrolのリポがあるか、`app_id`と`installation_id`が正しいか、`pem`がそのAppの秘密鍵かを確かめる。GitHubが返した理由は`journalctl --user -t wd-token-issuer`に出る
 
-## ホストの席の規約
+## ホストでの作業の規約
 
 - ホストで、workspaceのディレクトリ`<root>/workspaces/<呼び名>/`の中でgitを実行しない。コンテナは中のリポを書き換えられ、設定やhookに、ホストで実行されるものを仕込めるためである。リポの操作はコンテナの中で行う
 - `<root>/workspaces/<呼び名>/.devcontainer/`は生成物である。手で書き換えない。変えるときはcontrolの`.devcontainer/`を変える
@@ -148,7 +148,7 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 | 名義を変える | `wd up <呼び名> --identity <別のキー>`を打つ。コンテナは1つの名義で動くので、コンテナがあれば、作り直す必要があるというエラーになる |
 | wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdはコンテナを作り直さないと替わらないので、作り直す必要があるというエラーになる |
 | 発行サービスのunit`wd-token.socket`を再起動した後 | 各workspaceで`wd down <呼び名>`と`wd up <呼び名>`を打つ |
-| `workspace.yaml`か`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは効かない。生成物が変われば、作り直す必要があるというエラーになる |
+| `workspace.yaml`か`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは反映されない。生成物が変われば、作り直す必要があるというエラーになる |
 | `wd up`が、コンテナを作り直す必要があるというエラー(`… must be recreated …`)になったとき | エラーのメッセージの`wd down`と`wd up`を打つ。セッションは終わるが、リポの作業は消えない |
 
 ## instanceを閉じる
