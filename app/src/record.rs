@@ -1,16 +1,19 @@
-//! The record of a workspace, five labels in compose.yaml that the host wrote.
+//! The record of a workspace, the labels in compose.yaml that the host wrote.
 
 use std::collections::HashSet;
 
 use crate::name::Name;
 use crate::output::quote;
 use crate::repo_url::RepoUrl;
+use crate::workspace::Agent;
 
 pub const CONTROL: &str = "wd.control";
 pub const NAME: &str = "wd.name";
 pub const IDENTITY: &str = "wd.identity";
 pub const REPOS: &str = "wd.repos";
 pub const HASH: &str = "wd.hash";
+/// Given only when wd handles no agent in the workspace.
+pub const AGENT: &str = "wd.agent";
 /// A label of the network only.
 pub const WORKDIR: &str = "wd.workdir";
 
@@ -50,7 +53,7 @@ impl Record {
 const LABELS_KEY: &str = "    labels:";
 const LABEL_INDENT: &str = "      ";
 
-/// Reads the five labels of the service from the bytes of compose.yaml, and only those lines.
+/// Reads the labels of the service from the bytes of compose.yaml, and only those lines.
 pub fn read(compose: &[u8]) -> Result<Record, String> {
     let text = std::str::from_utf8(compose).map_err(|_| "compose.yaml is not UTF-8".to_owned())?;
     let mut lines = text.lines().skip_while(|line| *line != LABELS_KEY).skip(1);
@@ -78,17 +81,20 @@ pub fn read(compose: &[u8]) -> Result<Record, String> {
         identity: get(IDENTITY)?.to_owned(),
         repos: get(REPOS)?.to_owned(),
         hash: get(HASH)?.to_owned(),
+        agent: get(AGENT).unwrap_or_default().to_owned(),
     })
     .map_err(|invalid| invalid.reason)
 }
 
-/// The values of the five labels, from compose.yaml or from a container.
+/// The values of the labels, from compose.yaml or from a container.
 pub struct Labels {
     pub control: String,
     pub name: String,
     pub identity: String,
     pub repos: String,
     pub hash: String,
+    /// Empty when there is no such label.
+    pub agent: String,
 }
 
 /// The first label whose value is not valid, which is also the case for a label that is missing and so empty.
@@ -98,7 +104,7 @@ pub struct Invalid {
     pub reason: String,
 }
 
-/// Checks the five values in the form of the record, in the order of the labels.
+/// Checks the values in the form of the record, in the order of the labels.
 pub fn check(labels: &Labels) -> Result<Record, Invalid> {
     let invalid = |label: &'static str, reason: String| Invalid { label, reason };
     let control = labels.control.as_str();
@@ -138,6 +144,15 @@ pub fn check(labels: &Labels) -> Result<Record, Invalid> {
             format!("{HASH} is not 64 lowercase hexadecimal digits"),
         ));
     }
+    if !["", Agent::None.word()].contains(&labels.agent.as_str()) {
+        return Err(invalid(
+            AGENT,
+            format!(
+                "{AGENT} is {}, but the only value is \"none\"",
+                quote(&labels.agent)
+            ),
+        ));
+    }
     Ok(Record {
         control: control.to_owned(),
         name,
@@ -153,7 +168,7 @@ fn label_line(line: &str) -> Result<(&str, &str), String> {
     let rest = line.strip_prefix(LABEL_INDENT).ok_or_else(bad)?;
     let (key, value) = rest.split_once(": \"").ok_or_else(bad)?;
     let value = value.strip_suffix('"').ok_or_else(bad)?;
-    let keys = [CONTROL, NAME, IDENTITY, REPOS, HASH];
+    let keys = [CONTROL, NAME, IDENTITY, REPOS, HASH, AGENT];
     if !keys.contains(&key) || value.contains(['"', '\\', '$']) {
         return Err(bad());
     }
@@ -195,6 +210,7 @@ mod tests {
         let repos: Vec<&str> = record.repos.iter().map(Name::as_str).collect();
         assert_eq!(repos, ["control", "wd"]);
         assert_eq!(record.hash, HASH_VALUE);
+        assert!(read(&compose(&[five(), vec![(AGENT, "none")]].concat())).is_ok());
     }
 
     #[test]
@@ -240,6 +256,10 @@ mod tests {
                     "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef",
                 ),
                 "wd.hash is not 64",
+            ),
+            (
+                [five(), vec![(AGENT, "claude")]].concat(),
+                "wd.agent is \"claude\", but the only value is \"none\"",
             ),
             (five()[..4].to_vec(), "the label wd.hash is missing"),
             (

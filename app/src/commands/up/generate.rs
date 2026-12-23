@@ -12,7 +12,7 @@ use crate::error::Error;
 use crate::name::Name;
 use crate::record;
 use crate::unwritable;
-use crate::workspace::Workspace;
+use crate::workspace::{Agent, Workspace};
 
 /// What the host resolves, which no file of the control gives.
 #[derive(Debug)]
@@ -150,10 +150,13 @@ fn environment(workspace: &Workspace, resolved: &Resolved) -> Vec<(&'static str,
         ("WD_WORKSPACE", name.to_owned()),
         ("WD_IDENTITY", resolved.identity.as_str().to_owned()),
         ("WD_TOKEN_REPOS", token_repos.join(" ")),
-        (
-            "CLAUDE_CONFIG_DIR",
-            format!("/workspaces/{name}/.wd/claude"),
-        ),
+        match workspace.agent() {
+            Agent::Claude => (
+                "CLAUDE_CONFIG_DIR",
+                format!("/workspaces/{name}/.wd/claude"),
+            ),
+            agent @ Agent::None => ("WD_AGENT", agent.word().to_owned()),
+        },
         ("GIT_AUTHOR_NAME", resolved.login.clone()),
         ("GIT_AUTHOR_EMAIL", resolved.email.clone()),
         ("GIT_COMMITTER_NAME", resolved.login.clone()),
@@ -239,6 +242,9 @@ fn compose(
     ] {
         line(6, format!("{key}: {}", quoted(value)));
     }
+    if let agent @ Agent::None = workspace.agent() {
+        line(6, format!("{}: {}", record::AGENT, quoted(agent.word())));
+    }
     let mut after = String::new();
     let mut line = |indent: usize, text: String| {
         after.push_str(&" ".repeat(indent));
@@ -279,19 +285,17 @@ fn build_lines(build: &Build) -> Vec<(usize, String)> {
 /// devcontainer.json: wd's keys first, then the control's without `image` and `build`, and the features of wd after the control's.
 fn devcontainer_json(workspace: &Workspace, checked: &Checked) -> String {
     let name = workspace.name().as_str();
-    let wd_features = [
-        Member::new(
-            &features::wd(),
-            Value::object(vec![Member::new(
-                "version",
-                Value::string(&features::wd_version_option()),
-            )]),
-        ),
-        Member::new(
-            &features::agent(workspace.agent()),
-            Value::object(Vec::new()),
-        ),
-    ];
+    let mut wd_features = vec![Member::new(
+        &features::wd(),
+        Value::object(vec![Member::new(
+            "version",
+            Value::string(&features::wd_version_option()),
+        )]),
+    )];
+    wd_features.extend(
+        features::agent(workspace.agent())
+            .map(|feature| Member::new(&feature, Value::object(Vec::new()))),
+    );
     let mut members = vec![
         Member::new(
             "dockerComposeFile",
@@ -321,7 +325,7 @@ fn devcontainer_json(workspace: &Workspace, checked: &Checked) -> String {
         }
     }
     if !has_features {
-        members.push(Member::new("features", Value::object(wd_features.to_vec())));
+        members.push(Member::new("features", Value::object(wd_features)));
     }
     jsonc::write(&Value::object(members))
 }
@@ -436,6 +440,11 @@ networks:
         crate::workspace::check(&root).unwrap()
     }
 
+    fn workspace_without_agent() -> Workspace {
+        let yaml = WORKSPACE_YAML.replace("agent: claude", "agent: none");
+        crate::workspace::read(yaml.as_bytes()).unwrap()
+    }
+
     fn resolved() -> Resolved {
         Resolved {
             call_name: Name::parse("autopilot").unwrap(),
@@ -469,7 +478,7 @@ networks:
     }
 
     fn generate_with_lock(json: &str, copied: &[File], lock: Option<&File>) -> Generated {
-        let checked = super::super::inspect::check(json.as_bytes()).unwrap();
+        let checked = super::super::inspect::check(json.as_bytes(), workspace().agent()).unwrap();
         run(&workspace(), &resolved(), &checked, copied, lock).unwrap()
     }
 
@@ -690,7 +699,7 @@ networks:
 
     #[test]
     fn a_token_socket_that_compose_cannot_hold_stops() {
-        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
+        let checked = super::super::inspect::check(b"{\"image\": \"a\"}", Agent::Claude).unwrap();
         for (path, shown) in [
             ("/run/a:b/token.sock", "has a colon"),
             ("/run/a\nb/token.sock", "has the character U+000A"),
@@ -712,14 +721,63 @@ networks:
 
     #[test]
     fn the_environment_has_exactly_the_names_that_the_control_may_not_set() {
-        let mut written: Vec<&str> = environment(&workspace(), &resolved())
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        let mut reserved = super::super::inspect::COMPOSE_ENV.to_vec();
-        written.sort_unstable();
-        reserved.sort_unstable();
-        assert_eq!(written, reserved);
+        for workspace in [workspace(), workspace_without_agent()] {
+            let mut written: Vec<&str> = environment(&workspace, &resolved())
+                .iter()
+                .map(|(name, _)| *name)
+                .collect();
+            let mut reserved = super::super::inspect::compose_env(workspace.agent());
+            written.sort_unstable();
+            reserved.sort_unstable();
+            assert_eq!(written, reserved);
+        }
+    }
+
+    #[test]
+    fn without_an_agent_only_the_label_and_the_variable_that_say_so_replace_what_wd_adds_for_claude()
+     {
+        let json = CONTROL_JSON
+            .replace(
+                "\"TZ\"",
+                "\"CLAUDE_CONFIG_DIR\": \"/workspaces/autopilot/.wd/auth/claude\", \"TZ\"",
+            )
+            .replace(
+                "\"features\": {",
+                "\"features\": { \"ghcr.io/shokkunrf/devcontainer-features/claude-code:1\": {},",
+            );
+        let checked = super::super::inspect::check(json.as_bytes(), Agent::None).unwrap();
+        let generated = run(
+            &workspace_without_agent(),
+            &resolved(),
+            &checked,
+            &[dockerfile()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            text(&generated, "compose.yaml"),
+            COMPOSE
+                .replace(
+                    "CLAUDE_CONFIG_DIR: \"/workspaces/autopilot/.wd/claude\"",
+                    "WD_AGENT: \"none\""
+                )
+                .replace(
+                    "      wd.hash: ",
+                    "      wd.agent: \"none\"\n      wd.hash: "
+                )
+                .replace("<hash>", &hash_of(&generated))
+        );
+        let json = text(&generated, "devcontainer.json");
+        assert!(
+            json.contains("\"CLAUDE_CONFIG_DIR\": \"/workspaces/autopilot/.wd/auth/claude\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("devcontainer-features/claude-code:1\": {}"),
+            "{json}"
+        );
+        assert_eq!(json.matches("claude-code").count(), 1, "{json}");
+        assert!(json.contains("devcontainer-features/wd:"), "{json}");
     }
 
     #[test]
@@ -727,7 +785,7 @@ networks:
      {
         let mut resolved = resolved();
         resolved.call_name = Name::parse("other").unwrap();
-        let checked = super::super::inspect::check(b"{\"image\": \"a\"}").unwrap();
+        let checked = super::super::inspect::check(b"{\"image\": \"a\"}", Agent::Claude).unwrap();
         let generated = run(&workspace(), &resolved, &checked, &[], None).unwrap();
         let compose = text(&generated, "compose.yaml");
         assert!(compose.starts_with("name: \"wd-other\"\n"));

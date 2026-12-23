@@ -319,11 +319,11 @@ fn urlquery(text: &str) -> String {
     quoted
 }
 
-/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`.
+/// The line of `docker ps` for a container, with the labels `wd.control`, `wd.name`, `wd.identity`, `wd.repos` and `wd.hash`, and without `wd.agent`.
 fn ps_full(id: &str, state: &str, working_dir: &str, labels: [&str; 5]) -> String {
     let labels: Vec<String> = labels.iter().map(|label| urlquery(label)).collect();
     format!(
-        "{id} {state} {} {}",
+        "{id} {state} {} {} ",
         urlquery(working_dir),
         labels.join(" ")
     )

@@ -330,19 +330,21 @@ pub fn check(root: &Node) -> Result<Workspace, Failure> {
     }
 }
 
-/// The coding agent that `agent:` names.
+/// The coding agent that `agent:` names, or `none` when wd handles no agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agent {
     Claude,
+    None,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 1] = [Agent::Claude];
+    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::None];
 
     /// The word that names the agent in workspace.yaml.
     pub fn word(self) -> &'static str {
         match self {
             Agent::Claude => "claude",
+            Agent::None => "none",
         }
     }
 
@@ -679,7 +681,7 @@ repos:
         assert_eq!(
             problems(&text),
             [
-                "line 3, column 8: `agent` is invalid: \"gpt\" is not an agent; the allowed words are \"claude\""
+                "line 3, column 8: `agent` is invalid: \"gpt\" is not an agent; the allowed words are \"claude\", \"none\""
             ]
         );
         let text = VALID.replace(
