@@ -3,8 +3,10 @@
 use std::ffi::OsStr;
 
 use super::jsonc;
+use crate::commands::up::error::UpError;
 use crate::error::Error;
 use crate::exec::Place;
+use crate::exec::error::ExecError;
 use crate::name::Name;
 use crate::output::{self, Untrusted};
 use crate::process;
@@ -29,21 +31,21 @@ pub(super) fn run(name: &Name, place: &Place) -> Result<(), Error> {
     ];
     let cwd = place.cwd();
     let logged = process::devcontainer(&name.project(), &args, cwd).map_err(|err| {
-        Error::DevcontainerSpawn {
+        Error::DevcontainerExec(ExecError::DevcontainerSpawn {
             command: "devcontainer up",
             reason: err.to_string(),
-        }
+        })
     })?;
     if logged.status.success() {
         return Ok(());
     }
-    Err(Error::DevcontainerUp {
+    Err(Error::Up(UpError::DevcontainerUp {
         name: name.as_str().to_owned(),
         status: logged.status.to_string(),
         stderr: logged.stderr.into_iter().map(Untrusted::new).collect(),
         stderr_cut: logged.stderr_cut,
         result: result_lines(&logged.stdout),
-    })
+    }))
 }
 
 /// The `outcome`, `message` and `description` that the last line of the standard output holds as strings, one line per line of a value. Nothing when that line is not a JSON object.

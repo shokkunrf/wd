@@ -1,9 +1,12 @@
 //! The containers that docker lists for a compose project.
 
+use crate::docker::error::DockerError;
 use crate::error::Error;
 use crate::output::Untrusted;
 use crate::process;
 use crate::record::{self, Invalid, Labels, Record};
+
+pub mod error;
 
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
@@ -73,14 +76,16 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
         "--format",
         &format,
     ];
-    let out = process::capture("docker", &args).map_err(|err| Error::DockerSpawn {
-        reason: err.to_string(),
+    let out = process::capture("docker", &args).map_err(|err| {
+        Error::Docker(DockerError::DockerSpawn {
+            reason: err.to_string(),
+        })
     })?;
     if !out.status.success() {
-        return Err(Error::DockerFailed {
+        return Err(Error::Docker(DockerError::DockerFailed {
             status: out.status.to_string(),
             stderr: lines(&out.stderr),
-        });
+        }));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let mut containers = Vec::new();
@@ -88,10 +93,10 @@ pub fn project_containers(project: &str) -> Result<Vec<Container>, Error> {
         match parse(line) {
             Some(container) => containers.push(container),
             None => {
-                return Err(Error::DockerOutput {
+                return Err(Error::Docker(DockerError::DockerOutput {
                     command: "ps",
                     lines: lines(&out.stdout),
-                });
+                }));
             }
         }
     }

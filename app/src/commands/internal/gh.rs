@@ -46,7 +46,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     for real in candidates {
         let reason = process::replace_with(&real, "gh", &args, &env);
         let denied = reason.kind() == ErrorKind::PermissionDenied;
-        failure = Some(Error::Exec {
+        failure = Some(Error::ReplaceFailed {
             program: real,
             reason: reason.to_string(),
         });

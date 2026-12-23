@@ -1,9 +1,12 @@
 //! `wd down <name> [--force]`: stops and removes the containers of a workspace, which are told from the ones of another place by their labels.
 
+pub mod error;
 mod network;
 mod remove;
 
+use crate::args::error::ArgsError;
 use crate::args::{self, utf8};
+use crate::commands::down::error::DownError;
 use crate::containers::{self, Own};
 use crate::docker::Container;
 use crate::error::Error;
@@ -73,10 +76,10 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
             _ => return Err(arg.unexpected().into()),
         }
     }
-    let name = name.ok_or(Error::MissingName {
+    let name = name.ok_or(Error::Arguments(ArgsError::MissingName {
         command: "down",
         usage: USAGE,
-    })?;
+    }))?;
     Ok(Args {
         name: args::name_only("down", &name)?,
         force,
@@ -180,12 +183,12 @@ fn changed_while_running(
         return Ok(());
     }
     let enterable = changed.iter().any(|target| target.container.is_running());
-    Err(Error::DownChanged {
+    Err(Error::Down(DownError::DownChanged {
         name: name.as_str().to_owned(),
         containers: changed
             .into_iter()
             .map(|target| target.container.id.clone())
             .collect(),
         enter: enterable.then(|| Place::of(root, name).command_line(&["sh"])),
-    })
+    }))
 }

@@ -1,6 +1,7 @@
 //! `wd up <URL | name>`: brings a workspace up on the host.
 
 mod containers;
+pub mod error;
 mod features;
 mod generate;
 mod inspect;
@@ -12,8 +13,11 @@ mod sha256;
 mod start;
 
 use crate::args::{self, Target, utf8};
+use crate::commands::up::error::UpError;
 use crate::control::ControlCopy;
-use crate::error::{Closing, Error};
+use crate::control::error::Closing;
+use crate::control::error::ControlError;
+use crate::error::Error;
 use crate::exec::Place;
 use crate::location::Runs;
 use crate::name::Name;
@@ -55,7 +59,7 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let args = parse(parser)?;
     let target = args::target(&args.target)?;
     if matches!(target, Target::Name(_)) && args.name.is_some() {
-        return Err(Error::NameWithName);
+        return Err(Error::Up(UpError::NameWithName));
     }
     let root = root::resolve()?;
     let entry = match target {
@@ -80,17 +84,17 @@ fn by_url(
     if let (Some(given), Some(found)) = (&asked, &found)
         && given != found.name()
     {
-        return Err(Error::AlreadyMaterialized {
+        return Err(Error::Up(UpError::AlreadyMaterialized {
             name: found.name().as_str().to_owned(),
-        });
+        }));
     }
     let identity = match (identity, &found) {
         (Some(identity), _) => identity,
         (None, Some(found)) => found.record().identity().clone(),
         (None, None) => {
-            return Err(Error::IdentityRequired {
+            return Err(Error::Up(UpError::IdentityRequired {
                 url: url.as_str().to_owned(),
-            });
+            }));
         }
     };
     let existing = match found {
@@ -114,10 +118,10 @@ fn by_name(root: &Root, name: &Name, identity: Option<Name>) -> Result<Entry, Er
             reason,
         })?;
     let Some(url) = ControlCopy::origin_url(root, &place)? else {
-        return Err(Error::ControlCopyMissing {
+        return Err(Error::Up(UpError::ControlCopyMissing {
             name: name.as_str().to_owned(),
             control,
-        });
+        }));
     };
     let identity = identity.unwrap_or_else(|| found.record().identity().clone());
     Ok(Entry {
@@ -153,20 +157,21 @@ fn bring_up(root: &Root, entry: Entry) -> Result<(), Error> {
     })?;
     let devcontainer = copy.devcontainer(&head.sha)?;
     let workspace = read_workspace(copy.url(), &head.workspace_yaml)?;
-    let checked =
-        inspect::check(&devcontainer.json).map_err(|problems| Error::ControlDevcontainerJson {
+    let checked = inspect::check(&devcontainer.json).map_err(|problems| {
+        Error::Up(UpError::ControlDevcontainerJson {
             url: copy.url().as_str().to_owned(),
             problems,
-        })?;
+        })
+    })?;
     same_control(copy.url(), &workspace)?;
     let call_name = match existing {
         Existing::Found(found) => {
             if found.record().name() != workspace.name() {
-                return Err(Error::NameChanged {
+                return Err(Error::Up(UpError::NameChanged {
                     recorded: found.record().name().as_str().to_owned(),
                     current: workspace.name().as_str().to_owned(),
-                    closing: closing(root, found.name()),
-                });
+                    closing: Box::new(closing(root, found.name())),
+                }));
             }
             found.name().clone()
         }
@@ -238,19 +243,21 @@ fn closing(root: &Root, name: &Name) -> Closing {
 /// Checks that no workspace has `name`. The scan made every entry of `workspaces/` a workspace of some control.
 fn unused_name(name: &Name, all: &[scan::Found]) -> Result<(), Error> {
     match all.iter().find(|found| found.name() == name) {
-        Some(found) => Err(Error::NameTaken {
+        Some(found) => Err(Error::Up(UpError::NameTaken {
             name: name.as_str().to_owned(),
             control: found.record().control().to_owned(),
-        }),
+        })),
         None => Ok(()),
     }
 }
 
 /// Checks workspace.yaml of the control as validate does.
 fn read_workspace(url: &RepoUrl, bytes: &[u8]) -> Result<Workspace, Error> {
-    workspace::read(bytes).map_err(|problems| Error::ControlWorkspace {
-        url: url.as_str().to_owned(),
-        problems,
+    workspace::read(bytes).map_err(|problems| {
+        Error::Control(ControlError::ControlWorkspace {
+            url: url.as_str().to_owned(),
+            problems,
+        })
     })
 }
 
@@ -260,13 +267,13 @@ fn same_control(url: &RepoUrl, workspace: &Workspace) -> Result<(), Error> {
     if control_url.identifier() == url.identifier() {
         return Ok(());
     }
-    Err(Error::ControlMismatch {
+    Err(Error::Up(UpError::ControlMismatch {
         url: url.as_str().to_owned(),
         url_id: url.identifier().to_owned(),
         control: workspace.control().as_str().to_owned(),
         control_url: control_url.as_str().to_owned(),
         control_id: control_url.identifier().to_owned(),
-    })
+    }))
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
@@ -284,15 +291,19 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
             }
             Long("identity") => {
                 let value = utf8(parser.value()?, "the value of --identity")?;
-                identity =
-                    Some(Name::parse(&value).map_err(|reason| Error::BadIdentity { reason })?);
+                identity = Some(
+                    Name::parse(&value)
+                        .map_err(|reason| Error::Up(UpError::BadIdentity { reason }))?,
+                );
             }
             Long("name") if name.is_some() => {
                 return Err(Error::Repeated { option: "--name" });
             }
             Long("name") => {
                 let value = utf8(parser.value()?, "the value of --name")?;
-                name = Some(Name::parse(&value).map_err(|reason| Error::BadName { reason })?);
+                name = Some(
+                    Name::parse(&value).map_err(|reason| Error::Up(UpError::BadName { reason }))?,
+                );
             }
             Value(value) if target.is_none() => {
                 target = Some(utf8(value, "the argument of wd up")?);
@@ -301,7 +312,7 @@ fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
         }
     }
     Ok(Args {
-        target: target.ok_or(Error::MissingTarget)?,
+        target: target.ok_or(Error::Up(UpError::MissingTarget))?,
         identity,
         name,
     })

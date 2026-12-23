@@ -2,10 +2,14 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::bare::error::BareError;
 use crate::bare::{Bare, Listed, Local};
+use crate::commands::internal::open::error::InternalOpenError;
+use crate::commands::internal::open::error::LeftWorktree;
 use crate::commit_id::CommitId;
-use crate::error::{Error, LeftWorktree};
+use crate::error::Error;
 use crate::fs;
+use crate::instance::error::InstanceError;
 use crate::instance::{self, Instance, Lock};
 use crate::location::{self, Runs};
 use crate::name::Name;
@@ -14,6 +18,7 @@ use crate::workspace::{self, Repo, Workspace};
 use crate::yaml;
 
 mod claude;
+pub mod error;
 
 pub const RUNS: Runs = Runs::Container;
 
@@ -107,20 +112,20 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     let declared = read_workspace_copy(&root)?;
     for (repo, _) in &args.refs {
         if !declared.repos().iter().any(|own| own.name() == repo) {
-            return Err(Error::RefRepoUnknown {
+            return Err(Error::VerbOpen(InternalOpenError::RefRepoUnknown {
                 repo: repo.as_str().to_owned(),
-            });
+            }));
         }
     }
     // Step 2: an instance that is open is not touched.
     if let Some(open) = instance::find(&root, &args.name)? {
         let recorded = texts(open.lock.refs());
         if recorded != args.ref_texts() {
-            return Err(Error::RefsDiffer {
+            return Err(Error::VerbOpen(InternalOpenError::RefsDiffer {
                 instance: args.name.as_str().to_owned(),
                 requested: args.ref_texts(),
                 recorded,
-            });
+            }));
         }
         output::notice(&format!(
             "the instance {} is open already, so nothing was changed",
@@ -129,17 +134,17 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
         return Ok(());
     }
     if !args.refs.is_empty() {
-        return Err(Error::RefsUnsupported {
+        return Err(Error::VerbOpen(InternalOpenError::RefsUnsupported {
             refs: args.ref_texts(),
-        });
+        }));
     }
     for repo in declared.repos() {
         let bare = Bare::new(&root, repo.name(), RETRY);
         if !bare.is_present()? {
-            return Err(Error::BareMissing {
+            return Err(Error::Instance(InstanceError::BareMissing {
                 repo: repo.name().as_str().to_owned(),
                 path: bare.path().to_owned(),
-            });
+            }));
         }
     }
     // Step 3, and the check of every repo, come before the claim, so that a stop that nothing of this run causes leaves nothing to take back, and names every repo that stops the open.
@@ -161,10 +166,10 @@ fn claim(root: &Path, name: &Name) -> Result<PathBuf, Error> {
     match fs::make_dir(&dir, DIR_MODE) {
         Ok(()) => Ok(dir),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(Error::InstanceClaimed {
+            Err(Error::VerbOpen(InternalOpenError::InstanceClaimed {
                 instance: name.as_str().to_owned(),
                 path: dir,
-            })
+            }))
         }
         Err(err) => Err(Error::Filesystem {
             action: "create",
@@ -187,10 +192,10 @@ fn check(root: &Path, declared: &Workspace, instance: &Name) -> Result<Vec<Based
     match problems.len() {
         0 => Ok(based),
         1 => Err(problems.remove(0)),
-        _ => Err(Error::OpenBlocked {
+        _ => Err(Error::VerbOpen(InternalOpenError::OpenBlocked {
             instance: instance.as_str().to_owned(),
             problems,
-        }),
+        })),
     }
 }
 
@@ -204,11 +209,13 @@ fn check_repo(root: &Path, repo: &Repo, instance: &Name) -> Result<Checked, Erro
         None => {
             let default = format!("origin/{}", repo.default_branch());
             let Some(sha) = bare.resolve(&format!("refs/remotes/{default}"))? else {
-                return Ok(Checked::Blocked(Error::BaseMissing {
-                    repo: repo.name().as_str().to_owned(),
-                    branch: repo.default_branch().to_owned(),
-                    open: true,
-                }));
+                return Ok(Checked::Blocked(Error::Instance(
+                    InstanceError::BaseMissing {
+                        repo: repo.name().as_str().to_owned(),
+                        branch: repo.default_branch().to_owned(),
+                        open: true,
+                    },
+                )));
             };
             (default, sha)
         }
@@ -227,25 +234,27 @@ fn check_repo(root: &Path, repo: &Repo, instance: &Name) -> Result<Checked, Erro
         return Ok(Checked::Blocked(problem));
     }
     if let Some(other) = bare.branch_worktree(&branch, &one.path)? {
-        return Ok(Checked::Blocked(Error::BranchCheckedOut {
+        return Ok(Checked::Blocked(Error::Bare(BareError::BranchCheckedOut {
             repo: repo.name().as_str().to_owned(),
             branch,
             path: other.path,
             retry: RETRY,
-        }));
+        })));
     }
     // The base is the commit that was read, so that the lock records what the worktree starts at whatever a fetch does meanwhile.
     match bare.local_branch(&branch, one.sha.as_str())? {
         Local::Absent => {}
         Local::Contained(tip) => one.tip = Some(tip),
         Local::Kept => {
-            return Ok(Checked::Blocked(Error::BranchKept {
-                repo: repo.name().as_str().to_owned(),
-                branch,
-                base: one.origin_ref,
-                push_makes_base: true,
-                retry: RETRY,
-            }));
+            return Ok(Checked::Blocked(Error::Instance(
+                InstanceError::BranchKept {
+                    repo: repo.name().as_str().to_owned(),
+                    branch,
+                    base: one.origin_ref,
+                    push_makes_base: true,
+                    retry: RETRY,
+                },
+            )));
         }
     }
     Ok(Checked::Ready(one))
@@ -256,14 +265,14 @@ impl Based {
     fn in_the_way(&self, listed: Listed) -> Option<Error> {
         match listed {
             Listed::Free => None,
-            Listed::StaleDetached(head) => Some(Error::stale_detached(
+            Listed::StaleDetached(head) => Some(Error::Bare(BareError::stale_detached(
                 self.repo.as_str(),
                 &self.path,
                 head.as_str(),
                 &self.origin_ref,
                 RETRY,
-            )),
-            Listed::Live(_) => Some(Error::WorktreeInTheWay {
+            ))),
+            Listed::Live(_) => Some(Error::Bare(BareError::WorktreeInTheWay {
                 repo: self.repo.as_str().to_owned(),
                 path: self.path.clone(),
                 reason: format!(
@@ -271,7 +280,7 @@ impl Based {
                     self.repo.as_str()
                 ),
                 retry: RETRY,
-            }),
+            })),
         }
     }
 }
@@ -368,13 +377,13 @@ fn roll_back(root: &Path, dir: &Path, made: &[(Name, PathBuf)], cause: Error) ->
     if worktrees.is_empty() && dir_failure.is_none() {
         cause
     } else {
-        Error::RollbackFailed {
+        Error::VerbOpen(InternalOpenError::RollbackFailed {
             cause: Box::new(cause),
             root: root.to_owned(),
             worktrees,
             dir: dir.to_owned(),
             dir_failure,
-        }
+        })
     }
 }
 
@@ -385,10 +394,15 @@ fn read_workspace_copy(root: &Path) -> Result<Workspace, Error> {
         .fold(root.to_owned(), |path, part| path.join(part));
     let bytes = match fs::read_nofollow(&path, yaml::MAX_BYTES as u64) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(Error::WorkspaceCopyMissing { path }),
+        Ok(None) => {
+            return Err(Error::Instance(InstanceError::WorkspaceCopyMissing {
+                path,
+            }));
+        }
         Err(err) => return Err(Error::read(&path, err)),
     };
-    workspace::read(&bytes).map_err(|problems| Error::WorkspaceCopyInvalid { path, problems })
+    workspace::read(&bytes)
+        .map_err(|problems| Error::Instance(InstanceError::WorkspaceCopyInvalid { path, problems }))
 }
 
 fn parse(parser: &mut lexopt::Parser) -> Result<Args, Error> {
@@ -450,7 +464,7 @@ fn name_of(text: &str, what: &'static str) -> Result<Name, Error> {
 }
 
 fn bad(what: &'static str, reason: String) -> Error {
-    Error::BadOpenArgument { what, reason }
+    Error::VerbOpen(InternalOpenError::BadOpenArgument { what, reason })
 }
 
 /// The argument, which must be UTF-8.
@@ -462,6 +476,8 @@ fn text(arg: Option<std::ffi::OsString>, what: &'static str) -> Result<String, E
                 format!("{} is not valid UTF-8", quote(&value.to_string_lossy())),
             )
         }),
-        None => Err(Error::MissingOpenArgument { what }),
+        None => Err(Error::VerbOpen(InternalOpenError::MissingOpenArgument {
+            what,
+        })),
     }
 }

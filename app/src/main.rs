@@ -1,3 +1,5 @@
+//! The entry point: reads the name of the command, checks that it may run here, and hands the rest of the arguments to its module.
+
 mod args;
 mod bare;
 mod commands;

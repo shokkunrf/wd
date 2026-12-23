@@ -4,10 +4,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
+use crate::exec::error::ExecError;
 use crate::name::Name;
 use crate::output::shell_word;
 use crate::process::{self, Logged};
 use crate::root::Root;
+
+pub mod error;
 
 /// Where the container has the executable of wd, which the host calls by this path and not through PATH.
 pub const CONTAINER_WD: &str = "/usr/local/wd/wd";
@@ -63,9 +66,9 @@ pub fn run(name: &Name, place: &Place, command: &[&OsStr]) -> Result<Logged, Err
     ];
     args.extend_from_slice(command);
     process::devcontainer(&name.project(), &args, place.cwd()).map_err(|err| {
-        Error::DevcontainerSpawn {
+        Error::DevcontainerExec(ExecError::DevcontainerSpawn {
             command: "devcontainer exec",
             reason: err.to_string(),
-        }
+        })
     })
 }

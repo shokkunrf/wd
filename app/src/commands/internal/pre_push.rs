@@ -4,10 +4,13 @@ use std::ffi::OsStr;
 use std::io::{self, BufRead, Read};
 use std::path::Path;
 
+use crate::commands::internal::pre_push::error::PrePushError;
 use crate::error::Error;
 use crate::location::Runs;
 use crate::output::escape;
 use crate::process::{self, Stdin};
+
+pub mod error;
 
 pub const RUNS: Runs = Runs::Container;
 
@@ -32,10 +35,10 @@ pub fn run(parser: &mut lexopt::Parser) -> Result<(), Error> {
     }
     let protected = protected_branch()?;
     if pushes_to(&refs, &protected) {
-        return Err(Error::ProtectedPush {
+        return Err(Error::PrePush(PrePushError::ProtectedPush {
             remote: remote.to_string_lossy().into_owned(),
             branch: String::from_utf8_lossy(&protected).into_owned(),
-        });
+        }));
     }
     Ok(())
 }
@@ -58,9 +61,9 @@ fn remote_refs(mut input: impl BufRead) -> Result<Vec<Vec<u8>>, Error> {
         match fields[..] {
             [_, remote_ref, _, _] if !fields.contains(&&b""[..]) => refs.push(remote_ref.to_vec()),
             _ => {
-                return Err(Error::PushLine {
+                return Err(Error::PrePush(PrePushError::PushLine {
                     line: String::from_utf8_lossy(text).into_owned(),
-                });
+                }));
             }
         }
     }
@@ -68,7 +71,7 @@ fn remote_refs(mut input: impl BufRead) -> Result<Vec<Vec<u8>>, Error> {
 
 /// The branch that `refs/remotes/origin/HEAD` points to in the repo of the hook.
 fn protected_branch() -> Result<Vec<u8>, Error> {
-    let unknown = |reason: String| Error::ProtectedUnknown { reason };
+    let unknown = |reason: String| Error::PrePush(PrePushError::ProtectedUnknown { reason });
     // The git wrapper drops the GIT_ variables, so the repo is named here and not found from the working directory.
     let git_dir = std::env::var_os("GIT_DIR")
         .filter(|dir| !dir.is_empty())
@@ -148,7 +151,10 @@ mod tests {
             b"a b c \n",
         ] {
             let err = remote_refs(input).unwrap_err();
-            assert!(matches!(err, Error::PushLine { .. }), "{input:?}");
+            assert!(
+                matches!(err, Error::PrePush(PrePushError::PushLine { .. })),
+                "{input:?}"
+            );
         }
     }
 

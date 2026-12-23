@@ -1,5 +1,6 @@
 //! The containers of the compose project of a workspace, told apart by whether they belong to this root.
 
+use crate::docker::error::DockerError;
 use crate::docker::{self, Container};
 use crate::error::Error;
 use crate::name::Name;
@@ -53,11 +54,11 @@ pub fn checked(name: &Name, containers: Vec<Container>) -> Result<Vec<Own>, Erro
     if broken.is_empty() {
         return Ok(checked);
     }
-    Err(Error::ContainerRecordBroken {
+    Err(Error::Docker(DockerError::ContainerRecordBroken {
         name: name.as_str().to_owned(),
         containers: broken
             .into_iter()
             .map(|(container, label)| (container.id, label))
             .collect(),
-    })
+    }))
 }

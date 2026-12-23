@@ -1,11 +1,13 @@
 //! The control copy, the bare repository under controls/ that is the only one host git touches.
 
 pub mod devcontainer;
+pub mod error;
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::Output;
 
+use crate::control::error::ControlError;
 use crate::error::Error;
 use crate::fs;
 use crate::process::{self, Stdin};
@@ -163,10 +165,10 @@ impl ControlCopy {
             ],
         )?;
         if !out.status.success() {
-            return Err(Error::Unreachable {
+            return Err(Error::Control(ControlError::Unreachable {
                 url: self.url.as_str().to_owned(),
                 stderr: out.stderr,
-            });
+            }));
         }
         // Only a spawn error stops here, since origin's HEAD may name a branch that does not exist.
         self.git(
@@ -191,7 +193,7 @@ impl ControlCopy {
         let url = || self.url.as_str().to_owned();
         let branches = self.origin_branches()?;
         if branches.is_empty() {
-            return Err(Error::OriginEmpty { url: url() });
+            return Err(Error::Control(ControlError::OriginEmpty { url: url() }));
         }
         // Resolved once, so that every read below sees the same commit.
         let head = self.origin_head()?;
@@ -207,26 +209,26 @@ impl ControlCopy {
                     having.push(branch);
                 }
             }
-            return Err(Error::NoWorkspaceYaml {
+            return Err(Error::Control(ControlError::NoWorkspaceYaml {
                 url: url(),
                 head_resolved: head.is_some(),
                 branches: having,
                 brought_up_as: None,
-            });
+            }));
         };
         if entry.mode != REGULAR_MODE {
-            return Err(Error::WorkspaceYamlMode {
+            return Err(Error::Control(ControlError::WorkspaceYamlMode {
                 url: url(),
                 mode: entry.mode,
-            });
+            }));
         }
         if let Some(size) = entry.size
             && size > yaml::MAX_BYTES as u64
         {
-            return Err(Error::ControlWorkspace {
+            return Err(Error::Control(ControlError::ControlWorkspace {
                 url: url(),
                 problems: vec![yaml::Error::too_large(size)],
-            });
+            }));
         }
         let out = self.git(
             Reach::Copy,
@@ -262,15 +264,19 @@ impl ControlCopy {
         )?;
         self.succeeded("ls-tree", &out)?;
         let entries = devcontainer::parse(&out.stdout)
-            .map_err(|devcontainer::Unreadable| Error::GitFailed {
-                command: "ls-tree",
-                path: self.path.clone(),
-                status: "a line that wd cannot read".to_owned(),
-                stderr: Vec::new(),
+            .map_err(|devcontainer::Unreadable| {
+                Error::Control(ControlError::GitFailed {
+                    command: "ls-tree",
+                    path: self.path.clone(),
+                    status: "a line that wd cannot read".to_owned(),
+                    stderr: Vec::new(),
+                })
             })?
-            .map_err(|problem| Error::DevcontainerTree {
-                url: url(),
-                problem,
+            .map_err(|problem| {
+                Error::Control(ControlError::DevcontainerTree {
+                    url: url(),
+                    problem,
+                })
             })?;
         let blobs = self.blobs(&entries)?;
         let mut json = None;
@@ -294,9 +300,11 @@ impl ControlCopy {
             }
         }
         // The listing has been checked to hold devcontainer.json.
-        let json = json.ok_or_else(|| Error::DevcontainerTree {
-            url: url(),
-            problem: devcontainer::Problem::Missing,
+        let json = json.ok_or_else(|| {
+            Error::Control(ControlError::DevcontainerTree {
+                url: url(),
+                problem: devcontainer::Problem::Missing,
+            })
         })?;
         Ok(Devcontainer { json, lock, files })
     }
@@ -318,11 +326,13 @@ impl ControlCopy {
             Some(input),
         )?;
         self.succeeded("cat-file", &out)?;
-        devcontainer::split_blobs(&out.stdout, entries).ok_or_else(|| Error::GitFailed {
-            command: "cat-file",
-            path: self.path.clone(),
-            status: "output that wd cannot read".to_owned(),
-            stderr: Vec::new(),
+        devcontainer::split_blobs(&out.stdout, entries).ok_or_else(|| {
+            Error::Control(ControlError::GitFailed {
+                command: "cat-file",
+                path: self.path.clone(),
+                status: "output that wd cannot read".to_owned(),
+                stderr: Vec::new(),
+            })
         })
     }
 
@@ -414,12 +424,12 @@ impl ControlCopy {
         if out.status.success() {
             Ok(())
         } else {
-            Err(Error::GitFailed {
+            Err(Error::Control(ControlError::GitFailed {
                 command,
                 path: self.path.clone(),
                 status: out.status.to_string(),
                 stderr: out.stderr.clone(),
-            })
+            }))
         }
     }
 }

@@ -2017,7 +2017,13 @@ fn work_that_only_the_bare_has_stops_the_removal_and_nothing_else_is_done_before
     // Pushed, the work is saved, and the tracking branch of origin is updated by the push.
     container.setup_git(
         &worktree,
-        &["push", "-q", "origin", "HEAD:refs/heads/wt/one"],
+        &[
+            "push",
+            "--no-verify",
+            "-q",
+            "origin",
+            "HEAD:refs/heads/wt/one",
+        ],
     );
     let next = container.control(&[("control", "develop")]);
     assert_passes(&container.up(&next));

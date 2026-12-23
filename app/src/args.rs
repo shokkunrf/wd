@@ -1,10 +1,13 @@
-//! The reading of command line arguments that the commands which point to a workspace share.
+//! The reading of command line arguments that several commands share.
 
 use std::ffi::OsString;
 
+use crate::args::error::ArgsError;
 use crate::error::Error;
 use crate::name::Name;
 use crate::repo_url::RepoUrl;
+
+pub mod error;
 
 /// What a command was given to point at a workspace.
 pub enum Target {
@@ -20,11 +23,11 @@ pub fn target(arg: &str) -> Result<Target, Error> {
     };
     match Name::parse(arg) {
         Ok(name) => Ok(Target::Name(name)),
-        Err(name_reason) => Err(Error::NeitherUrlNorName {
+        Err(name_reason) => Err(Error::Arguments(ArgsError::NeitherUrlNorName {
             arg: arg.to_owned(),
             url_reason,
             name_reason,
-        }),
+        })),
     }
 }
 
@@ -32,10 +35,10 @@ pub fn target(arg: &str) -> Result<Target, Error> {
 pub fn name_only(command: &'static str, arg: &str) -> Result<Name, Error> {
     match target(arg)? {
         Target::Name(name) => Ok(name),
-        Target::Url(_) => Err(Error::UrlForName {
+        Target::Url(_) => Err(Error::Arguments(ArgsError::UrlForName {
             command,
             arg: arg.to_owned(),
-        }),
+        })),
     }
 }
 
