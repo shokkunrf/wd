@@ -4,8 +4,14 @@ use crate::output::Untrusted;
 
 const TRUST_DIALOG: &str = "trust this folder";
 const TRUST_CHOICE: &str = "Yes, I trust this folder";
-const WORKSPACE_LABEL: &str = "Accessing workspace:";
-const AFTER_WORKSPACE: &str = "Quick safety check";
+/// The line before the directory in the trust dialog and the start of the line after it, as of Claude Code 2.1.333 and 2.1.357. Both are kept, since the container can have either.
+const AROUND_DIRECTORY: [(&str, &str); 2] = [
+    ("Accessing workspace:", "Quick safety check"),
+    (
+        "Trust this folder?",
+        "Files here can run code without asking",
+    ),
+];
 const CURSOR: char = '❯';
 // The first-run texts and ACTIVE follow Claude Code's screens as of 2.1.333 and were not checked against a real screen.
 /// Texts that the screens of Claude Code show after the login and that the default answer passes. They follow Claude Code's screens, so they change with it, and a screen that none of them names is never answered.
@@ -55,7 +61,7 @@ impl Screen {
         self.0.contains(ACTIVE) || self.url().is_some()
     }
 
-    /// The folder trust dialog for `directory`, with the choice that the cursor is on. It is only told when the line after "Accessing workspace:" is the directory and the next non-blank line after it starts with "Quick safety check" (Claude Code's own paragraph, so a longer path cannot pass for the directory), and the choice counts as the one that trusts only when the block of choices has one cursor and it is on a line that holds nothing but the cursor, a number and the choice.
+    /// The folder trust dialog for `directory`, with the choice that the cursor is on. It is only told when the directory is between the two lines of a pair of AROUND_DIRECTORY (the one after it is Claude Code's own, so a longer path cannot pass for the directory), and the choice counts as the one that trusts only when the block of choices has one cursor and it is on a line that holds nothing but the cursor, a number and the choice.
     pub fn trust_dialog(&self, directory: &str) -> Option<Trust> {
         if !self.0.contains(TRUST_DIALOG) {
             return None;
@@ -160,15 +166,15 @@ fn choice(line: &str) -> Choice {
     }
 }
 
-/// The index of the line after the ones from `from` that together are `directory`, since Claude Code breaks a line that is wider than its screen. Lines that begin like the directory and then differ are not it, and neither are lines that are not followed by the "Quick safety check" paragraph, such as the start of a longer path.
-fn directory_end(lines: &[String], from: usize, directory: &str) -> Option<usize> {
+/// The index of the line after the ones from `from` that together are `directory`, since Claude Code breaks a line that is wider than its screen. Lines that begin like the directory and then differ are not it, and neither are lines that are not followed by `next`, such as the start of a longer path.
+fn directory_end(lines: &[String], from: usize, directory: &str, next: &str) -> Option<usize> {
     let mut seen = String::new();
     for (at, line) in lines.iter().enumerate().skip(from) {
         seen.push_str(line.trim());
         if seen == directory {
             let follows = lines
                 .get(at + 1)
-                .is_some_and(|line| line.trim().starts_with(AFTER_WORKSPACE));
+                .is_some_and(|line| line.trim().starts_with(next));
             return follows.then_some(at + 1);
         }
         if !directory.starts_with(&seen) {
@@ -180,9 +186,12 @@ fn directory_end(lines: &[String], from: usize, directory: &str) -> Option<usize
 
 /// The choice that the cursor is on, when the dialog is for `directory`, the choice that trusts is there, and the cursor is the only one in the block of lines around it whose text starts in the same column.
 fn selected(lines: &[String], directory: &str) -> Option<Trust> {
-    let after = (0..lines.len())
-        .filter(|at| lines[*at].trim() == WORKSPACE_LABEL)
-        .find_map(|at| directory_end(lines, at + 1, directory))?;
+    let after = (0..lines.len()).find_map(|at| {
+        AROUND_DIRECTORY
+            .iter()
+            .filter(|(label, _)| lines[at].trim() == *label)
+            .find_map(|(_, next)| directory_end(lines, at + 1, directory, next))
+    })?;
     let choices: Vec<Choice> = lines[after..].iter().map(|line| choice(line)).collect();
     let trust = choices.iter().position(|c| c.text == TRUST_CHOICE)?;
     let column = choices[trust].column;
@@ -248,10 +257,18 @@ mod tests {
     const ON_EXIT: &str = " ❯ No, exit\n   Yes, I trust this folder\n";
     const ON_TRUST: &str = "   No, exit\n ❯ Yes, I trust this folder\n";
 
-    fn dialog(choices: &str) -> String {
-        include_str!("../../../tests/fixtures/trust-screen.txt")
-            .replace("<PATH>", DIRECTORY)
-            .replace(ON_EXIT, choices)
+    /// The dialog of each version of Claude Code that is known, with `choices`.
+    fn dialogs(choices: &str) -> [String; 2] {
+        [
+            include_str!("../../../tests/fixtures/trust-screen-2.1.333.txt"),
+            include_str!("../../../tests/fixtures/trust-screen-2.1.357.txt"),
+        ]
+        .map(|fixture| {
+            assert!(fixture.contains(ON_EXIT));
+            fixture
+                .replace("<PATH>", DIRECTORY)
+                .replace(ON_EXIT, choices)
+        })
     }
 
     fn trust(text: &str) -> Option<Trust> {
@@ -260,22 +277,30 @@ mod tests {
 
     #[test]
     fn the_real_dialog_is_told_by_the_cursor_on_its_unnumbered_choices() {
-        assert_eq!(trust(&dialog(ON_EXIT)), Some(Trust::Other));
-        assert_eq!(trust(&dialog(ON_TRUST)), Some(Trust::Trusted));
-        let spaced = dialog(ON_TRUST).replace('\n', "\n\n");
-        assert_eq!(trust(&spaced), Some(Trust::Trusted));
+        for text in dialogs(ON_EXIT) {
+            assert_eq!(trust(&text), Some(Trust::Other), "{text}");
+        }
+        for text in dialogs(ON_TRUST) {
+            assert_eq!(trust(&text), Some(Trust::Trusted), "{text}");
+            let spaced = text.replace('\n', "\n\n");
+            assert_eq!(trust(&spaced), Some(Trust::Trusted), "{spaced}");
+        }
     }
 
     #[test]
     fn a_directory_that_is_broken_over_lines_is_told_at_any_width() {
         for at in [1, 8, 20, DIRECTORY.len() - 1] {
             let wrapped = format!("{}\n  {}", &DIRECTORY[..at], &DIRECTORY[at..]);
-            let text = dialog(ON_TRUST).replace(DIRECTORY, &wrapped);
-            assert_eq!(trust(&text), Some(Trust::Trusted), "{text}");
+            for text in dialogs(ON_TRUST) {
+                let text = text.replace(DIRECTORY, &wrapped);
+                assert_eq!(trust(&text), Some(Trust::Trusted), "{text}");
+            }
         }
         let three = "/workspaces/demo\n  /instances\n  /work";
-        let text = dialog(ON_EXIT).replace(DIRECTORY, three);
-        assert_eq!(trust(&text), Some(Trust::Other), "{text}");
+        for text in dialogs(ON_EXIT) {
+            let text = text.replace(DIRECTORY, three);
+            assert_eq!(trust(&text), Some(Trust::Other), "{text}");
+        }
     }
 
     #[test]
@@ -288,35 +313,64 @@ mod tests {
             "/workspaces/demo/instances/work\n  /sub",
             "/workspaces/demo/instances/wo\n  rk\n  /sub",
         ] {
-            let text = dialog(ON_TRUST).replace(DIRECTORY, wrapped);
-            assert_eq!(trust(&text), Some(Trust::Unclear), "{text}");
+            for text in dialogs(ON_TRUST) {
+                let text = text.replace(DIRECTORY, wrapped);
+                assert_eq!(trust(&text), Some(Trust::Unclear), "{text}");
+            }
         }
     }
 
     #[test]
     fn numbered_and_boxed_choices_are_told_the_same() {
-        let numbered_on_exit = dialog("   1. Yes, I trust this folder\n ❯ 2. No, exit\n");
-        assert_eq!(trust(&numbered_on_exit), Some(Trust::Other));
-        let numbered_on_trust = dialog(" ❯ 1. Yes, I trust this folder\n   2. No, exit\n");
-        assert_eq!(trust(&numbered_on_trust), Some(Trust::Trusted));
-        for text in [dialog(ON_EXIT), dialog(ON_TRUST)] {
+        for (choices, expected) in [
+            (
+                "   1. Yes, I trust this folder\n ❯ 2. No, exit\n",
+                Trust::Other,
+            ),
+            (
+                " ❯ 1. Yes, I trust this folder\n   2. No, exit\n",
+                Trust::Trusted,
+            ),
+            (
+                "│ ❯ Yes, I trust this folder │\n│   No, exit │\n",
+                Trust::Trusted,
+            ),
+        ] {
+            for text in dialogs(choices) {
+                assert_eq!(trust(&text).as_ref(), Some(&expected), "{text}");
+            }
+        }
+        for text in [dialogs(ON_EXIT), dialogs(ON_TRUST)].concat() {
             let boxed: String = text.lines().map(|line| format!("│ {line} │\n")).collect();
             assert_eq!(trust(&boxed), trust(&text), "{boxed}");
         }
-        let boxed = dialog("│ ❯ Yes, I trust this folder │\n│   No, exit │\n");
-        assert_eq!(trust(&boxed), Some(Trust::Trusted));
     }
 
     #[test]
     fn a_dialog_for_another_folder_or_without_the_path_is_not_told() {
-        let other = dialog(ON_TRUST).replace(DIRECTORY, "/workspaces/demo/instances/other");
-        let longer = dialog(ON_TRUST).replace(DIRECTORY, &format!("{DIRECTORY}/sub"));
-        let without = dialog(ON_TRUST).replace(DIRECTORY, "");
-        let unlabelled = dialog(ON_TRUST).replace("Accessing workspace:", "Workspace:");
-        for text in [other, longer, without, unlabelled] {
-            assert_eq!(trust(&text), Some(Trust::Unclear), "{text}");
+        for text in dialogs(ON_TRUST) {
+            for changed in [
+                text.replace(DIRECTORY, "/workspaces/demo/instances/other"),
+                text.replace(DIRECTORY, &format!("{DIRECTORY}/sub")),
+                text.replace(DIRECTORY, ""),
+                text.replace("Accessing workspace:", "Workspace:")
+                    .replace("Trust this folder?", "Trust it?"),
+                text.replace("Quick safety check", "Check")
+                    .replace("Files here can run code", "Files"),
+            ] {
+                assert_eq!(trust(&changed), Some(Trust::Unclear), "{changed}");
+            }
         }
         assert_eq!(trust("❯ 1. Yes, proceed"), None);
+    }
+
+    #[test]
+    fn the_lines_around_the_directory_must_be_of_the_same_dialog() {
+        let (old, new) = ("Accessing workspace:", "Trust this folder?");
+        let [first, second] = dialogs(ON_TRUST);
+        for mixed in [first.replace(old, new), second.replace(new, old)] {
+            assert_eq!(trust(&mixed), Some(Trust::Unclear), "{mixed}");
+        }
     }
 
     #[test]
@@ -328,21 +382,27 @@ mod tests {
             "   No, exit\n ❯ Yes, I trust this folder?\n",
             "x ❯ No, exit\n   Yes, I trust this folder\n",
         ] {
-            assert_eq!(trust(&dialog(choices)), Some(Trust::Unclear), "{choices}");
+            for text in dialogs(choices) {
+                assert_eq!(trust(&text), Some(Trust::Unclear), "{text}");
+            }
         }
     }
 
     #[test]
     fn a_cursor_line_outside_the_block_of_choices_does_not_count() {
-        let below = format!("{}❯ Yes, I trust this folder\n", dialog(ON_EXIT));
-        assert_eq!(trust(&below), Some(Trust::Other));
-        let above = format!("❯ Yes, I trust this folder\n{}", dialog(ON_EXIT));
-        assert_eq!(trust(&above), Some(Trust::Other));
-        let status = dialog(ON_EXIT).replace(
-            "Security guide",
-            "Security guide ❯ Yes, I trust this folder",
-        );
-        assert_eq!(trust(&status), Some(Trust::Other));
+        for text in dialogs(ON_EXIT) {
+            for changed in [
+                format!("{text}❯ Yes, I trust this folder\n"),
+                format!("❯ Yes, I trust this folder\n{text}"),
+                text.replace(
+                    "Security guide",
+                    "Security guide ❯ Yes, I trust this folder",
+                )
+                .replace("Learn more", "Learn more ❯ Yes, I trust this folder"),
+            ] {
+                assert_eq!(trust(&changed), Some(Trust::Other), "{changed}");
+            }
+        }
     }
 
     #[test]

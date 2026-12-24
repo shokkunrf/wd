@@ -283,9 +283,9 @@ const INSTANCE_DIR: &str = "/workspaces/demo/instances/work";
 const REAL_CHOICES: &str = " ❯ No, exit\n   Yes, I trust this folder\n";
 const CURSOR_ON_TRUST: &str = "   No, exit\n ❯ Yes, I trust this folder\n";
 
-/// The trust dialog of Claude Code 2.1.333 for `path`, with `choices` in place of the two choice lines of the capture, whose cursor is on the exit.
+/// The trust dialog of Claude Code 2.1.357 for `path`, with `choices` in place of the two choice lines of the capture, whose cursor is on the exit.
 fn trust_screen(path: &str, choices: &str) -> String {
-    let fixture = include_str!("fixtures/trust-screen.txt");
+    let fixture = include_str!("fixtures/trust-screen-2.1.357.txt");
     assert!(fixture.contains(REAL_CHOICES));
     fixture
         .replace("<PATH>", path)
