@@ -11,7 +11,7 @@ wd is a single static executable for Linux x86_64. In the container, git and `gh
 ## Install
 
 ```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0-rc.2/install.sh | sh
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0/install.sh | sh
 ```
 
 To install somewhere other than `/usr/local/bin`, create the directory and run `curl … | WD_INSTALL_DIR=<dir> sh`. What else the host needs is in [the runbook](docs/runbook.md).
