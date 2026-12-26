@@ -11,7 +11,7 @@ wdは、静的リンクしたLinux x86_64向けの実行ファイル1つで動�
 ## インストール
 
 ```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0-rc.2/install.sh | sh
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0/install.sh | sh
 ```
 
 `/usr/local/bin`以外に入れるときは、そのディレクトリを作り、`curl … | WD_INSTALL_DIR=<dir> sh`と打つ。wdのほかにホストに要るものは、[runbook](runbook.md)にある。

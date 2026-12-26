@@ -1,8 +1,8 @@
 # runbook: ホストの準備と運用の手順
 
-wdでworkspaceとinstanceを扱うときに、人がホストで行う手順を、wd 2.1.0-rc.2の動きに沿って書く。仕様は[workspace仕様](design/workspace-spec.md)と[instance仕様](design/instance-spec.md)にある。2.1.0-rc.2がまだ仕様に追いついていないところは、本文でそう書く。
+wdでworkspaceとinstanceを扱うときに、人がホストで行う手順を、wd 2.1.0の動きに沿って書く。仕様は[workspace仕様](design/workspace-spec.md)と[instance仕様](design/instance-spec.md)にある。2.1.0がまだ仕様に追いついていないところは、本文でそう書く。
 
-2.1.0-rc.2のコマンドは`init`、`validate`、`up`、`down`、`new`、`exec`、`open`、`delete`である。`ls`、`set`と、`up --check`は無い。
+2.1.0のコマンドは`init`、`validate`、`up`、`down`、`new`、`exec`、`open`、`delete`である。`ls`、`set`と、`up --check`は無い。
 
 controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を持つリポである。workspaceは、`workspace.yaml`が定めるリポの組である。workspaceを、ホストの`<root>/workspaces/<呼び名>/`にコンテナとともに作ることを、実体化と呼ぶ。instanceは、workspaceの中に目的ごとに作って捨てる作業場で、各リポのworktreeを持つ。エージェントは、Claude Codeのような、コードを書くAIのCLIである。名義は、コンテナの中のgitと`gh`が使うGitHubのアカウントで、名義台帳`~/.config/wd/identities.yaml`にキーを付けて書く。発行サービスは、名義のトークンを発行するホストのサービスである。
 
@@ -25,10 +25,10 @@ controlは、workspaceの定義である`workspace.yaml`と`.devcontainer/`を�
 
 ### wdのインストール
 
-wdはshokkunrf/wdのReleaseから入れる。入れるバージョンは、Releaseのタグ`v2.1.0-rc.2`で指す。
+wdはshokkunrf/wdのReleaseから入れる。入れるバージョンは、Releaseのタグ`v2.1.0`で指す。
 
 ```sh
-curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0-rc.2/install.sh | sh
+curl -fsSL https://github.com/shokkunrf/wd/releases/download/v2.1.0/install.sh | sh
 wd --version
 ```
 
@@ -51,7 +51,7 @@ wd init --root <root>
 発行サービスは、ホストのsystemd userのunit`wd-token.socket`である。wdリポの`service/install`で入れる。ホストのwdと同じバージョンのタグのものを使う。
 
 ```sh
-git clone --depth 1 --branch v2.1.0-rc.2 https://github.com/shokkunrf/wd.git /tmp/wd-service
+git clone --depth 1 --branch v2.1.0 https://github.com/shokkunrf/wd.git /tmp/wd-service
 /tmp/wd-service/service/install
 rm -rf /tmp/wd-service
 ```
@@ -64,9 +64,9 @@ loginctl enable-linger
 
 ### GitHub Appと名義台帳
 
-2.1.0-rc.2で使える名義は、GitHub Appだけである。Appの作り方と入れ方は[GitHubのドキュメント](https://docs.github.com/en/apps)にある。wdが求めるのは次のとおりである。
+2.1.0で使える名義は、GitHub Appだけである。Appの作り方と入れ方は[GitHubのドキュメント](https://docs.github.com/en/apps)にある。wdが求めるのは次のとおりである。
 
-- Appは、`repos`のリポの持ち主のアカウントかorganizationで作り、そこに入れる。2.1.0-rc.2では、`repos`のリポはすべて同じ持ち主のものにする
+- Appは、`repos`のリポの持ち主のアカウントかorganizationで作り、そこに入れる。2.1.0では、`repos`のリポはすべて同じ持ち主のものにする
 - 権限は、Repository permissionsのContents、Issues、Pull requests、WorkflowsをRead and writeにする。Workflowsは、`.github/workflows/`の下を変えるcommitのpushに要る。与えると、コンテナの中で書かれたworkflowが、マージの前、人が見るより先に動き、そのリポのsecretを読める。workflowを変えないなら与えない。Webhookは使わない
 - インストール先は、`repos`の各リポだけにする。controlのリポも`repos`の1つである。アカウントの全リポ(All repositories)は選ばない。発行サービスがトークンをどのリポに限るかは、コンテナの中からの申告で決まる。そのため、コンテナが得られるトークンの範囲をコンテナの外から絞れるのは、Appのインストール先だけである。`repos`にリポを足すときは、マージの前にAppのインストール先に足す。前提検査の試し発行はcontrolのリポだけで行うので、足し忘れても前提検査は通ってしまう。その後、`wd up`がコンテナの中でリポを取得するときか、コンテナの中でgitや`gh`を使うときにエラーになる
 - 秘密鍵は`~/.config/wd/`に置き、権限を600にする。リポの中には置かない
@@ -218,7 +218,7 @@ Claude Codeの会話の記録はinstanceのパスごとに残るので、消し�
 ## workspaceをホストから消す
 
 1. コンテナが稼働中のうちに、各instanceを「instanceを消す」の手順で消す
-2. 別の名前で切ったブランチのpushしていないcommitと、stashが残っていないことを確かめる。`== <リポ名>.git`の行のほかに何か表示されたら、pushするか、捨ててよいか決める。ブランチは、コンテナの中で`git -C /workspaces/<name>/repos/<リポ名>.git push origin <ブランチ名>`を打てばpushできる。stashは、instanceを作り、そのリポのworktreeで`git stash pop`を打って取り出す。2.1.0-rc.2の`wd down`はこれを確かめない。`down`の後は、コンテナの中で確かめられない
+2. 別の名前で切ったブランチのpushしていないcommitと、stashが残っていないことを確かめる。`== <リポ名>.git`の行のほかに何か表示されたら、pushするか、捨ててよいか決める。ブランチは、コンテナの中で`git -C /workspaces/<name>/repos/<リポ名>.git push origin <ブランチ名>`を打てばpushできる。stashは、instanceを作り、そのリポのworktreeで`git stash pop`を打って取り出す。2.1.0の`wd down`はこれを確かめない。`down`の後は、コンテナの中で確かめられない
 
 ```sh
 devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <root>/workspaces/<呼び名>/.devcontainer/devcontainer.json -- sh -c '
