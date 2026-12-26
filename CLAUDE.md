@@ -6,25 +6,18 @@
 
 wdはworkspaceとinstanceを扱うCLIで、Rustで書く。配るのは1つの実行ファイルで、ホストのコマンド、コンテナのコマンド、発行サービスをサブコマンドで切り替える。仕様の正本は`docs/design/workspace-spec.md`と`docs/design/instance-spec.md`で、決定はshokkunrf/autopilot-sandboxの`docs/adr/`にある。実行ファイルのcrateは`app/`にあり、Rustの規約とコマンドは`app/CLAUDE.md`に書く。
 
-## commitの規約
+## commitとPRの規約
 
-- commitの前に、サブエージェントによるレビューを必ず行う
-- commitの前に、整形とlintとテストを走らせる
-- commitメッセージは1行で、何のために何をしたかを書く。トレーラーは書かない。2行以上が要るcommitは、レビューするには大きすぎるので分ける。squashマージのcommitは、本文に各commitのメッセージや、GitHubが足すトレーラーが並んでよい
-- PRのcommitは、作った過程の記録ではなく、レビューしやすい大きさの責務ごとに分ける。マージはsquashなので、PRのcommitはレビューのためにある
-- フォーマッタがPRと関係のない行を変えるときは、整形だけを別のPRにして先に出す。squashマージでは、同じPRの中でcommitを分けても1つになるためである
-- PRはdraftで作る。readyにするのは人である
-- まだpushしていないcommitへの修正は、pushする前にローカルでそのcommitに入れて組み直す
-- push済みのcommitを直すときは、draftの間なら組み直してforce pushする。readyの後の修正は、レビュアーが差分を確かめやすい粒度のcommitとして足し、force pushはしない。`develop`の変更は、draftの間ならrebaseで、readyの後ならmergeで取り込む
-- 組み直すときは、直すものを先にローカルで修正のcommitとして足し、そのHEADのSHAを控えてから組み直す。組み直しでは中身を変えず、控えたSHAとの`git diff`が空であることを確かめる。`develop`へのrebaseは組み直しと分け、組み直しを確かめてから行う
-- force pushは、`gh pr view <PR> --json headRefOid`でリモートのSHAを取り、そのSHAが、組み直しやrebaseを始める前に控えたSHAの履歴に含まれることを確かめてから、`--force-with-lease`に渡して行う。rebaseだけのときも、始める前にHEADのSHAを控える
-- 試しに作ったファイルやコアダンプをcommitに入れない
+devcontainerのfeature `ghcr.io/shokkunrf/was/was`が`/etc/claude-code/CLAUDE.md`に置く、共通の規約に従う。wdだけの規約は次のとおりである。
+
+- マージはsquashで行う。squashマージのcommitは、本文に各commitのメッセージや、GitHubが足すトレーラーが並んでよい
+- コアダンプをcommitに入れない
 
 ## 言語
 
 - エラーなどの出力と、コード（Rust、shell、workflowのstepの名前、TOMLやDockerfileのコメント）は英語で書く。コードの中で日本語を使わない
 - commitメッセージとPRの題は英語で書く。PRの題は、squashマージのcommitの題になるため
-- PRの本文、Issue、CLAUDE.mdは日本語で書く
+- CLAUDE.mdは日本語で書く
 
 ## コメント
 
