@@ -1764,7 +1764,7 @@ controlに置くファイルの雛形を、今いるディレクトリに作る�
 
 controlの`.devcontainer/`の変更も、同じ流れで承認を受ける。上の表の順1では`wd set`の代わりに、controlのworktreeでファイルを編集する。repos[]の増減と`agent`の変更と、`.devcontainer/`の変更は生成物を変えるので、`up`は「再作成が要る」というエラーにする。`down`してから`up`で、コンテナの作り直しと、bareとworktreeの取得と除去を行う。セッションは終わる。
 
-`up`を打つ場面は、workspace.yamlか`.devcontainer/`を変えた後、ホストを再起動した後、ホストのwdのバージョンを上げた後である。発行ソケットのunitを再起動した後は`down`してから`up`である。新しいworkspaceの流れと別のマシンでの実体化はrunbookにある。
+`up`を打つ場面は、workspace.yamlか`.devcontainer/`を変えた後、ホストを再起動した後である。ホストのwdのバージョンを変えた後と、発行ソケットのunitを再起動した後は、`down`してから`up`である。新しいworkspaceの流れと別のマシンでの実体化はrunbookにある。
 
 ### rootは1つ
 

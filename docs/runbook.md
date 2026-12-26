@@ -174,8 +174,8 @@ devcontainer exec --workspace-folder <root>/workspaces/<呼び名> --config <roo
 | workspaceとinstanceの一覧を見る | `ls <root>/workspaces/`と`ls <root>/workspaces/<呼び名>/instances/`を打つ |
 | ホストを再起動した後 | `wd up <呼び名>`を打つ。コンテナは同じものが起動する。`agent: claude`なら、セッションは終わっているので、`wd open`で開き直す |
 | 名義を変える | `wd up <呼び名> --identity <別のキー>`を打つ。コンテナは1つの名義で動くので、コンテナがあれば、作り直す必要があるというエラーになる |
-| wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd up <呼び名>`を打つ。コンテナがあれば、中のwdはコンテナを作り直さないと替わらないので、作り直す必要があるというエラーになる |
-| wdを2.0.0に戻す | 先に、2.1.0-rc.1以降で作ったinstanceを「instanceを消す」の手順で消す。2.0.0では開けないためである。`agent: none`のworkspaceは2.0.0で扱えないので、「workspaceをホストから消す」の手順で、workspaceごと消す。その後、wdを入れ替える |
+| wdのバージョンを入れ替える | 入れるバージョンのタグの`install.sh`でwdを入れ直し、同じタグの`service/install`で発行サービスを入れ直す。続けて各workspaceで`wd down <呼び名>`、`wd up <呼び名>`の順に打つ。コンテナの中のwdは、コンテナを作り直さないと替わらないためである。セッションは終わるが、リポとinstanceとログインは残る。`agent: claude`なら、`wd open`で開き直す。コンテナが稼働中に`wd up`を先に打つと、エラーになり、`wd down`に`--force`が要る |
+| wdを2.0.0に戻す | 先に、2.0.0より後のwdで作ったinstanceを「instanceを消す」の手順で消す。2.0.0では開けないためである。`agent: none`のworkspaceは2.0.0で扱えないので、「workspaceをホストから消す」の手順で、workspaceごと消す。その後、wdを入れ替える |
 | 発行サービスのunit`wd-token.socket`を再起動した後 | 各workspaceで`wd down <呼び名>`と`wd up <呼び名>`を打つ |
 | `workspace.yaml`か`.devcontainer/`の変更をマージした後 | 各ホストで`wd up <呼び名>`を打つ。マージしただけでは反映されない。生成物が変われば、作り直す必要があるというエラーになる |
 | `wd up`が、コンテナを作り直す必要があるというエラー(`… must be recreated …`)になったとき | エラーのメッセージの`wd down`と`wd up`を打つ。セッションは終わるが、リポの作業は消えない |
